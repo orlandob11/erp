@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>ERP</title>
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="icon" href="/app/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ERP">
+<link rel="stylesheet" href="/app/style.css?v=10">
+</head>
+<body>
+<div id="loadingBar" class="loading-bar hidden"><span></span></div>
+<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
+
+<div id="authView" class="auth-wrap hidden">
+  <div class="auth-card">
+    <div class="auth-logo" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="52" height="52"><rect x="4" y="4" width="19" height="19" rx="5" fill="#0f766e"/><rect x="25" y="4" width="19" height="19" rx="5" fill="#14b8a6"/><rect x="4" y="25" width="19" height="19" rx="5" fill="#f59e0b"/><rect x="25" y="25" width="19" height="19" rx="5" fill="#0b5f59"/></svg>
+    </div>
+    <h1>ERP</h1>
+    <p class="auth-sub">Tus aplicaciones en un solo lugar: abre un módulo desde el Home con una sola cuenta.</p>
+    <form id="setupForm" class="hidden" autocomplete="off">
+      <h2>Crea tu cuenta</h2>
+      <label>Tu nombre<input id="setupName" required maxlength="80" placeholder="Ej.: María Pérez" autocomplete="name"></label>
+      <label>Usuario<input id="setupUser" required maxlength="30" placeholder="ej.: maria" autocomplete="username"></label>
+      <label>Clave<input id="setupPass" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="new-password"></label>
+      <label>Empresa (opcional)<input id="setupCompany" maxlength="80" placeholder="Nombre de tu empresa" autocomplete="organization"></label>
+      <p class="form-err hidden" id="setupErr"></p>
+      <button class="btn-primary btn-big" type="submit">Crear cuenta y empezar</button>
+      <p class="auth-note">Serás el administrador: solo tú (y quien crees como usuario) podrá entrar al ERP.</p>
+    </form>
+    <form id="loginForm" autocomplete="off">
+      <label>Usuario<input id="loginUser" required maxlength="30" placeholder="Tu usuario" autocomplete="username"></label>
+      <label>Clave<input id="loginPass" type="password" required placeholder="Tu clave" autocomplete="current-password"></label>
+      <p class="form-err hidden" id="loginErr"></p>
+      <button class="btn-primary btn-big" type="submit">Entrar</button>
+    </form>
+  </div>
+</div>
+
+<div id="mainView" class="hidden">
+  <header class="topbar">
+    <button type="button" id="btnHome" class="home-btn hidden" title="Volver al inicio" aria-label="Volver al inicio">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
+      <span>Inicio</span>
+    </button>
+    <div class="brand" id="brandHome">
+      <svg viewBox="0 0 48 48" width="28" height="28" aria-hidden="true"><rect x="4" y="4" width="19" height="19" rx="5" fill="#0f766e"/><rect x="25" y="4" width="19" height="19" rx="5" fill="#14b8a6"/><rect x="4" y="25" width="19" height="19" rx="5" fill="#f59e0b"/><rect x="25" y="25" width="19" height="19" rx="5" fill="#0b5f59"/></svg>
+      <span id="topTitle">ERP</span>
+    </div>
+    <span class="mod-title-text hidden" id="modTitle">Cuenta</span>
+    <span class="spacer"></span>
+    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
+    <button id="btnAvatar" class="avatar" title="Mi cuenta" aria-label="Mi cuenta">?</button>
+  </header>
+
+  <main class="wrap">
+    <!-- ===== INICIO (Home screen: lo descubre el nucleo desde modules/) ===== -->
+    <section id="view-inicio">
+      <h2 id="dashTitle">Inicio</h2>
+      <p class="hint" id="dashSub">Toca un icono para abrir el módulo.</p>
+      <div class="app-grid" id="appGrid"></div>
+      <div class="card">
+        <h3>Cómo funciona</h3>
+        <p class="hint">El núcleo descubre los módulos instalados en la carpeta <code>modules/</code> (cada uno con su manifiesto, su código y su página) y los muestra aquí como iconos. Desde cualquier módulo, el botón <strong>Inicio</strong> arriba a la izquierda te devuelve a esta pantalla. Tus apps originales siguen funcionando igual en sus puertos; este ERP es independiente.</p>
+      </div>
+    </section>
+
+    <!-- ===== CUENTA (del nucleo) ===== -->
+    <section id="view-cuenta" class="hidden">
+      <h2>Mi cuenta</h2>
+      <div class="card" id="profileCard"></div>
+      <div class="card">
+        <h3>Empresa y moneda</h3>
+        <label>Nombre de la empresa<input id="companyInput" maxlength="80" placeholder="Ej.: Mi Negocio SRL"></label>
+        <label>Símbolo de moneda<input id="currencyInput" maxlength="8" placeholder="RD$"></label>
+        <button id="btnSaveSettings" class="btn-primary btn-sm" type="button">Guardar</button>
+      </div>
+      <div class="card">
+        <h3>Módulos instalados</h3>
+        <p class="hint">Descubiertos en <code>modules/</code>. Activa o desactiva un módulo (estilo WordPress): al desactivarlo desaparece del Home y su página/API dejan de responder; su carpeta y sus datos quedan intactos.</p>
+        <div id="moduleList"></div>
+      </div>
+      <div class="card">
+        <h3>Cambiar mi clave</h3>
+        <form id="changePassForm">
+          <label>Clave actual<input id="cpCurrent" type="password" required autocomplete="current-password"></label>
+          <label>Nueva clave<input id="cpNew" type="password" required minlength="6" autocomplete="new-password"></label>
+          <label>Confirma la nueva clave<input id="cpConfirm" type="password" required minlength="6" autocomplete="new-password"></label>
+          <p class="form-err hidden" id="cpErr"></p>
+          <button class="btn-ghost" type="submit">Cambiar clave</button>
+        </form>
+      </div>
+      <div class="card hidden" id="usersCard">
+        <h3>Usuarios con acceso</h3>
+        <p class="hint">Quien tenga cuenta entra al ERP y a sus módulos instalados con el mismo login.</p>
+        <div id="userList"></div>
+        <form id="createUserForm">
+          <h4>Nuevo usuario</h4>
+          <label>Nombre<input id="nuName" required maxlength="80" autocomplete="off"></label>
+          <label>Usuario<input id="nuUser" required maxlength="30" placeholder="mín. 3 caracteres" autocomplete="off"></label>
+          <label>Clave temporal<input id="nuPass" type="password" required minlength="6" autocomplete="new-password"></label>
+          <label>Rol<select id="nuRole">
+            <option value="member">Miembro — usa los módulos instalados</option>
+            <option value="admin">Administrador — además gestiona usuarios y módulos</option>
+          </select></label>
+          <button class="btn-primary" type="submit">Crear usuario</button>
+        </form>
+      </div>
+      <button id="btnLogout" class="btn-danger-ghost btn-big">Cerrar sesión</button>
+    </section>
+  </main>
+</div>
+
+<div id="dialogRoot"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app/script.js?v=10"></script>
+</body>
+</html>

@@ -1,0 +1,356 @@
+"use strict";
+/* Nucleo ERP: login, Home (apps descubiertas desde modules/) y Cuenta.
+   Los modulos son paginas independientes en /modules/<id>/; aqui solo
+   se enlazan. La sesion (cookie del nucleo) es la misma en todo el ERP. */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+let me = null, currency = "RD$", company = "";
+let currentView = "inicio";
+/* Borrados/desactivaciones dentro de su ventana de Deshacer: se ocultan. */
+const pendingUsers = new Set(), pendingModules = new Set();
+
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+/* Indicadores de carga: barra superior en cada llamada; overlay con
+   spinner si tarda mas de 350 ms (mismo patron que la plantilla). */
+let _apiInFlight = 0, _loaderTimer = null;
+function loadingStart() {
+  _apiInFlight++;
+  const bar = $("#loadingBar"); if (bar) bar.classList.remove("hidden");
+  clearTimeout(_loaderTimer);
+  _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 350);
+}
+function loadingEnd() {
+  _apiInFlight = Math.max(0, _apiInFlight - 1);
+  if (_apiInFlight > 0) return;
+  clearTimeout(_loaderTimer);
+  const bar = $("#loadingBar"); if (bar) bar.classList.add("hidden");
+  const p = $("#pageLoader"); if (p) p.classList.add("hidden");
+}
+async function api(path, opts) {
+  opts = opts || {};
+  loadingStart();
+  try {
+    const res = await fetch(path, {
+      method: opts.method || "GET",
+      headers: opts.body !== undefined ? {"Content-Type": "application/json"} : undefined,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      credentials: "same-origin",
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Error " + res.status));
+      err.status = res.status; err.data = data;
+      throw err;
+    }
+    return data;
+  } finally {
+    loadingEnd();
+  }
+}
+/* Toast del kit (modules/_template): con accion opcional estilo Deshacer. */
+function toast(msg, optsOrErr, onAction) {
+  const isErr = optsOrErr === true;
+  const opts = (optsOrErr && typeof optsOrErr === "object") ? optsOrErr : {};
+  const action = opts.onAction || onAction || null;
+  const t = $("#toast");
+  t.innerHTML = '<span class="toast-msg">' + esc(msg) + "</span>" +
+    (action ? '<button type="button" class="toast-undo">' + esc(opts.actionLabel || "Deshacer") + "</button>" : "") +
+    (isErr ? "" : '<span class="toast-bar"></span>');
+  t.className = "toast" + (isErr ? " err" : "");
+  clearTimeout(toast._timer);
+  const hide = () => t.classList.add("hidden");
+  toast._timer = setTimeout(hide, opts.ms || 3200);
+  if (action) {
+    const btn = t.querySelector(".toast-undo");
+    if (btn) btn.addEventListener("click", () => { clearTimeout(toast._timer); hide(); action(); });
+  }
+}
+/* Dialogos del kit: confirmDialog({title,message,danger,confirmText}) -> Promise<bool> */
+function confirmDialog(opts) {
+  opts = opts || {};
+  return _dialog(
+    "<h3>" + esc(opts.title || "Confirmar") + "</h3>" +
+    (opts.message ? '<p class="dialog-msg">' + esc(opts.message) + "</p>" : "") +
+    '<div class="dialog-actions">' +
+    '<button type="button" class="btn-ghost" data-dlg="cancel">' + esc(opts.cancelText || "Cancelar") + "</button>" +
+    '<button type="button" class="' + (opts.danger ? "btn-danger" : "btn-primary") + '" data-dlg="ok">' + esc(opts.confirmText || "Aceptar") + "</button></div>",
+    (dlg, close) => {
+      dlg.querySelector('[data-dlg="ok"]').addEventListener("click", () => close(true));
+      dlg.querySelector('[data-dlg="cancel"]').addEventListener("click", () => close(false));
+    });
+}
+/* Accion destructiva con Deshacer (kit global): confirmar -> optimista ->
+   toast Deshacer 6 s -> recien ahi se ejecuta en el servidor. */
+async function undoableDelete(opts) {
+  opts = opts || {};
+  const ok = await confirmDialog({
+    title: opts.title || "Eliminar",
+    message: opts.message || "Esta acción se puede deshacer durante unos segundos.",
+    confirmText: opts.confirmText || "Eliminar",
+    cancelText: opts.cancelText || "Cancelar",
+    danger: true,
+  });
+  if (!ok) return false;
+  let cancelled = false;
+  if (opts.optimistic) opts.optimistic();
+  toast(opts.doneText || "Eliminado", {
+    actionLabel: opts.undoLabel || "Deshacer", ms: opts.undoWindowMs || 6000,
+    onAction: () => { cancelled = true; if (opts.restore) opts.restore(); },
+  });
+  await new Promise((r) => setTimeout(r, opts.undoWindowMs || 6000));
+  if (cancelled) return false;
+  try {
+    if (opts.execute) await opts.execute();
+    if (opts.onDone) opts.onDone();
+    return true;
+  } catch (e) {
+    if (opts.restore) opts.restore();
+    toast(e.message, true);
+    return false;
+  }
+}
+/* Dialogos del kit: promptDialog({title,label,password}) -> Promise<string|null> */
+function _dialog(html, onMount) {
+  const root = $("#dialogRoot");
+  if (!root) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true">' + html + "</div></div>";
+    const bd = root.firstElementChild;
+    const close = (v) => { root.innerHTML = ""; document.removeEventListener("keydown", onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") close(null); };
+    document.addEventListener("keydown", onKey);
+    bd.addEventListener("click", (e) => { if (e.target === bd) close(null); });
+    if (onMount) onMount(root.querySelector(".dialog"), close);
+  });
+}
+function promptDialog(opts) {
+  opts = opts || {};
+  return _dialog(
+    "<h3>" + esc(opts.title || "Escribir") + "</h3>" +
+    "<form><label>" + esc(opts.label || "Texto") +
+    '<input data-dlg-input type="' + (opts.password ? "password" : "text") + '" value="' + esc(opts.value || "") + '" placeholder="' + esc(opts.placeholder || "") + '"></label>' +
+    '<div class="dialog-actions">' +
+    '<button type="button" class="btn-ghost" data-dlg="cancel">Cancelar</button>' +
+    '<button type="submit" class="btn-primary">' + esc(opts.confirmText || "Guardar") + "</button></div></form>",
+    (dlg, close) => {
+      const input = dlg.querySelector("[data-dlg-input]");
+      dlg.querySelector('[data-dlg="cancel"]').addEventListener("click", () => close(null));
+      dlg.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); const v = input.value.trim(); close(v === "" ? null : v); });
+      setTimeout(() => { try { input.select(); } catch (e) { input.focus(); } }, 60);
+    });
+}
+function showErr(id, err) {
+  const el = $("#" + id);
+  if (!el) return;
+  el.textContent = err ? err.message : "";
+  el.classList.toggle("hidden", !err);
+}
+
+/* ================= AUTH ================= */
+async function init() {
+  let needed = false;
+  try { needed = (await api("/api/setup-needed")).needed; } catch (e) { /* servidor aun no */ }
+  $("#setupForm").classList.toggle("hidden", !needed);
+  $("#loginForm").classList.toggle("hidden", needed);
+  try {
+    const r = await api("/api/me");
+    if (r.user) return enterApp(r);
+  } catch (e) { /* no autenticado */ }
+  $("#authView").classList.remove("hidden");
+}
+function enterApp(r) {
+  me = r.user; currency = r.currency || "RD$"; company = r.company || "";
+  $("#authView").classList.add("hidden");
+  $("#mainView").classList.remove("hidden");
+  const inicial = (me.name || me.username || "?").trim().charAt(0).toUpperCase();
+  $("#btnAvatar").textContent = inicial;
+  $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + "</div><div class='user-meta'>@" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + "</div></div></div>";
+  $("#companyInput").value = company; $("#currencyInput").value = currency;
+  loadUsers().catch(() => {});
+  loadModulesAdmin().catch(() => {});
+  const startView = new URLSearchParams(location.search).get("view") || "inicio";
+  showView(startView === "cuenta" ? "cuenta" : "inicio");
+  loadDashboard().catch((e) => toast(e.message, true));
+}
+$("#setupForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("setupErr", null);
+  try {
+    const r = await api("/api/setup", {method: "POST", body: {
+      name: $("#setupName").value.trim(), username: $("#setupUser").value.trim(),
+      password: $("#setupPass").value, company: $("#setupCompany").value.trim()}});
+    enterApp({user: r.user, currency: "RD$"});
+  } catch (err) { showErr("setupErr", err); }
+});
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("loginErr", null);
+  try {
+    await api("/api/login", {method: "POST", body: {username: $("#loginUser").value.trim(), password: $("#loginPass").value}});
+    enterApp(await api("/api/me"));
+  } catch (err) { showErr("loginErr", err); $("#loginPass").value = ""; }
+});
+$("#btnLogout").addEventListener("click", async () => {
+  try { await api("/api/logout", {method: "POST", body: {}}); } catch (e) {}
+  location.reload();
+});
+$("#changePassForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("cpErr", null);
+  if ($("#cpNew").value !== $("#cpConfirm").value) return showErr("cpErr", new Error("La nueva clave no coincide con la confirmación."));
+  try {
+    await api("/api/change-password", {method: "POST", body: {current: $("#cpCurrent").value, password: $("#cpNew").value}});
+    toast("Clave cambiada."); e.target.reset();
+  } catch (err) { showErr("cpErr", err); }
+});
+$("#btnSaveSettings").addEventListener("click", async () => {
+  try {
+    await api("/api/settings", {method: "POST", body: {company: $("#companyInput").value.trim(), currency: $("#currencyInput").value.trim() || "RD$"}});
+    company = $("#companyInput").value.trim(); currency = $("#currencyInput").value.trim() || "RD$";
+    toast("Datos guardados."); loadDashboard().catch(() => {});
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ================= NAVEGACION DEL NUCLEO ================= */
+function showView(v) {
+  currentView = v === "cuenta" ? "cuenta" : "inicio";
+  const isHome = currentView === "inicio";
+  $("#view-inicio").classList.toggle("hidden", !isHome);
+  $("#view-cuenta").classList.toggle("hidden", isHome);
+  $("#btnHome").classList.toggle("hidden", isHome);
+  $("#brandHome").classList.toggle("hidden", !isHome);
+  $("#modTitle").classList.toggle("hidden", isHome);
+  $("#modTitle").textContent = "Cuenta";
+  $("#topTitle").textContent = "ERP";
+  if (!isHome) loadModulesAdmin().catch(() => {});
+  window.scrollTo({top: 0});
+}
+$("#btnHome").addEventListener("click", () => { showView("inicio"); loadDashboard().catch(() => {}); });
+$("#btnAvatar").addEventListener("click", () => showView("cuenta"));
+$("#btnRefresh").addEventListener("click", () => {
+  if (currentView === "inicio") loadDashboard().catch((e) => toast(e.message, true));
+  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); }
+});
+
+/* ================= HOME (apps descubiertas) ================= */
+async function loadDashboard() {
+  const d = await api("/api/dashboard");
+  company = d.company || company;
+  $("#dashTitle").textContent = company || "Inicio";
+  $("#dashSub").textContent = "Hola, " + esc((me && me.name) || "") + " — toca un icono para abrir el módulo.";
+  const tiles = (d.modules || []).filter((m) => !pendingModules.has(m.id)).map((m) =>
+    '<a class="app-tile" href="' + esc(m.url) + '" aria-label="' + esc(m.name) + '">' +
+    '<span class="app-icon has-img"><img class="app-icon-img" src="' + esc(m.icon) + '" alt="" draggable="false" onerror="this.style.display=\'none\'">' +
+    (m.badge > 0 ? '<span class="app-badge">' + (m.badge > 99 ? "99+" : m.badge) + "</span>" : "") + "</span>" +
+    '<span class="app-name">' + esc(m.name) + "</span>" +
+    (m.sub ? '<span class="app-sub">' + esc(m.sub) + "</span>" : "") +
+    "</a>").join("");
+  const cuenta = '<button type="button" class="app-tile" id="tileCuenta" aria-label="Cuenta">' +
+    '<span class="app-icon has-img"><img class="app-icon-img" src="/app/icon-512.png" alt="" draggable="false" onerror="this.style.display=\'none\'"></span>' +
+    '<span class="app-name">Cuenta</span><span class="app-sub">Usuarios y ajustes</span></button>';
+  $("#appGrid").innerHTML = tiles + cuenta || '<p class="hint" style="grid-column:1/-1">No hay módulos instalados todavía. Agrega una carpeta en <code>modules/</code> (ver <code>modules/_template</code>) y aparecerá aquí.</p>';
+  const tc = $("#tileCuenta");
+  if (tc) tc.addEventListener("click", () => showView("cuenta"));
+}
+
+/* ================= MODULOS INSTALADOS (admin) ================= */
+async function loadModulesAdmin() {
+  const r = await api("/api/modules");
+  const box = $("#moduleList");
+  const isAdmin = me && me.role === "admin";
+  const mods = r.modules.filter((x) => !pendingModules.has(x.id));
+  box.innerHTML = mods.length ? mods.map((m) =>
+    '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(m.name) +
+    ' <span class="badge badge-draft">v' + esc(m.version || "?") + "</span>" +
+    (m.enabled ? '<span class="badge badge-paid">activo</span>' : '<span class="badge badge-draft">desactivado</span>') +
+    (!m.loaded ? '<span class="badge badge-submitted">con error</span>' : "") +
+    '</div><div class="user-meta"><code>modules/' + esc(m.id) + "</code> · " + esc(m.description || "") +
+    (m.error ? "<br>Error al cargar: " + esc(m.error) : "") + "</div></div>" +
+    (isAdmin ? '<button type="button" class="btn-mini" data-modtoggle="' + esc(m.id) + '">' + (m.enabled ? "Desactivar" : "Activar") + "</button>" : "") +
+    "</div>").join("")
+    : '<p class="hint">Sin módulos en <code>modules/</code>. Copia <code>modules/_template</code>, renómbrala y complétala: el núcleo la descubre al arrancar.</p>';
+  box.querySelectorAll("[data-modtoggle]").forEach((b) => b.addEventListener("click", async () => {
+    const m = mods.find((x) => x.id === b.dataset.modtoggle);
+    if (!m.enabled) { // activar: inmediato, sin ventana
+      try { await api("/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: true}}); loadModulesAdmin(); loadDashboard().catch(() => {}); toast("Módulo activado."); }
+      catch (err) { toast(err.message, true); }
+      return;
+    }
+    await undoableDelete({
+      title: "Desactivar módulo",
+      message: "«" + m.name + "» dejará de aparecer en el Home y su API/página no responderán. Su carpeta y sus datos quedan intactos.",
+      confirmText: "Desactivar", doneText: "Módulo desactivado.",
+      optimistic: () => {
+        pendingModules.add(m.id);
+        const row = b.closest(".user-row"); if (row) row.remove(); // fuera al instante
+        loadDashboard().catch(() => {});
+      },
+      restore: () => { pendingModules.delete(m.id); loadModulesAdmin(); loadDashboard().catch(() => {}); },
+      execute: async () => { await api("/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: false}}); },
+      onDone: () => { pendingModules.delete(m.id); loadModulesAdmin(); loadDashboard().catch(() => {}); },
+    });
+  }));
+}
+
+/* ================= USUARIOS (solo admin los ve) ================= */
+async function loadUsers() {
+  const r = await api("/api/users");
+  $("#usersCard").classList.remove("hidden");
+  const box = $("#userList");
+  const users = r.users.filter((x) => !pendingUsers.has(x.id));
+  box.innerHTML = users.map((u) => {
+    const self = u.id === me.id;
+    return '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(u.name) + (self ? ' <span class="badge badge-paid">tú</span>' : "") +
+      '</div><div class="user-meta">@' + esc(u.username) + " · " + (u.role === "admin" ? "Administrador" : "Miembro") + (u.active ? "" : " · desactivado") + "</div></div>" +
+      (self ? "" : '<button type="button" class="btn-mini" data-user-role="' + u.id + '">' + (u.role === "admin" ? "Hacer miembro" : "Hacer admin") + "</button>") +
+      (self ? "" : '<button type="button" class="btn-mini" data-user-active="' + u.id + '">' + (u.active ? "Desactivar" : "Activar") + "</button>") +
+      (self ? "" : '<button type="button" class="btn-mini danger" data-user-pass="' + u.id + '">Clave</button>') +
+      "</div>";
+  }).join("");
+  box.querySelectorAll("[data-user-role]").forEach((b) => b.addEventListener("click", async () => {
+    const u = users.find((x) => x.id === b.dataset.userRole);
+    await api("/api/users/" + u.id, {method: "PATCH", body: {role: u.role === "admin" ? "member" : "admin"}});
+    loadUsers();
+  }));
+  box.querySelectorAll("[data-user-active]").forEach((b) => b.addEventListener("click", async () => {
+    const u = users.find((x) => x.id === b.dataset.userActive);
+    if (!u.active) { // reactivar: inmediato, sin ventana
+      try { await api("/api/users/" + u.id, {method: "PATCH", body: {active: true}}); loadUsers(); toast("Usuario reactivado."); }
+      catch (err) { toast(err.message, true); }
+      return;
+    }
+    await undoableDelete({
+      title: "Desactivar usuario",
+      message: "«" + u.name + "» no podrá entrar al ERP. Puedes reactivarlo cuando quieras.",
+      confirmText: "Desactivar", doneText: "Usuario desactivado.",
+      optimistic: () => {
+        pendingUsers.add(u.id);
+        const row = b.closest(".user-row"); if (row) row.remove(); // fuera al instante
+      },
+      restore: () => { pendingUsers.delete(u.id); loadUsers(); },
+      execute: async () => { await api("/api/users/" + u.id, {method: "PATCH", body: {active: false}}); },
+      onDone: () => { pendingUsers.delete(u.id); loadUsers(); },
+    });
+  }));
+  box.querySelectorAll("[data-user-pass]").forEach((b) => b.addEventListener("click", async () => {
+    const pw = await promptDialog({title: "Restablecer clave", label: "Nueva clave temporal (mínimo 6 caracteres)", password: true, confirmText: "Guardar clave"});
+    if (!pw) return;
+    try { await api("/api/users/" + b.dataset.userPass + "/password", {method: "POST", body: {password: pw}}); toast("Clave restablecida."); }
+    catch (err) { toast(err.message, true); }
+  }));
+}
+$("#createUserForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/users", {method: "POST", body: {name: $("#nuName").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value}});
+    e.target.reset(); toast("Usuario creado."); loadUsers();
+  } catch (err) { toast(err.message, true); }
+});
+
+init().catch((e) => { $("#authView").classList.remove("hidden"); console.error(e); });
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}

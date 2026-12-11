@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Gastos — ERP</title>
+<link rel="icon" href="/modules/gastos/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/modules/gastos/style.css?v=6">
+</head>
+<body>
+<div id="loadingBar" class="loading-bar hidden"><span></span></div>
+<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
+<div id="mainView">
+  <header class="topbar">
+    <a id="btnHome" class="home-btn" href="/" title="Volver al inicio del ERP" aria-label="Volver al inicio">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
+      <span>Inicio</span>
+    </a>
+    <span class="mod-title-text" id="modTitle">Gastos</span>
+    <span class="spacer"></span>
+    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
+    <a id="btnAvatar" class="avatar" href="/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
+  </header>
+
+  <main class="wrap">
+    <section id="view-gastos">
+      <div class="seg" role="tablist">
+        <button type="button" data-tab-seg="gastos" class="active">Gastos</button>
+        <button type="button" data-tab-seg="reportes">Reportes</button>
+      </div>
+      <div id="gtab-gastos" data-tab-panel="gastos">
+        <div class="section-head only-desktop" style="margin-bottom:10px"><span class="spacer"></span>
+          <button type="button" id="btnNewExpense" class="btn-primary btn-sm">＋ Nuevo gasto</button></div>
+        <div class="summary" id="summaryCards"></div>
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="searchInput" type="search" placeholder="Buscar descripción, lugar…" autocomplete="off">
+          </div>
+          <button id="btnSelectMode" class="btn-ghost">Seleccionar</button>
+        </div>
+        <div class="chips" id="filterChips">
+          <button data-filter="unassigned" class="chip active">Por reportar</button>
+          <button data-filter="all" class="chip">Todos</button>
+          <button data-filter="month" class="chip">Este mes</button>
+        </div>
+        <div id="selectBar" class="select-bar hidden">
+          <span id="selectInfo">0 seleccionados</span>
+          <button id="btnCreateFromSelection" class="btn-primary btn-sm">Crear reporte</button>
+          <button id="btnCancelSelect" class="btn-ghost btn-sm">Cancelar</button>
+        </div>
+        <div id="expenseList"></div>
+        <div id="expenseEmpty" class="empty hidden"></div>
+      </div>
+      <div id="gtab-reportes" class="hidden" data-tab-panel="reportes">
+        <div class="section-head"><h2>Reportes de reembolso</h2><span class="spacer"></span>
+          <button id="btnNewExpReport" class="btn-primary btn-sm">＋ Nuevo reporte</button></div>
+        <p class="hint">Reúne los gastos de un periodo, mándalo a la empresa y marca cuando te paguen.</p>
+        <div id="reportList"></div>
+        <div id="reportEmpty" class="empty hidden"><p>📄 Aún no tienes reportes.</p></div>
+      </div>
+    </section>
+
+    <section id="view-report-detail" class="hidden">
+      <button id="btnBackReports" class="back-btn">‹ Volver a reportes</button>
+      <div id="reportDetail"></div>
+    </section>
+  </main>
+
+  <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Gastos"></nav>
+  <button id="fab" class="fab" aria-label="Nuevo gasto">＋</button>
+</div>
+
+<!-- ============ SHEET: GASTO ============ -->
+<div id="expenseSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3 id="expenseSheetTitle">Nuevo gasto</h3>
+    <form id="expenseForm">
+      <label>Fecha<input id="exDate" type="date" required></label>
+      <label>Monto<input id="exAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="0.00"></label>
+      <label>Descripción<input id="exDesc" required maxlength="200" placeholder="Ej.: Almuerzo con cliente, gasolina…"></label>
+      <label>Lugar (opcional)<input id="exVendor" maxlength="120" list="vendorList" placeholder="Ej.: Restaurante X" autocomplete="off">
+        <datalist id="vendorList"></datalist></label>
+      <label>Nota (opcional)<textarea id="exNotes" rows="2" maxlength="1000"></textarea></label>
+      <div class="photo-box">
+        <span class="photo-label">Fotos de la factura (opcional, hasta 6)</span>
+        <div id="photoPreview" class="photo-preview hidden"></div>
+        <div class="photo-actions"><button type="button" id="btnPhoto" class="btn-ghost btn-sm">📷 Agregar fotos</button></div>
+        <input id="exPhoto" type="file" accept="image/*,application/pdf" multiple class="hidden">
+        <p class="hint">JPG, PNG o PDF, hasta 6. Las imágenes se reducen solas antes de subir.</p>
+      </div>
+      <p class="form-err hidden" id="exErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="btnDuplicateExpense" class="btn-ghost hidden">⧉ Duplicar</button>
+        <button type="button" id="btnDeleteExpense" class="btn-danger hidden">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelExpense" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary" id="btnSaveExpense">Guardar gasto</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: REPORTE GASTO ============ -->
+<div id="expReportSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Nuevo reporte de reembolso</h3>
+    <form id="expReportForm">
+      <label>Título<input id="rpTitle" maxlength="120" placeholder="Reporte quincena… (opcional)"></label>
+      <div class="row-2">
+        <label>Desde<input id="rpStart" type="date" required></label>
+        <label>Hasta<input id="rpEnd" type="date" required></label>
+      </div>
+      <p class="hint">Gastos sin asignar en ese periodo. Desmarca los que no quieras incluir.</p>
+      <div id="rpCandidates" class="candidate-list"></div>
+      <p class="candidate-total" id="rpTotal"></p>
+      <p class="form-err hidden" id="rpErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelExpReport" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Crear reporte</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="expEditReportSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Editar reporte</h3>
+    <form id="expEditReportForm">
+      <label>Título<input id="erTitle" maxlength="120" required></label>
+      <label>Nota<textarea id="erNotes" rows="3" maxlength="1000"></textarea></label>
+      <div class="row-2">
+        <label>Desde<input id="erStart" type="date"></label>
+        <label>Hasta<input id="erEnd" type="date"></label>
+      </div>
+      <p class="form-err hidden" id="erErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelEditReport" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar cambios</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="expAddSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Agregar gastos a este reporte</h3>
+    <div id="addCandidates" class="candidate-list"></div>
+    <p class="candidate-total" id="addTotal"></p>
+    <p class="form-err hidden" id="addErr"></p>
+    <div class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="btnCancelAdd" class="btn-ghost">Cancelar</button>
+      <button type="button" id="btnConfirmAdd" class="btn-primary">Agregar</button>
+    </div>
+  </div>
+</div>
+
+<div id="expPaidSheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Registrar pago</h3>
+    <form id="expPaidForm">
+      <label>Monto del pago<input id="payAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="0.00"></label>
+      <p class="hint" id="pagoHint"></p>
+      <label>Fecha del pago<input id="paidDate" type="date" required></label>
+      <label>Nota (opcional)<input id="paidNote" maxlength="300" placeholder="Ej.: Transferencia"></label>
+      <p class="form-err hidden" id="paidErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelPaid" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Registrar pago</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: COPIAR TEXTO ============ -->
+<div id="copySheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Texto</h3>
+    <p class="hint">Copia este texto y pégalo donde quieras (por ejemplo, en WhatsApp).</p>
+    <textarea id="copyText" class="copy-text" rows="12" readonly></textarea>
+    <div class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" id="btnCloseCopy" class="btn-ghost">Cerrar</button>
+      <button type="button" id="btnCopyAgain" class="btn-primary">📋 Copiar texto</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ VISOR FOTO ============ -->
+<div id="photoViewer" class="viewer hidden">
+  <div class="viewer-top">
+    <span id="viewerTitle">Factura</span>
+    <span>
+      <a id="viewerOpen" href="#" target="_blank" rel="noopener" class="viewer-link">Abrir original</a>
+      <button id="btnCloseViewer" class="icon-btn light" aria-label="Cerrar">✕</button>
+    </span>
+  </div>
+  <div id="viewerBody" class="viewer-body"></div>
+</div>
+
+<div id="dialogRoot"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="/modules/gastos/script.js?v=6"></script>
+</body>
+</html>

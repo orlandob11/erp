@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Plantilla UI — ERP</title>
+<link rel="icon" href="/modules/mimodulo/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/modules/mimodulo/style.css">
+</head>
+<body>
+<div id="loadingBar" class="loading-bar hidden"><span></span></div>
+<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
+<header class="topbar">
+  <a class="home-btn" href="/">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
+    <span>Inicio</span>
+  </a>
+  <span class="mod-title-text">Kit UI (plantilla)</span>
+</header>
+
+<main class="wrap">
+  <h2>Kit de componentes del ERP</h2>
+  <p class="hint">Página demo de <code>modules/_template</code>. Al crear un módulo copias esta carpeta y te quedas con los componentes que necesites en <code>app/</code> (style.css + script.js). Ver <code>../README.md</code>.</p>
+
+  <div class="seg" role="tablist">
+    <button type="button" data-tab-seg="uno" class="active">Uno</button>
+    <button type="button" data-tab-seg="dos">Dos</button>
+  </div>
+
+  <section data-tab-panel="uno">
+    <div class="card">
+      <h3>Modales y diálogos</h3>
+      <div class="sheet-actions">
+        <button type="button" class="btn-primary btn-sm" id="demoSheet">Abrir sheet</button>
+        <button type="button" class="btn-ghost btn-sm" id="demoConfirm">Confirmar…</button>
+        <button type="button" class="btn-ghost btn-sm" id="demoPrompt">Prompt…</button>
+      </div>
+      <p class="hint">El sheet se cierra arrastrando la agarradera o el título hacia abajo.</p>
+    </div>
+
+    <div class="card">
+      <h3>Toasts</h3>
+      <div class="sheet-actions">
+        <button type="button" class="btn-primary btn-sm" id="demoToast">Toast</button>
+        <button type="button" class="btn-ghost btn-sm" id="demoToastErr">Toast de error</button>
+        <button type="button" class="btn-ghost btn-sm" id="demoToastUndo">Toast con Deshacer</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Acciones destructivas con Deshacer</h3>
+      <div id="demoList">
+        <div class="item"><div class="item-main"><div class="item-title">Elemento demo 1</div><div class="item-meta">Se borra con undoableDelete()</div></div><div class="item-side"><button type="button" class="btn-mini danger" data-demo-del>Eliminar</button></div></div>
+        <div class="item"><div class="item-main"><div class="item-title">Elemento demo 2</div><div class="item-meta">Se borra con undoableDelete()</div></div><div class="item-side"><button type="button" class="btn-mini danger" data-demo-del>Eliminar</button></div></div>
+      </div>
+      <p class="hint">Confirma → desaparece al instante → «Deshacer» durante 6 s → recién ahí se ejecuta el borrado real.</p>
+    </div>
+
+    <div class="card">
+      <h3>Calendario</h3>
+      <label>Fecha (input con calendario)<span class="cal-field"><input id="demoCal" data-calendar readonly placeholder="AAAA-MM-DD"><button type="button" class="cal-btn" id="demoCalBtn" aria-label="Abrir calendario">🗓️</button></span></label>
+      <p class="hint">Enlaza cualquier campo con <code>data-calendar</code> vía <code>attachCalendars()</code>.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost btn-sm" id="demoLoad">Llamada API (carga)</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-tab-panel="dos" class="hidden">
+    <div class="card">
+      <h3>Formularios</h3>
+      <div class="row-2">
+        <label>Texto<input placeholder="Escribe…"></label>
+        <label>Fecha nativa<input type="date"></label>
+      </div>
+      <label>Selector<select><option>Opción A</option><option>Opción B</option></select></label>
+      <label>Nota<textarea rows="2" placeholder="Detalle…"></textarea></label>
+      <label class="check-row"><input type="checkbox" checked><span>Activado<small>Descripción breve del campo</small></span></label>
+      <label class="switch"><input type="checkbox" checked><span class="track"></span><span>Interruptor</span></label>
+      <p class="form-err hidden" id="demoErr">Mensaje de error de formulario.</p>
+      <button type="button" class="btn-primary btn-sm" onclick="document.getElementById('demoErr').classList.toggle('hidden')">Mostrar / ocultar error</button>
+    </div>
+
+    <div class="card">
+      <h3>Resumen, tarjetas y badges</h3>
+      <div class="summary">
+        <div class="sum-card"><span class="sum-label">Pendiente</span><span class="sum-amount">RD$ 1,250.00</span><span class="sum-sub">3 registros</span></div>
+        <div class="sum-card warn"><span class="sum-label">Por cobrar</span><span class="sum-amount">RD$ 800.00</span></div>
+        <div class="sum-card ok"><span class="sum-label">Pagado</span><span class="sum-amount">RD$ 2,000.00</span></div>
+      </div>
+      <div class="item">
+        <div class="item-main"><div class="item-title">Elemento de lista</div><div class="item-meta">Meta secundaria · 12 dic</div></div>
+        <div class="item-side"><span class="item-amount">RD$ 450.00</span><span class="badge badge-submitted">Enviado</span></div>
+      </div>
+      <p style="margin-top:10px">
+        <span class="badge badge-draft">Borrador</span>
+        <span class="badge badge-submitted">Enviado</span>
+        <span class="badge badge-paid">Pagado</span>
+        <span class="badge badge-aging">⚠ 9 días sin pagar</span>
+      </p>
+      <div class="chips" style="margin-top:10px">
+        <button type="button" class="chip active" onclick="this.classList.toggle('active')">Chip activo</button>
+        <button type="button" class="chip" onclick="this.classList.toggle('active')">Chip</button>
+      </div>
+      <div class="search-row"><div class="search-box"><span aria-hidden="true">⌕</span><input type="search" placeholder="Buscar…"></div></div>
+      <div class="empty"><p>Estado vacío de ejemplo.</p></div>
+    </div>
+  </section>
+</main>
+
+<nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones del módulo"></nav>
+
+<div class="sheet-backdrop hidden" id="demoSheetEl">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Sheet de ejemplo</h3>
+    <p class="hint">Arrastra hacia abajo (o toca fuera / Esc) para cerrar.</p>
+    <div class="sheet-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn-ghost" id="demoSheetClose">Cancelar</button>
+      <button type="button" class="btn-primary" onclick="document.getElementById('demoSheetEl').classList.add('hidden')">Aceptar</button>
+    </div>
+  </div>
+</div>
+
+<div id="dialogRoot"></div>
+<div id="calendarRoot"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/modules/mimodulo/script.js"></script>
+</body>
+</html>

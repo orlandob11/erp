@@ -1,0 +1,10 @@
+{
+  "id": "gastos",
+  "name": "Gastos",
+  "version": "1.0.0",
+  "description": "Gastos reembolsables con foto de factura y reportes por periodo.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 10
+}

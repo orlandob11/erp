@@ -1,0 +1,6 @@
+erp.db
+erp.db-wal
+erp.db-shm
+uploads/
+__pycache__/
+*.pyc

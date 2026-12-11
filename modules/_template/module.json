@@ -1,0 +1,10 @@
+{
+  "id": "mimodulo",
+  "name": "Mi módulo",
+  "version": "0.1.0",
+  "description": "Describe aquí qué hace el módulo.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 50
+}

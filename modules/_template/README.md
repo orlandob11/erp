@@ -1,0 +1,38 @@
+# Plantilla de módulo + Kit UI del ERP
+
+Copia esta carpeta a `modules/<tu-modulo>/`, renombra la carpeta, ajusta el
+`id` (debe coincidir con la carpeta) en `module.json`, cambia la constante
+`API` en `app/script.js` y la ruta `/modules/mimodulo/` en `app/index.html`.
+Al reiniciar el núcleo (`docker compose restart`) el módulo aparece en el
+Home. Esta carpeta (`_template`) se ignora al descubrir módulos.
+
+## Contrato del módulo
+
+| Pieza | Qué es |
+|---|---|
+| `module.json` | Manifiesto: `id`, `name`, `version`, `description`, `entry` (backend), `app_dir`, `icon` (tu PWA 512), `order`. |
+| `module.py` | Backend: `register(ctx)` → `{"init_db", "routes", "dashboard"}`. Rutas bajo `/api/modules/<id>/`, tablas con tu prefijo en el mismo `erp.db`, archivos propios en tu carpeta (`uploads/`). Ver el docstring de `module.py`. |
+| `app/` | Tu página en `/modules/<id>/`, con la sesión del núcleo compartida. |
+
+## Kit UI reutilizable (`app/style.css` + `app/script.js`)
+
+Cada módulo trae **su copia** del kit (independencia total: puedes
+adaptarlo), pero todos comparten las mismas piezas y nombres para que el
+sistema se sienta uno solo. La página demo de `app/index.html` muestra
+todo funcionando:
+
+- **Carga:** barra superior + overlay con spinner si la API tarda >350 ms (`api()` ya lo incluye).
+- **Toast:** `toast(msg)`, `toast(msg, true)` de error, o con acción: `toast("Eliminado", {actionLabel:"Deshacer", onAction:fn})`.
+- **Sheets (modales inferiores):** markup `.sheet-backdrop > .sheet > .sheet-grip + h3`; `openSheet(id)`/`closeSheet(id)`; se cierran arrastrando agarradera/título, tocando fuera o con Esc.
+- **Diálogos:** `await confirmDialog({title, message, confirmText, danger})` y `await promptDialog({title, label, password})` (requieren `<div id="dialogRoot">`).
+- **Borrados con Deshacer (global):** `await undoableDelete({title, message, optimistic, restore, execute, onDone})` — confirma, quita de la UI al instante, muestra el toast «Deshacer» 6 s y solo entonces ejecuta el borrado real en el servidor. Úsalo para toda acción destructiva; si tu lista se refresca desde el servidor, mantén un conjunto de IDs pendientes y fíltralos hasta que venza la ventana. Toda acción destructiva reversible por API (desactivar usuario/módulo) también debe ofrecer Deshacer en su toast.
+- **Calendario:** cualquier `<input data-calendar>` se enlaza con `attachCalendars()` (valor ISO `aaaa-mm-dd`, eventos `change`), o `openCalendar(anchor, {value,min,max,onPick})` directo (requiere `<div id="calendarRoot">`).
+- **Tab-bar dinámico:** declara `MODULE_TABS = [{id,label,icon,go?}]`, marca secciones con `data-tab-panel="<id>"` y botones de escritorio con `data-tab-seg="<id>"`; `initModuleTabs({tabs, onTab})` pinta el tab-bar móvil y sincroniza ambos controles.
+- **Formularios:** `label` con input/select/textarea, `.row-2`, `.check-row`, `.switch`, `.form-err`, `.hint`, `.inline-form`, `.cal-field`.
+- **Listas/cards:** `.item`, `.card`, `.summary/.sum-card`, `.badge-*`, `.chip`, `.search-box`, `.empty`, botones `.btn-*`, badges de estado.
+- **Animaciones:** entrada de sheets/diálogos/vistas (`.view-in`), press del FAB, barra de progreso del toast, spinner, `prefers-reduced-motion` respetado.
+
+Convenciones: IDs y clases con los nombres del kit; mensajes de error de
+API en `data.error` (el `api()` del kit ya los convierte en errores con `message`);
+moneda y empresa salen de `/api/me` (núcleo); el botón **Inicio** (arriba a
+la izquierda) siempre vuelve al Home del ERP.

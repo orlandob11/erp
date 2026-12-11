@@ -1,0 +1,814 @@
+"use strict";
+/* Modulo Gastos (independiente): pagina propia en /modules/gastos/,
+   API en /api/modules/gastos/*. Estilo visual heredado de la app Gastos. */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+let me = null, currency = "RD$", company = "", taxId = "";
+let currentView = "inicio";
+let gFilter = "unassigned", gSearch = "", selectMode = false, gTab = "gastos";
+const selected = new Set();
+/* Borrados dentro de su ventana de Deshacer: los refrescos los ocultan. */
+const pendingExpenses = new Set(), pendingReports = new Set(), pendingPayments = new Set();
+let expensesCache = [];
+let editingExpense = null, expensePhotos = []; // {kind:'existing',filename,url,is_pdf} | {kind:'new',data,is_pdf}
+let currentExpReport = null, editingExpReport = null;
+let f606Detail = null, editingInvoice = null, f606Options = null;
+let nomTab = "quincenas", employeesCache = [], periodDetail = null, holidaysCache = [];
+let entryEmpId = null, editingEmployee = null;
+
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+function fmtC(cents) { return currency + " " + (Number(cents || 0) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function fmtN(n) { return (Number(n) || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function todayISO() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function monthStr() { return todayISO().slice(0, 7); }
+function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso); }
+function periodLabel(p) { return (p.half === 1 ? "1ra quincena" : "2da quincena") + " · " + MESES[p.month - 1] + " " + p.year; }
+function f606Label(r) { const per = r.period || ""; return r.name && r.name !== per ? r.name : (per.length === 6 ? per.slice(0, 4) + "-" + per.slice(4) : per || "Sin periodo"); }
+function daysAgo(iso) { if (!iso) return 0; return Math.max(0, Math.floor((Date.now() - new Date(String(iso).slice(0, 10) + "T12:00:00").getTime()) / 86400000)); }
+function isSunday(iso) { const p = String(iso || "").split("-"); if (p.length !== 3) return false; return new Date(+p[0], +p[1] - 1, +p[2]).getDay() === 0; }
+function isDouble(iso) { return isSunday(iso) || holidaysCache.some((h) => h.fecha === iso); }
+
+/* Indicadores de carga: barra superior en cada llamada; overlay con
+   spinner si tarda mas de 350 ms (mismo patron que modules/_template). */
+let _apiInFlight = 0, _loaderTimer = null;
+function loadingStart() {
+  _apiInFlight++;
+  const bar = $("#loadingBar"); if (bar) bar.classList.remove("hidden");
+  clearTimeout(_loaderTimer);
+  _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 350);
+}
+function loadingEnd() {
+  _apiInFlight = Math.max(0, _apiInFlight - 1);
+  if (_apiInFlight > 0) return;
+  clearTimeout(_loaderTimer);
+  const bar = $("#loadingBar"); if (bar) bar.classList.add("hidden");
+  const p = $("#pageLoader"); if (p) p.classList.add("hidden");
+}
+async function api(path, opts) {
+  opts = opts || {};
+  loadingStart();
+  try {
+    const res = await fetch(path, {
+      method: opts.method || "GET",
+      headers: opts.body !== undefined ? {"Content-Type": "application/json"} : undefined,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      credentials: "same-origin",
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Error " + res.status));
+      err.status = res.status; err.data = data;
+      throw err;
+    }
+    return data;
+  } finally {
+    loadingEnd();
+  }
+}
+function download(url) {
+  const a = document.createElement("a");
+  a.href = url; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+}
+/* Toast del kit (modules/_template): con accion opcional estilo Deshacer. */
+function toast(msg, optsOrErr, onAction) {
+  const isErr = optsOrErr === true;
+  const opts = (optsOrErr && typeof optsOrErr === "object") ? optsOrErr : {};
+  const action = opts.onAction || onAction || null;
+  const t = $("#toast");
+  t.innerHTML = '<span class="toast-msg">' + esc(msg) + "</span>" +
+    (action ? '<button type="button" class="toast-undo">' + esc(opts.actionLabel || "Deshacer") + "</button>" : "") +
+    (isErr ? "" : '<span class="toast-bar"></span>');
+  t.className = "toast" + (isErr ? " err" : "");
+  clearTimeout(toast._timer);
+  const hide = () => t.classList.add("hidden");
+  toast._timer = setTimeout(hide, opts.ms || 3200);
+  if (action) {
+    const btn = t.querySelector(".toast-undo");
+    if (btn) btn.addEventListener("click", () => { clearTimeout(toast._timer); hide(); action(); });
+  }
+}
+/* Accion destructiva con Deshacer (kit global): confirmar -> optimista ->
+   toast Deshacer 6 s -> recien ahi se ejecuta el DELETE en el servidor. */
+async function undoableDelete(opts) {
+  opts = opts || {};
+  const ok = await confirmDialog({
+    title: opts.title || "Eliminar",
+    message: opts.message || "Esta acción se puede deshacer durante unos segundos.",
+    confirmText: opts.confirmText || "Eliminar",
+    cancelText: opts.cancelText || "Cancelar",
+    danger: true,
+  });
+  if (!ok) return false;
+  let cancelled = false;
+  if (opts.optimistic) opts.optimistic();
+  toast(opts.doneText || "Eliminado", {
+    actionLabel: opts.undoLabel || "Deshacer", ms: opts.undoWindowMs || 6000,
+    onAction: () => { cancelled = true; if (opts.restore) opts.restore(); },
+  });
+  await new Promise((r) => setTimeout(r, opts.undoWindowMs || 6000));
+  if (cancelled) return false;
+  try {
+    if (opts.execute) await opts.execute();
+    if (opts.onDone) opts.onDone();
+    return true;
+  } catch (e) {
+    if (opts.restore) opts.restore();
+    toast(e.message, true);
+    return false;
+  }
+}
+/* Dialogos del kit: confirmDialog({title,message,danger,confirmText}) -> Promise<bool> */
+function _dialog(html, onMount) {
+  const root = $("#dialogRoot");
+  if (!root) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true">' + html + "</div></div>";
+    const bd = root.firstElementChild;
+    const close = (v) => { root.innerHTML = ""; document.removeEventListener("keydown", onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") close(null); };
+    document.addEventListener("keydown", onKey);
+    bd.addEventListener("click", (e) => { if (e.target === bd) close(null); });
+    if (onMount) onMount(root.querySelector(".dialog"), close);
+  });
+}
+function confirmDialog(opts) {
+  opts = opts || {};
+  return _dialog(
+    "<h3>" + esc(opts.title || "Confirmar") + "</h3>" +
+    (opts.message ? '<p class="dialog-msg">' + esc(opts.message) + "</p>" : "") +
+    '<div class="dialog-actions">' +
+    '<button type="button" class="btn-ghost" data-dlg="cancel">' + esc(opts.cancelText || "Cancelar") + "</button>" +
+    '<button type="button" class="' + (opts.danger ? "btn-danger" : "btn-primary") + '" data-dlg="ok">' + esc(opts.confirmText || "Aceptar") + "</button></div>",
+    (dlg, close) => {
+      dlg.querySelector('[data-dlg="ok"]').addEventListener("click", () => close(true));
+      dlg.querySelector('[data-dlg="cancel"]').addEventListener("click", () => close(false));
+    });
+}
+function resetSheetTransform(backdrop) {
+  const sheet = backdrop.querySelector(".sheet");
+  if (!sheet) return;
+  sheet.style.transition = ""; sheet.style.transform = "";
+  sheet.classList.remove("dragging");
+}
+function openSheet(id) {
+  const bd = $("#" + id);
+  resetSheetTransform(bd);
+  bd.classList.remove("hidden");
+  const f = $("#" + id + " input:not([type=hidden]), #" + id + " select");
+  if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 60);
+}
+function closeSheet(id) {
+  const bd = $("#" + id);
+  resetSheetTransform(bd);
+  bd.classList.add("hidden");
+}
+$$(".sheet-backdrop").forEach((bd) => bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.add("hidden"); }));
+/* ---------- cierre por arrastre hacia abajo (manija: agarradera y titulo) ---------- */
+function setupSheetDrag() {
+  document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
+    const sheet = backdrop.querySelector(".sheet");
+    if (!sheet) return;
+    let startY = 0, startT = 0, lastY = 0, dragging = false, pointerId = null;
+    function endDrag(commit) {
+      if (!dragging) return;
+      dragging = false;
+      sheet.classList.remove("dragging");
+      const dy = lastY - startY;
+      const dt = Math.max(1, performance.now() - startT);
+      const velocity = dy / dt; // px/ms
+      if (commit && (dy > 100 || (dy > 45 && velocity > 0.45))) {
+        sheet.style.transition = "transform .22s ease-in";
+        sheet.style.transform = "translateY(105%)";
+        setTimeout(() => { backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
+      } else {
+        sheet.style.transition = "transform .25s ease-out";
+        sheet.style.transform = "translateY(0)";
+        setTimeout(() => resetSheetTransform(backdrop), 260);
+      }
+    }
+    sheet.querySelectorAll(".sheet-grip, h3").forEach((handle) => {
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button > 0 || dragging) return;
+        dragging = true; pointerId = e.pointerId;
+        startY = lastY = e.clientY; startT = performance.now();
+        sheet.classList.add("dragging");
+        sheet.style.transition = "none";
+        try { handle.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+        e.preventDefault();
+      });
+      handle.addEventListener("pointermove", (e) => {
+        if (!dragging || e.pointerId !== pointerId) return;
+        lastY = e.clientY;
+        const dy = lastY - startY;
+        const applied = dy < 0 ? dy * 0.3 : dy; // resistencia hacia arriba
+        sheet.style.transform = "translateY(" + applied + "px)";
+      });
+      handle.addEventListener("pointerup", (e) => { if (e.pointerId === pointerId) endDrag(true); });
+      handle.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) endDrag(false); });
+    });
+  });
+}
+setupSheetDrag();
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".sheet-backdrop:not(.hidden)").forEach((bd) => bd.classList.add("hidden")); });
+function showErr(id, err) { const el = $("#" + id); if (!el) return; el.textContent = err ? err.message : ""; el.classList.toggle("hidden", !err); }
+function copyText(txt) {
+  const clean = String(txt).replace(/[*_~`]/g, "").replace(/\s+$/g, "");
+  const done = () => toast("Texto copiado.");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(clean).then(done, () => { $("#copyText").value = clean; openSheet("copySheet"); });
+  } else { $("#copyText").value = clean; openSheet("copySheet"); }
+}
+$("#btnCloseCopy").addEventListener("click", () => closeSheet("copySheet"));
+$("#btnCopyAgain").addEventListener("click", () => { const v = $("#copyText").value; $("#copyText").select(); copyText(v); closeSheet("copySheet"); });
+
+/* ================= GASTOS ================= */
+function setGTab(t) {
+  setActiveTab(t); // el tab-bar dinamico (abajo) muestra el panel y sincroniza seg/tabbar
+}
+// El segmentado [data-tab-seg] lo enlaza initModuleTabs(); setGTab queda como atajo programatico.
+let summaryCache = {unassigned_cents: 0, unassigned_count: 0, submitted_cents: 0, paid_cents: 0};
+function renderSummary() {
+  const g = summaryCache;
+  $("#summaryCards").innerHTML =
+    '<button type="button" class="sum-card" data-sum="unassigned"><span class="sum-label">Por reportar</span><span class="sum-amount">' + esc(fmtC(g.unassigned_cents)) + '</span><span class="sum-sub">' + g.unassigned_count + ' gasto(s)</span></button>' +
+    '<button type="button" class="sum-card warn" data-sum="submitted"><span class="sum-label">Por cobrar</span><span class="sum-amount">' + esc(fmtC(g.submitted_cents)) + '</span><span class="sum-sub">reportes enviados</span></button>' +
+    '<button type="button" class="sum-card ok" data-sum="paid"><span class="sum-label">Ya pagado</span><span class="sum-amount">' + esc(fmtC(g.paid_cents)) + "</span></button>";
+  $$("#summaryCards [data-sum]").forEach((el) => el.addEventListener("click", () => {
+    if (el.dataset.sum === "unassigned") setGFilter("unassigned");
+    else { // ir a reportes
+      setGTab("reportes");
+    }
+  }));
+}
+function setGFilter(f) {
+  gFilter = f;
+  $$("#filterChips .chip").forEach((c) => c.classList.toggle("active", c.dataset.filter === f));
+  loadGastos();
+}
+$$("#filterChips .chip").forEach((c) => c.addEventListener("click", () => setGFilter(c.dataset.filter)));
+$("#searchInput").addEventListener("input", (e) => { gSearch = e.target.value.trim(); clearTimeout(loadGastos._t); loadGastos._t = setTimeout(loadGastos, 250); });
+$("#btnSelectMode").addEventListener("click", () => {
+  selectMode = !selectMode;
+  if (!selectMode) selected.clear();
+  $("#btnSelectMode").textContent = selectMode ? "Cancelar" : "Seleccionar";
+  $("#selectBar").classList.toggle("hidden", !selectMode);
+  if (selectMode && gFilter !== "unassigned") setGFilter("unassigned"); else loadGastos();
+});
+$("#btnCancelSelect").addEventListener("click", () => $("#btnSelectMode").click());
+function updateSelectInfo() { $("#selectInfo").textContent = selected.size + " seleccionados"; }
+$("#btnCreateFromSelection").addEventListener("click", () => openExpReportSheet(Array.from(selected)));
+
+async function loadGastos() {
+  try {
+    const d = await api(API + "/summary");
+    summaryCache = d;
+    renderSummary();
+  } catch (e) {}
+  const params = new URLSearchParams();
+  if (gFilter === "month") { params.set("scope", "all"); params.set("month", monthStr()); }
+  else params.set("scope", gFilter);
+  if (gSearch) params.set("q", gSearch);
+  try {
+    const r = await api(API + "/expenses?" + params.toString());
+    expensesCache = r.expenses.filter((e) => !pendingExpenses.has(e.id));
+    renderExpenses(expensesCache);
+    $("#expenseEmpty").classList.toggle("hidden", expensesCache.length > 0);
+    if (!expensesCache.length) $("#expenseEmpty").innerHTML = gSearch ? "<p>🔍 Sin resultados para esa búsqueda.</p>" : "<p>🧾 Aún no tienes gastos aquí.</p><p>Toca <strong>＋</strong> para apuntar el primero.</p>";
+    try {
+      const v = await api(API + "/vendors");
+      $("#vendorList").innerHTML = v.vendors.map((x) => '<option value="' + esc(x) + '">').join("");
+    } catch (e) {}
+  } catch (e) { toast(e.message, true); }
+}
+/* Markup y helpers de cards: identicos a la app original de Gastos. */
+let reportsCache = [];
+function fmtDate(iso, withYear) {
+  if (!iso) return "";
+  const p = String(iso).slice(0, 10).split("-").map(Number);
+  if (p.length !== 3 || p.some(isNaN)) return iso;
+  const d = new Date(p[0], p[1] - 1, p[2]);
+  const opts = {weekday: "short", day: "numeric", month: "short"};
+  if (withYear) opts.year = "numeric";
+  return d.toLocaleDateString("es", opts);
+}
+function fmtPeriod(r) {
+  if (r.period_start && r.period_end) return fmtDate(r.period_start) + " al " + fmtDate(r.period_end, true);
+  if (r.period_start) return "Desde " + fmtDate(r.period_start, true);
+  if (r.period_end) return "Hasta " + fmtDate(r.period_end, true);
+  return "Sin periodo definido";
+}
+function daysSinceSubmitted(r) {
+  if (!r.submitted_at) return null;
+  const p = String(r.submitted_at).slice(0, 10).split("-").map(Number);
+  if (p.length !== 3 || p.some(isNaN)) return null;
+  const then = new Date(p[0], p[1] - 1, p[2]);
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  const d = Math.floor((now - then) / 86400000);
+  return d >= 0 ? d : null;
+}
+const PENDING_ALERT_DAYS = 7;
+function isAging(r) { const d = daysSinceSubmitted(r); return d !== null && d >= PENDING_ALERT_DAYS; }
+function submittedAgoText(r) {
+  const d = daysSinceSubmitted(r);
+  if (d === null) return "";
+  return d === 0 ? " · Enviado hoy" : " · Enviado hace " + d + " día" + (d === 1 ? "" : "s");
+}
+function agingBadge(r) {
+  const d = daysSinceSubmitted(r);
+  if (d === null || d < PENDING_ALERT_DAYS) return "";
+  return ' <span class="badge badge-aging">⚠ ' + d + " días sin pagar</span>";
+}
+function reportOf(expense) {
+  if (!expense.report_id) return null;
+  return reportsCache.find((r) => r.id === expense.report_id) || null;
+}
+function expenseStatusBadge(e) {
+  const rep = reportOf(e);
+  if (rep) return '<span class="badge badge-' + rep.status + '">' + esc(STATUS_LABEL[rep.status] || rep.status) + "</span>";
+  if (gFilter !== "unassigned") return '<span class="badge badge-unassigned">Sin asignar</span>';
+  return "";
+}
+function thumbHtml(e) {
+  const first = (e.photos && e.photos.length) ? e.photos[0]
+    : (e.photo_url ? {url: e.photo_url, is_pdf: e.photo_is_pdf} : null);
+  if (!first) return "";
+  const count = (e.photos && e.photos.length) ? e.photos.length : 1;
+  const badge = count > 1 ? '<span class="thumb-count">×' + count + "</span>" : "";
+  const inner = first.is_pdf
+    ? '<div class="thumb pdf" title="Ver factura">📄</div>'
+    : '<img class="thumb" src="' + esc(first.url) + '" alt="Factura" loading="lazy">';
+  return '<span class="thumb-wrap" data-photo-url="' + esc(first.url) + '" data-photo-pdf="' + (first.is_pdf ? "1" : "") + '">' + inner + badge + "</span>";
+}
+function expenseItemHTML(e, inReport) {
+  const p = String(e.date || "").split("-").map(Number);
+  const dt = new Date(p[0], p[1] - 1, p[2]);
+  const day = dt.getDate();
+  const mon = dt.toLocaleDateString("es", {month: "short"}).replace(".", "");
+  const meta = e.vendor ? esc(e.vendor) : "";
+  const checked = selected.has(e.id) ? "checked" : "";
+  return '<div class="expense-item" data-exp="' + esc(e.id) + '" role="button" tabindex="0">' +
+    (selectMode && !inReport ? '<input type="checkbox" class="check" data-check="' + e.id + '" ' + checked + ' aria-label="Seleccionar">' : "") +
+    '<div class="date-badge"><span class="d">' + esc(day) + '</span><span class="m">' + esc(mon) + "</span></div>" +
+    '<div class="expense-main"><div class="expense-desc">' + esc(e.description) + '</div><div class="expense-meta">' + meta + '</div><div class="expense-meta">' + expenseStatusBadge(e) + "</div></div>" +
+    '<div class="expense-side"><span class="expense-amount">' + esc(fmtC(e.amount_cents)) + "</span>" + thumbHtml(e) + "</div>" +
+    "</div>";
+}
+function renderExpenses(list) {
+  const box = $("#expenseList");
+  box.innerHTML = list.map((e) => expenseItemHTML(e, false)).join("") +
+    (list.length ? '<p class="list-total">' + list.length + " gasto(s) · Total " + esc(fmtC(list.reduce((s, e) => s + e.amount_cents, 0))) + "</p>" : "");
+  box.querySelectorAll("[data-exp]").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      const id = el.dataset.exp;
+      const e = list.find((x) => x.id === id);
+      if (!e) return;
+      if (selectMode) {
+        if (selected.has(id)) selected.delete(id); else selected.add(id);
+        const c = el.querySelector("[data-check]"); if (c) c.checked = selected.has(id);
+        el.style.borderColor = selected.has(id) ? "var(--brand)" : "";
+        updateSelectInfo(); return;
+      }
+      const photo = ev.target.closest("[data-photo-url]");
+      if (photo) {
+        ev.stopPropagation();
+        openViewer(photo.dataset.photoUrl, photo.dataset.photoPdf === "1", e.description);
+        return;
+      }
+      openExpenseSheet(e);
+    });
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      const e = list.find((x) => x.id === el.dataset.exp);
+      if (e && !selectMode) openExpenseSheet(e);
+    });
+  });
+  updateSelectInfo();
+}
+/* --- fotos --- */
+function photoToDataURL(file) {
+  return new Promise((resolve, reject) => {
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+      const r = new FileReader(); r.onload = () => resolve({data: r.result, is_pdf: true}); r.onerror = reject; r.readAsDataURL(file); return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 1600; let w = img.naturalWidth, h = img.naturalHeight;
+      const scale = Math.min(1, max / Math.max(w, h)); w = Math.round(w * scale); h = Math.round(h * scale);
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      cv.getContext("2d").drawImage(img, 0, 0, w, h); URL.revokeObjectURL(url);
+      resolve({data: cv.toDataURL("image/jpeg", 0.85), is_pdf: false});
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); const r = new FileReader(); r.onload = () => resolve({data: r.result, is_pdf: false}); r.onerror = reject; r.readAsDataURL(file); };
+    img.src = url;
+  });
+}
+async function handlePhotoFiles(files) {
+  const room = 6 - expensePhotos.length;
+  for (const f of Array.from(files).slice(0, Math.max(0, room))) {
+    try { const r = await photoToDataURL(f); expensePhotos.push(Object.assign({kind: "new"}, r)); }
+    catch (e) { toast("No se pudo leer una foto.", true); }
+  }
+  renderPhotoPreview();
+}
+$("#btnPhoto").addEventListener("click", () => $("#exPhoto").click());
+$("#exPhoto").addEventListener("change", async (e) => { await handlePhotoFiles(e.target.files); e.target.value = ""; });
+function renderPhotoPreview() {
+  const box = $("#photoPreview");
+  box.classList.toggle("hidden", !expensePhotos.length);
+  box.innerHTML = expensePhotos.length ? '<div class="photo-grid">' + expensePhotos.map((p, i) =>
+    '<div class="photo-thumb">' + (p.is_pdf ? '<div class="photo-pdf">📄</div>' : '<img src="' + esc(p.kind === "existing" ? p.url : p.data) + '" alt="">') +
+    '<button type="button" class="photo-rm" data-rmphoto="' + i + '" aria-label="Quitar foto">✕</button></div>').join("") + "</div>" : "";
+  box.querySelectorAll("[data-rmphoto]").forEach((b) => b.addEventListener("click", () => { expensePhotos.splice(+b.dataset.rmphoto, 1); renderPhotoPreview(); }));
+}
+function openExpenseSheet(exp) {
+  editingExpense = exp || null;
+  expensePhotos = exp ? (exp.photos || []).map((p) => ({kind: "existing", filename: p.filename, url: p.url, is_pdf: p.is_pdf})) : [];
+  $("#expenseSheetTitle").textContent = exp ? "Editar gasto" : "Nuevo gasto";
+  $("#exDate").value = exp ? exp.date : todayISO();
+  $("#exAmount").value = exp ? (exp.amount_cents / 100).toFixed(2) : "";
+  $("#exDesc").value = exp ? exp.description : "";
+  $("#exVendor").value = exp ? exp.vendor : "";
+  $("#exNotes").value = exp ? exp.notes : "";
+  $("#btnDeleteExpense").classList.toggle("hidden", !exp);
+  $("#btnDuplicateExpense").classList.toggle("hidden", !exp);
+  showErr("exErr", null);
+  renderPhotoPreview();
+  openSheet("expenseSheet");
+}
+$("#btnCancelExpense").addEventListener("click", () => closeSheet("expenseSheet"));
+$("#btnDeleteExpense").addEventListener("click", async () => {
+  const exp = editingExpense;
+  if (!exp) return;
+  const inDetail = currentView === "reporte-detalle" && currentExpReport && currentExpReport.expenses.some((x) => x.id === exp.id);
+  const refresh = () => { loadGastos(); if (inDetail && currentExpReport) openExpReport(currentExpReport.id, true); };
+  await undoableDelete({
+    title: "Eliminar gasto", message: "Se eliminará este gasto.", confirmText: "Eliminar", doneText: "Gasto eliminado",
+    optimistic: () => {
+      pendingExpenses.add(exp.id);
+      closeSheet("expenseSheet");
+      expensesCache = expensesCache.filter((x) => x.id !== exp.id);
+      renderExpenses(expensesCache);
+      $("#expenseEmpty").classList.toggle("hidden", expensesCache.length > 0);
+      if (inDetail) { const el = document.querySelector('#reportDetail [data-exp="' + exp.id + '"]'); if (el) el.remove(); }
+    },
+    restore: () => { pendingExpenses.delete(exp.id); refresh(); },
+    execute: async () => { await api(API + "/expenses/" + exp.id, {method: "DELETE"}); },
+    onDone: () => { pendingExpenses.delete(exp.id); refresh(); },
+  });
+});
+$("#btnDuplicateExpense").addEventListener("click", () => {
+  if (!editingExpense) return;
+  const src = editingExpense;
+  editingExpense = null; expensePhotos = [];
+  $("#expenseSheetTitle").textContent = "Nuevo gasto (copia)";
+  $("#exDate").value = todayISO();
+  $("#btnDeleteExpense").classList.add("hidden"); $("#btnDuplicateExpense").classList.add("hidden");
+  renderPhotoPreview();
+  toast("Copia lista: ajusta la fecha y guarda.");
+});
+$("#expenseForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("exErr", null);
+  const payload = {
+    date: $("#exDate").value, amount: parseFloat($("#exAmount").value),
+    description: $("#exDesc").value.trim(), vendor: $("#exVendor").value.trim(),
+    notes: $("#exNotes").value.trim(),
+    photos: expensePhotos.map((p) => p.kind === "existing" ? {filename: p.filename} : {data: p.data}),
+  };
+  try {
+    if (editingExpense) await api(API + "/expenses/" + editingExpense.id, {method: "PATCH", body: payload});
+    else await api(API + "/expenses", {method: "POST", body: Object.assign({client_id: "erp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8)}, payload)});
+    closeSheet("expenseSheet"); toast("Gasto guardado."); loadGastos();
+    if (currentView === "reporte-detalle" && currentExpReport) openExpReport(currentExpReport.id, true);
+  } catch (err) { showErr("exErr", err); }
+});
+/* visor */
+function openViewer(url, isPdf, title) {
+  $("#viewerTitle").textContent = title || "Factura";
+  $("#viewerOpen").href = url;
+  $("#viewerBody").innerHTML = isPdf ? '<iframe src="' + esc(url) + '" title="PDF"></iframe>' : '<img src="' + esc(url) + '" alt="Foto de la factura">';
+  $("#photoViewer").classList.remove("hidden");
+}
+$("#btnCloseViewer").addEventListener("click", () => { $("#photoViewer").classList.add("hidden"); $("#viewerBody").innerHTML = ""; });
+
+/* --- reportes de gasto --- */
+const STATUS_LABEL = {draft: "Borrador", submitted: "Enviado", paid: "Pagado"};
+function renderReportsList(list) {
+    const box = $("#reportList");
+    box.innerHTML = list.map((rep) =>
+      '<article class="report-card' + (isAging(rep) ? " aging" : "") + '">' +
+      '<div class="rc-top"><div><div class="report-title">' + esc(rep.title) + '</div><div class="report-period">' + esc(fmtPeriod(rep)) + "</div></div>" +
+      '<span class="badge badge-' + rep.status + '">' + esc(STATUS_LABEL[rep.status] || rep.status) + "</span></div>" +
+      '<div class="report-total">' + esc(fmtC(rep.total_cents)) + "</div>" +
+      '<div class="report-sub">' + rep.expense_count + " gasto" + (rep.expense_count === 1 ? "" : "s") +
+      (rep.status === "paid" && rep.paid_at ? " · Pagado el " + esc(fmtDate(rep.paid_at)) : "") +
+      (rep.status === "submitted" ? esc(submittedAgoText(rep)) : "") +
+      (rep.paid_cents > 0 && rep.status !== "paid" ? " · Pagado " + esc(fmtC(rep.paid_cents)) + " de " + esc(fmtC(rep.total_cents)) : "") + agingBadge(rep) + "</div>" +
+      '<div class="report-actions">' +
+      '<button type="button" class="btn-primary btn-sm" data-open-report="' + rep.id + '">Ver detalle</button>' +
+      '<button type="button" class="btn-ghost btn-sm" data-copy-report="' + rep.id + '">📋 Copiar texto</button>' +
+      "</div></article>").join("");
+    $("#reportEmpty").classList.toggle("hidden", list.length > 0);
+    box.querySelectorAll("[data-open-report]").forEach((el) => el.addEventListener("click", () => openExpReport(el.dataset.openReport)));
+    box.querySelectorAll("[data-copy-report]").forEach((el) => el.addEventListener("click", async () => {
+      try { copyText((await api(API + "/reports/" + el.dataset.copyReport)).report.text || ""); }
+      catch (e) { toast(e.message, true); }
+    }));
+}
+async function loadExpReports() {
+  try {
+    const r = await api(API + "/reports");
+    reportsCache = r.reports.filter((x) => !pendingReports.has(x.id));
+    renderReportsList(reportsCache);
+  } catch (e) { toast(e.message, true); }
+}
+async function openExpReport(id, keep) {
+  try {
+    const r = await api(API + "/reports/" + id);
+    /* Durante una ventana de Deshacer el servidor aun tiene el dato:
+       se oculta aqui y se recalculan los totales visibles. */
+    const _expBefore = (r.report.expenses || []).reduce((s, e) => s + e.amount_cents, 0);
+    r.report.expenses = (r.report.expenses || []).filter((e) => !pendingExpenses.has(e.id));
+    r.report.total_cents = (r.report.total_cents || 0) - (_expBefore - r.report.expenses.reduce((s, e) => s + e.amount_cents, 0));
+    const _paidBefore = r.report.payments ? r.report.payments.length : 0;
+    r.report.payments = (r.report.payments || []).filter((p) => !pendingPayments.has(p.id));
+    if (r.report.payments.length !== _paidBefore) {
+      r.report.paid_cents = r.report.payments.reduce((s, p) => s + p.amount_cents, 0);
+      r.report.remaining_cents = Math.max(0, r.report.total_cents - r.report.paid_cents);
+      if (r.report.status === "paid" && r.report.paid_cents < r.report.total_cents) r.report.status = "submitted";
+    }
+    r.report.expense_count = r.report.expenses.length;
+    currentExpReport = r.report;
+    reportsCache = [r.report].concat(reportsCache.filter((x) => x.id !== r.report.id));
+    if (!keep) showDetailView();
+    const rep = r.report;
+    const isPaid = rep.status === "paid";
+    $("#reportDetail").innerHTML =
+      '<div class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(rep.title) + '</div>' +
+      '<div class="report-period">' + (rep.period_start ? "Periodo: " + dmy(rep.period_start) + " – " + dmy(rep.period_end) : "Sin periodo") + "</div></div>" +
+      '<span class="badge ' + (isPaid ? "badge-paid" : rep.status === "submitted" ? "badge-submitted" : "badge-draft") + '">' + STATUS_LABEL[rep.status] + "</span></div>" +
+      '<div class="report-total">' + esc(fmtC(rep.total_cents)) + '</div><div class="report-sub">' + rep.expenses.length + " gasto(s)" +
+      (rep.paid_cents ? " · pagado " + esc(fmtC(rep.paid_cents)) + " de " + esc(fmtC(rep.total_cents)) : "") + "</div>" +
+      (rep.notes ? '<p class="hint" style="margin-top:.5rem">' + esc(rep.notes) + "</p>" : "") +
+      (isPaid && rep.paid_at ? '<div class="paid-note">Pagado el ' + esc(dmy(rep.paid_at)) + (rep.paid_note ? " · " + esc(rep.paid_note) : "") + "</div>" : "") +
+      "</div>" +
+      '<div class="detail-actions">' +
+      (rep.status === "draft" ? '<button type="button" class="btn-primary" id="btnMarkSubmitted">Marcar enviado</button>' : "") +
+      (rep.status === "submitted" ? '<button type="button" class="btn-primary" id="btnRegPayment">Registrar pago</button><button type="button" class="btn-ghost" id="btnBackDraft">Volver a borrador</button>' : "") +
+      (isPaid ? '<button type="button" class="btn-ghost" id="btnBackDraft">Reabrir a borrador</button>' : "") +
+      "</div>" +
+      '<div class="detail-actions">' +
+      (!isPaid ? '<button type="button" class="btn-ghost" id="btnEditReport2">Editar</button><button type="button" class="btn-ghost" id="btnAddToReport">Agregar gastos</button>' : "") +
+      '<button type="button" class="btn-ghost" id="btnCopyReport">📋 Copiar texto</button>' +
+      '<button type="button" class="btn-ghost" id="btnCsvReport">⬇ CSV</button>' +
+      '<button type="button" class="btn-ghost" id="btnTxtReport">⬇ TXT</button>' +
+      (!isPaid ? '<button type="button" class="btn-danger-ghost" id="btnDeleteReport">Eliminar reporte</button>' : "") +
+      "</div>" +
+      (rep.payments && rep.payments.length ? '<h3>Pagos registrados</h3><div class="payment-list">' + rep.payments.map((p) =>
+        '<div class="payment-item"><span class="payment-main"><strong>' + esc(fmtC(p.amount_cents)) + "</strong> · " + esc(dmy(p.paid_at)) + (p.note ? " · " + esc(p.note) : "") + "</span>" +
+        (!isPaid ? '<button type="button" class="remove-btn" data-delpay="' + p.id + '" aria-label="Quitar pago">✕</button>' : "") + "</div>").join("") + "</div>" : "") +
+      "<h3>Detalle</h3>" +
+      rep.expenses.map((e) => expenseItemHTML(e, true) + "").join("") +
+      (rep.expenses.length ? "" : '<div class="empty"><p>Este reporte no tiene gastos todavía.</p></div>');
+    // quitar gastos del reporte: clic en gasto -> editar (desde ahi tambien puedes... ) usamos data-remove
+    $$("#reportDetail [data-exp]").forEach((el) => el.addEventListener("click", (ev) => {
+      const e = rep.expenses.find((x) => x.id === el.dataset.exp);
+      if (!e) return;
+      const photo = ev.target.closest("[data-photo-url]");
+      if (photo) {
+        ev.stopPropagation();
+        openViewer(photo.dataset.photoUrl, photo.dataset.photoPdf === "1", e.description);
+        return;
+      }
+      openExpenseSheet(e);
+    }));
+    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
+    on("#btnMarkSubmitted", async () => { try { await api(API + "/reports/" + rep.id + "/status", {method: "POST", body: {status: "submitted"}}); toast("Reporte enviado."); openExpReport(rep.id, true); loadExpReports(); } catch (e) { toast(e.message, true); } });
+    on("#btnBackDraft", async () => { try { await api(API + "/reports/" + rep.id + "/status", {method: "POST", body: {status: "draft"}}); toast("Reporte en borrador."); openExpReport(rep.id, true); loadExpReports(); } catch (e) { toast(e.message, true); } });
+    on("#btnRegPayment", () => {
+      $("#payAmount").value = ""; $("#paidDate").value = todayISO(); $("#paidNote").value = "";
+      $("#pagoHint").textContent = "Pendiente: " + fmtC(rep.remaining_cents) + " de " + fmtC(rep.total_cents) + ". Puedes registrar pagos parciales.";
+      showErr("paidErr", null); openSheet("expPaidSheet");
+    });
+    on("#btnCopyReport", () => copyText(rep.text || ""));
+    on("#btnCsvReport", () => download(API + "/reports/" + rep.id + "/csv"));
+    on("#btnTxtReport", () => download(API + "/reports/" + rep.id + "/txt"));
+    on("#btnEditReport2", () => {
+      editingExpReport = rep;
+      $("#erTitle").value = rep.title; $("#erNotes").value = rep.notes; $("#erStart").value = rep.period_start; $("#erEnd").value = rep.period_end;
+      showErr("erErr", null); openSheet("expEditReportSheet");
+    });
+    on("#btnAddToReport", () => openAddToReportSheet(rep));
+    on("#btnDeleteReport", async () => {
+      await undoableDelete({
+        title: "Eliminar reporte", message: "Sus gastos volverán a «Por reportar» (no se borran).", confirmText: "Eliminar reporte", doneText: "Reporte eliminado",
+        optimistic: () => {
+          pendingReports.add(rep.id);
+          reportsCache = reportsCache.filter((x) => x.id !== rep.id);
+          showListView(); setGTab("reportes");
+          renderReportsList(reportsCache); // fuera al instante, sin esperar red
+        },
+        restore: () => { pendingReports.delete(rep.id); loadExpReports(); },
+        execute: async () => { await api(API + "/reports/" + rep.id, {method: "DELETE"}); },
+        onDone: () => { pendingReports.delete(rep.id); loadExpReports(); loadGastos(); },
+      });
+    });
+    $$("#reportDetail [data-delpay]").forEach((b) => b.addEventListener("click", async () => {
+      const payId = b.dataset.delpay;
+      await undoableDelete({
+        title: "Quitar pago", message: "Se quitará este pago del reporte.", confirmText: "Quitar pago", doneText: "Pago quitado",
+        optimistic: () => {
+          pendingPayments.add(payId);
+          const row = b.closest(".payment-item"); if (row) row.remove(); // fuera al instante
+          openExpReport(rep.id, true);
+        },
+        restore: () => { pendingPayments.delete(payId); openExpReport(rep.id, true); },
+        execute: async () => { await api(API + "/reports/" + rep.id + "/payments/" + payId, {method: "DELETE"}); },
+        onDone: () => { pendingPayments.delete(payId); openExpReport(rep.id, true); loadExpReports(); },
+      });
+    }));
+  } catch (e) { toast(e.message, true); }
+}
+$("#btnBackReports").addEventListener("click", () => { showListView(); setGTab("reportes"); loadExpReports(); });
+$("#expPaidForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("paidErr", null);
+  try {
+    await api(API + "/reports/" + currentExpReport.id + "/payments", {method: "POST", body: {amount: parseFloat($("#payAmount").value), paid_at: $("#paidDate").value, note: $("#paidNote").value.trim()}});
+    closeSheet("expPaidSheet"); toast("Pago registrado."); openExpReport(currentExpReport.id, true); loadExpReports(); loadGastos();
+  } catch (err) { showErr("paidErr", err); }
+});
+$("#btnCancelPaid").addEventListener("click", () => closeSheet("expPaidSheet"));
+$("#expEditReportForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("erErr", null);
+  try {
+    await api(API + "/reports/" + editingExpReport.id, {method: "PATCH", body: {title: $("#erTitle").value.trim(), notes: $("#erNotes").value.trim(), period_start: $("#erStart").value, period_end: $("#erEnd").value}});
+    closeSheet("expEditReportSheet"); toast("Reporte actualizado."); openExpReport(editingExpReport.id, true); loadExpReports();
+  } catch (err) { showErr("erErr", err); }
+});
+$("#btnCancelEditReport").addEventListener("click", () => closeSheet("expEditReportSheet"));
+
+let candidateCache = [];
+function renderCandidates(boxId, totalId, list, preselected) {
+  candidateCache = list;
+  const box = $("#" + boxId);
+  box.innerHTML = list.length ? list.map((e) => {
+    const checked = preselected && preselected.has(e.id);
+    return '<label class="candidate"><input type="checkbox" data-cand="' + e.id + '"' + (checked || !preselected ? " checked" : "") + '><span class="cand-main"><strong>' + esc(e.description) + '</strong><br><span class="user-meta">' + esc(dmy(e.date)) + (e.vendor ? " · " + esc(e.vendor) : "") + '</span></span><span style="font-weight:800">' + esc(fmtC(e.amount_cents)) + "</span></label>";
+  }).join("") : '<p class="hint" style="padding:10px">No hay gastos sin asignar en este periodo.</p>';
+  const upd = () => {
+    const ids = $$("#" + boxId + " [data-cand]:checked").map((c) => c.dataset.cand);
+    const tot = list.filter((e) => ids.includes(e.id)).reduce((s, e) => s + e.amount_cents, 0);
+    $("#" + totalId).textContent = ids.length ? ids.length + " gasto(s) · " + fmtC(tot) : "";
+  };
+  box.querySelectorAll("[data-cand]").forEach((c) => c.addEventListener("change", upd));
+  upd();
+}
+function checkedCandidates(boxId) { return $$("#" + boxId + " [data-cand]:checked").map((c) => c.dataset.cand); }
+async function openExpReportSheet(preselectIds) {
+  try {
+    const r = await api(API + "/expenses?scope=unassigned");
+    const list = r.expenses;
+    let pre = preselectIds ? new Set(preselectIds) : null;
+    if (preselectIds && preselectIds.length) {
+      const dates = list.filter((e) => pre.has(e.id)).map((e) => e.date).sort();
+      $("#rpStart").value = dates[0] || todayISO().slice(0, 8) + "01";
+      $("#rpEnd").value = dates[dates.length - 1] || todayISO();
+    } else {
+      $("#rpStart").value = todayISO().slice(0, 8) + "01"; $("#rpEnd").value = todayISO();
+    }
+    $("#rpTitle").value = "";
+    const applyPeriod = () => {
+      const s = $("#rpStart").value, en = $("#rpEnd").value;
+      const filtered = list.filter((e) => (!s || e.date >= s) && (!en || e.date <= en));
+      renderCandidates("rpCandidates", "rpTotal", filtered, pre || new Set(filtered.map((e) => e.id)));
+    };
+    $("#rpStart").onchange = applyPeriod; $("#rpEnd").onchange = applyPeriod;
+    applyPeriod();
+    showErr("rpErr", null);
+    openSheet("expReportSheet");
+  } catch (e) { toast(e.message, true); }
+}
+$("#btnNewExpReport").addEventListener("click", () => openExpReportSheet());
+$("#btnCancelExpReport").addEventListener("click", () => closeSheet("expReportSheet"));
+$("#expReportForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("rpErr", null);
+  const ids = checkedCandidates("rpCandidates");
+  if (!ids.length) return showErr("rpErr", new Error("Selecciona al menos un gasto."));
+  try {
+    const r = await api(API + "/reports", {method: "POST", body: {title: $("#rpTitle").value.trim(), period_start: $("#rpStart").value, period_end: $("#rpEnd").value, expense_ids: ids}});
+    closeSheet("expReportSheet"); toast("Reporte creado.");
+    selected.clear(); selectMode = false; $("#btnSelectMode").textContent = "Seleccionar"; $("#selectBar").classList.add("hidden");
+    loadGastos(); loadExpReports(); openExpReport(r.report.id);
+  } catch (err) { showErr("rpErr", err); }
+});
+async function openAddToReportSheet(rep) {
+  try {
+    const r = await api(API + "/expenses?scope=unassigned");
+    renderCandidates("addCandidates", "addTotal", r.expenses, new Set());
+    showErr("addErr", null); openSheet("expAddSheet");
+    $("#btnConfirmAdd").onclick = async () => {
+      const ids = checkedCandidates("addCandidates");
+      if (!ids.length) return showErr("addErr", new Error("Selecciona al menos un gasto."));
+      try {
+        await api(API + "/reports/" + rep.id + "/add-expenses", {method: "POST", body: {expense_ids: ids}});
+        closeSheet("expAddSheet"); toast("Gastos agregados."); openExpReport(rep.id, true); loadGastos();
+      } catch (err) { showErr("addErr", err); }
+    };
+  } catch (e) { toast(e.message, true); }
+}
+$("#btnCancelAdd").addEventListener("click", () => closeSheet("expAddSheet"));
+
+
+/* ================= MODULO: navegacion propia e inicio =================
+   Este script es independiente del nucleo: su API es /api/modules/gastos,
+   el boton Inicio (arriba a la izquierda) vuelve al Home del ERP (/) y
+   el tab-bar inferior solo cambia entre Gastos y Reportes. */
+const API = "/api/modules/gastos";
+let detailOpen = false;
+/* ===== Tab-bar dinamico del modulo (mismo bloque que en modules/_template) =====
+   Cada modulo declara sus tabs; las secciones llevan data-tab-panel="<id>"
+   y el control de escritorio, botones [data-tab-seg="<id>"]. En movil
+   manda el tab-bar inferior; al cambiar de tab se muestra su panel. */
+let activeTabId = null, moduleTabsCfg = [], tabsOnTab = null;
+function renderModuleTabbar() {
+  const bar = $("#moduleTabbar");
+  if (!bar) return;
+  bar.classList.toggle("hidden", !moduleTabsCfg.length);
+  bar.innerHTML = moduleTabsCfg.map((t) =>
+    '<button type="button" class="nav-btn' + (t.id === activeTabId ? " active" : "") + '" data-mtab="' + esc(t.id) + '">' +
+    '<span class="nav-ico">' + t.icon + "</span><span>" + esc(t.label) + "</span></button>").join("");
+}
+function setActiveTab(id) {
+  activeTabId = id; gTab = id;
+  $$("[data-tab-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.tabPanel !== id));
+  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === id));
+  renderModuleTabbar();
+  if (tabsOnTab) tabsOnTab(id);
+  updateFab();
+}
+function initModuleTabs(cfg) {
+  moduleTabsCfg = cfg.tabs; tabsOnTab = cfg.onTab || null;
+  $("#moduleTabbar").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mtab]");
+    if (!b) return;
+    const t = moduleTabsCfg.find((x) => x.id === b.dataset.mtab);
+    if (t && t.go) t.go(); else setActiveTab(b.dataset.mtab);
+  });
+  $$("[data-tab-seg]").forEach((b) => b.addEventListener("click", () => setActiveTab(b.dataset.tabSeg)));
+  setActiveTab(cfg.tabs[0].id);
+}
+function showDetailView() {
+  detailOpen = true; currentView = "reporte-detalle";
+  $("#view-gastos").classList.add("hidden");
+  $("#view-report-detail").classList.remove("hidden");
+  activeTabId = "reportes"; gTab = "reportes";
+  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === "reportes"));
+  renderModuleTabbar(); updateFab();
+  window.scrollTo({top: 0});
+}
+function showListView() {
+  detailOpen = false; currentView = "gastos";
+  $("#view-report-detail").classList.add("hidden");
+  $("#view-gastos").classList.remove("hidden");
+  renderModuleTabbar(); updateFab();
+}
+function updateFab() {
+  const fab = $("#fab");
+  let label = "", action = null;
+  if (!detailOpen) {
+    if (gTab === "gastos") { label = "Nuevo gasto"; action = () => openExpenseSheet(); }
+    else { label = "Nuevo reporte"; action = () => openExpReportSheet(); }
+  }
+  fab.classList.toggle("hidden", !action);
+  fab.setAttribute("aria-label", label);
+  fab.onclick = action;
+}
+$("#btnNewExpense").addEventListener("click", () => openExpenseSheet());
+$("#btnRefresh").addEventListener("click", () => {
+  loadGastos(); loadExpReports();
+  if (detailOpen && currentExpReport) openExpReport(currentExpReport.id, true);
+});
+(async function initModule() {
+  try {
+    const r = await api("/api/me");
+    me = r.user; currency = r.currency || "RD$";
+    $("#btnAvatar").textContent = ((me.name || me.username || "?").trim().charAt(0) || "?").toUpperCase();
+  } catch (e) {
+    location.href = "/"; return;
+  }
+  initModuleTabs({
+    tabs: [
+      {id: "gastos", label: "Gastos", icon: "🧾", go: () => { showListView(); setActiveTab("gastos"); loadGastos(); }},
+      {id: "reportes", label: "Reportes", icon: "📄", go: () => { showListView(); setActiveTab("reportes"); }},
+    ],
+    onTab: (id) => { if (id === "reportes") loadExpReports(); },
+  });
+  loadGastos();
+  loadExpReports();
+})();

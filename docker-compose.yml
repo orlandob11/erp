@@ -1,0 +1,11 @@
+services:
+  app:
+    image: python:3.12-alpine
+    container_name: erp-app
+    ports:
+      - "8088:80"
+    volumes:
+      - .:/app
+    working_dir: /app
+    command: python server.py
+    restart: unless-stopped
