@@ -236,18 +236,23 @@ $("#btnRefresh").addEventListener("click", () => {
 });
 
 /* ================= HOME (apps descubiertas) ================= */
+let homeModulesById = {};
 async function loadDashboard() {
   const d = await api("/api/dashboard");
   company = d.company || company;
+  homeModulesById = {};
+  (d.modules || []).forEach((m) => { homeModulesById[m.id] = m; });
   $("#dashTitle").textContent = company || "Inicio";
-  $("#dashSub").textContent = "Hola, " + esc((me && me.name) || "") + " — toca un icono para abrir el módulo.";
+  $("#dashSub").textContent = "Hola, " + esc((me && me.name) || "") + " — toca un icono para abrir el módulo. Manténlo presionado para atajos.";
+  /* Tiles como <button>, no <a>: en iOS un enlace con long-press abre la
+     previsualizacion nativa y pelea con nuestro menu de atajos. */
   const tiles = (d.modules || []).filter((m) => !pendingModules.has(m.id)).map((m) =>
-    '<a class="app-tile" href="' + esc(m.url) + '" aria-label="' + esc(m.name) + '">' +
+    '<button type="button" class="app-tile" data-module="' + esc(m.id) + '" data-url="' + esc(m.url) + '" aria-label="' + esc(m.name) + '">' +
     '<span class="app-icon has-img"><img class="app-icon-img" src="' + esc(m.icon) + '" alt="" draggable="false" onerror="this.style.display=\'none\'">' +
     (m.badge > 0 ? '<span class="app-badge">' + (m.badge > 99 ? "99+" : m.badge) + "</span>" : "") + "</span>" +
     '<span class="app-name">' + esc(m.name) + "</span>" +
     (m.sub ? '<span class="app-sub">' + esc(m.sub) + "</span>" : "") +
-    "</a>").join("");
+    "</button>").join("");
   const cuenta = '<button type="button" class="app-tile" id="tileCuenta" aria-label="Cuenta">' +
     '<span class="app-icon has-img"><img class="app-icon-img" src="/app/icon-512.png" alt="" draggable="false" onerror="this.style.display=\'none\'"></span>' +
     '<span class="app-name">Cuenta</span><span class="app-sub">Usuarios y ajustes</span></button>';
@@ -255,6 +260,91 @@ async function loadDashboard() {
   const tc = $("#tileCuenta");
   if (tc) tc.addEventListener("click", () => showView("cuenta"));
 }
+
+/* ================= MENU DE ATAJOS (long-press en el Home) =================
+   Cada modulo declara "shortcuts" en su module.json; el nucleo agrega
+   "Desactivar modulo" (solo admin, con Deshacer). */
+function closeShortcutMenu() {
+  const menu = $("#shortcutMenu");
+  if (menu) { menu.classList.add("hidden"); menu.innerHTML = ""; }
+  $$("#appGrid .longpressing").forEach((el) => el.classList.remove("longpressing"));
+}
+function showShortcutMenu(moduleId, x, y) {
+  const m = homeModulesById[moduleId];
+  const menu = $("#shortcutMenu");
+  if (!m || !menu) return;
+  const items = (m.shortcuts || []).map((s) =>
+    '<a class="sc-item" href="' + esc(s.url) + '" role="menuitem"><span class="sc-ico">' + esc(s.icon || "•") + "</span><span>" + esc(s.label) + "</span></a>").join("");
+  const admin = me && me.role === "admin";
+  menu.innerHTML =
+    '<div class="sc-head"><img src="' + esc(m.icon) + '" alt=""><span>' + esc(m.name) + "</span></div>" + items +
+    (admin ? '<div class="sc-divider"></div><button type="button" class="sc-item danger" data-sc-disable="' + esc(m.id) + '" role="menuitem"><span class="sc-ico">⏻</span><span>Desactivar módulo</span></button>' : "");
+  menu.classList.remove("hidden");
+  const w = menu.offsetWidth || 260, hgt = menu.offsetHeight || 160;
+  let left = Math.max(8, Math.min(x, window.innerWidth - w - 8));
+  let top = y + 8;
+  if (top + hgt > window.innerHeight - 8) top = Math.max(8, y - hgt - 8);
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+  const dis = menu.querySelector("[data-sc-disable]");
+  if (dis) dis.addEventListener("click", () => { closeShortcutMenu(); desactivarModulo(m); });
+}
+async function desactivarModulo(m) {
+  await undoableDelete({
+    title: "Desactivar módulo",
+    message: "«" + m.name + "» dejará de aparecer en el Home y su API/página no responderán. Su carpeta y sus datos quedan intactos.",
+    confirmText: "Desactivar", doneText: "Módulo desactivado.",
+    optimistic: () => { pendingModules.add(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
+    restore: () => { pendingModules.delete(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
+    execute: async () => { await api("/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: false}}); },
+    onDone: () => { pendingModules.delete(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
+  });
+}
+let lpTimer = null, lpFired = false, lpTile = null, lpStartX = 0, lpStartY = 0;
+function clearLongPress() {
+  if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
+  if (lpTile) lpTile.classList.remove("longpressing");
+}
+$("#appGrid").addEventListener("pointerdown", (e) => {
+  const tile = e.target.closest("[data-module]");
+  if (!tile) return;
+  lpFired = false; lpTile = tile; lpStartX = e.clientX; lpStartY = e.clientY;
+  tile.classList.add("longpressing");
+  lpTimer = setTimeout(() => {
+    lpTimer = null; lpFired = true;
+    tile.classList.remove("longpressing");
+    try { if (navigator.vibrate) navigator.vibrate(10); } catch (err) { /* noop */ }
+    const r = tile.getBoundingClientRect();
+    showShortcutMenu(tile.dataset.module, r.left, r.bottom);
+  }, 480);
+});
+$("#appGrid").addEventListener("pointermove", (e) => {
+  if (!lpTimer) return;
+  if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > 12) clearLongPress();
+});
+$("#appGrid").addEventListener("pointerup", clearLongPress);
+$("#appGrid").addEventListener("pointercancel", clearLongPress);
+$("#appGrid").addEventListener("pointerleave", clearLongPress);
+$("#appGrid").addEventListener("click", (e) => {
+  if (lpFired) { e.preventDefault(); e.stopPropagation(); } // no resetea: lo consume el bubble
+}, true);
+$("#appGrid").addEventListener("click", (e) => {
+  if (lpFired) { lpFired = false; return; } // fue long-press: no navegar
+  const tile = e.target.closest("[data-module]");
+  if (tile) location.href = tile.dataset.url;
+});
+$("#appGrid").addEventListener("contextmenu", (e) => {
+  const tile = e.target.closest("[data-module]");
+  if (!tile) return;
+  e.preventDefault();
+  clearLongPress();
+  showShortcutMenu(tile.dataset.module, e.clientX || tile.getBoundingClientRect().left, e.clientY || tile.getBoundingClientRect().bottom);
+});
+document.addEventListener("pointerdown", (e) => {
+  const menu = $("#shortcutMenu");
+  if (menu && !menu.classList.contains("hidden") && !menu.contains(e.target) && !e.target.closest("[data-module]")) closeShortcutMenu();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShortcutMenu(); });
 
 /* ================= MODULOS INSTALADOS (admin) ================= */
 async function loadModulesAdmin() {
@@ -279,19 +369,7 @@ async function loadModulesAdmin() {
       catch (err) { toast(err.message, true); }
       return;
     }
-    await undoableDelete({
-      title: "Desactivar módulo",
-      message: "«" + m.name + "» dejará de aparecer en el Home y su API/página no responderán. Su carpeta y sus datos quedan intactos.",
-      confirmText: "Desactivar", doneText: "Módulo desactivado.",
-      optimistic: () => {
-        pendingModules.add(m.id);
-        const row = b.closest(".user-row"); if (row) row.remove(); // fuera al instante
-        loadDashboard().catch(() => {});
-      },
-      restore: () => { pendingModules.delete(m.id); loadModulesAdmin(); loadDashboard().catch(() => {}); },
-      execute: async () => { await api("/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: false}}); },
-      onDone: () => { pendingModules.delete(m.id); loadModulesAdmin(); loadDashboard().catch(() => {}); },
-    });
+    await desactivarModulo(m);
   }));
 }
 

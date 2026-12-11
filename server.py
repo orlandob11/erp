@@ -216,6 +216,28 @@ def enabled_modules():
     return sorted(out, key=lambda m: (m["order"], m["id"]))
 
 
+def module_shortcuts(m):
+    """Atajos declarados en el manifiesto (long-press en el Home).
+    Solo se aceptan URLs dentro de la pagina del propio modulo."""
+    out = []
+    raw = m["manifest"].get("shortcuts") or []
+    if not isinstance(raw, list):
+        return out
+    for s in raw[:8]:
+        if not isinstance(s, dict):
+            continue
+        url = clean_str(s.get("url"), 200)
+        if not url.startswith(m["page"]):
+            continue
+        out.append({
+            "id": clean_str(s.get("id"), 40),
+            "label": clean_str(s.get("label"), 60) or clean_str(s.get("id"), 40),
+            "icon": clean_str(s.get("icon"), 8) or "•",
+            "url": url,
+        })
+    return out
+
+
 def module_public(m, conn=None):
     row = None
     if conn is not None:
@@ -227,6 +249,7 @@ def module_public(m, conn=None):
         "url": m["page"], "loaded": m["loaded"], "error": m["error"],
         "enabled": bool(row["enabled"]) if row else module_enabled(m["id"]),
         "routes": len(m["routes"]),
+        "shortcuts": module_shortcuts(m),
     }
 
 

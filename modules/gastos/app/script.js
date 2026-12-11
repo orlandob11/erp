@@ -528,6 +528,55 @@ async function loadExpReports() {
     renderReportsList(reportsCache);
   } catch (e) { toast(e.message, true); }
 }
+/* ---------- menus Exportar / Acciones (mismo patron que la app original) ---------- */
+function closeMenus() {
+  ["exportMenu", "actionsMenu"].forEach((id) => { const m = document.getElementById(id); if (m) m.classList.add("hidden"); });
+  $$('[data-action="export-menu"],[data-action="actions-menu"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+function toggleMenu(menu, btn) {
+  if (!menu || !btn) return;
+  const willOpen = menu.classList.contains("hidden");
+  closeMenus();
+  if (willOpen) { menu.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); }
+}
+function buildPrint(report) {
+  const rows = (report.expenses || []).map((e) =>
+    "<tr><td>" + esc(fmtDate(e.date)) + "</td><td>" + esc(e.description) + "</td><td>" + esc(e.vendor) + '</td><td class="r">' + esc(fmtC(e.amount_cents)) + "</td></tr>").join("");
+  const pa = $("#printArea");
+  if (!pa) return;
+  pa.innerHTML = "<h1>" + esc(report.title) + "</h1>" +
+    '<div class="p-sub">Reporte de gastos reembolsables · ' + esc(fmtPeriod(report)) + " · Estado: " + esc(STATUS_LABEL[report.status] || report.status) +
+    (report.paid_at ? " · Pagado el " + esc(fmtDate(report.paid_at, true)) : "") +
+    (report.paid_cents > 0 && report.status !== "paid" ? " · Pagado parcial: " + esc(fmtC(report.paid_cents)) + " de " + esc(fmtC(report.total_cents)) : "") + "</div>" +
+    "<table><thead><tr><th>Fecha</th><th>Descripción</th><th>Lugar</th><th class=\"r\">Monto</th></tr></thead><tbody>" + rows + "</tbody></table>" +
+    '<div class="p-total">Total: ' + esc(fmtC(report.total_cents)) + "</div>" +
+    (report.notes ? '<div class="p-note">' + esc(report.notes) + "</div>" : "");
+  window.print();
+}
+async function downloadReportPdf(report) {
+  try {
+    const res = await fetch(API + "/reports/" + report.id + "/pdf", {credentials: "same-origin"});
+    if (!res.ok) throw new Error("No se pudo generar el PDF");
+    const blob = await res.blob();
+    const fname = "reporte_" + report.title.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40) + ".pdf";
+    if (typeof File !== "undefined") {
+      const file = new File([blob], fname, {type: "application/pdf"});
+      if (navigator.canShare && navigator.canShare({files: [file]})) {
+        try { await navigator.share({files: [file], title: report.title}); return; }
+        catch (e) { if (e && e.name === "AbortError") return; }
+      }
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fname;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast("PDF descargado");
+  } catch (e) {
+    buildPrint(report);
+    toast("No se pudo descargar el PDF; se abrió la impresión", true);
+  }
+}
 async function openExpReport(id, keep) {
   try {
     const r = await api(API + "/reports/" + id);
@@ -549,34 +598,56 @@ async function openExpReport(id, keep) {
     if (!keep) showDetailView();
     const rep = r.report;
     const isPaid = rep.status === "paid";
+    /* Detalle identico en estructura a la app original: card + menus
+       Exportar (WhatsApp/copiar/PDF/CSV/ZIP) y Acciones. */
+    const paidPct = Math.min(100, Math.round((rep.paid_cents || 0) * 100 / Math.max(1, rep.total_cents)));
+    const actionItems =
+      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="edit" role="menuitem"><span class="ei-ico">✏️</span><span class="ei-main"><span class="ei-title">Editar reporte</span><span class="ei-sub">Título, nota y periodo</span></span></button>') +
+      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="add" role="menuitem"><span class="ei-ico">＋</span><span class="ei-main"><span class="ei-title">Agregar gastos</span><span class="ei-sub">Sumar gastos sin asignar a este reporte</span></span></button>') +
+      (rep.status === "draft" ? '<button type="button" class="export-item" data-report-action="submit" role="menuitem"><span class="ei-ico">☑</span><span class="ei-main"><span class="ei-title">Marcar como enviado</span><span class="ei-sub">Ya lo mandaste a la empresa</span></span></button>' : "") +
+      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="paid" role="menuitem"><span class="ei-ico">💵</span><span class="ei-main"><span class="ei-title">Registrar pago</span><span class="ei-sub">Pago total o parcial del reporte</span></span></button>') +
+      (rep.status === "draft" ? "" : '<button type="button" class="export-item" data-report-action="draft" role="menuitem"><span class="ei-ico">↩</span><span class="ei-main"><span class="ei-title">' + (isPaid ? "Reabrir reporte" : "Volver a borrador") + '</span><span class="ei-sub">Quitar el envío' + (isPaid ? "/pago" : "") + " para poder editarlo</span></span></button>") +
+      '<button type="button" class="export-item danger" data-report-action="delete" role="menuitem"><span class="ei-ico">🗑</span><span class="ei-main"><span class="ei-title">Eliminar reporte</span><span class="ei-sub">Los gastos quedan por reportar</span></span></button>';
+    const detailRows = rep.expenses.map((e) => {
+      const p = String(e.date || "").split("-").map(Number);
+      const dt = new Date(p[0], p[1] - 1, p[2]);
+      return '<div class="expense-item" data-exp="' + esc(e.id) + '" role="button" tabindex="0">' +
+        '<div class="date-badge"><span class="d">' + esc(dt.getDate()) + '</span><span class="m">' + esc(dt.toLocaleDateString("es", {month: "short"}).replace(".", "")) + "</span></div>" +
+        '<div class="expense-main"><div class="expense-desc">' + esc(e.description) + '</div><div class="expense-meta">' + (e.vendor ? esc(e.vendor) : "") + (e.notes ? (e.vendor ? " · " : "") + esc(e.notes) : "") + "</div></div>" +
+        '<span class="expense-amount">' + esc(fmtC(e.amount_cents)) + "</span>" + thumbHtml(e) +
+        (isPaid ? "" : '<button type="button" class="btn-mini" data-edit-exp="' + esc(e.id) + '" title="Editar">Editar</button><button type="button" class="remove-btn" data-remove-exp="' + esc(e.id) + '" title="Quitar del reporte" aria-label="Quitar del reporte">✕</button>') +
+        "</div>";
+    }).join("");
     $("#reportDetail").innerHTML =
-      '<div class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(rep.title) + '</div>' +
-      '<div class="report-period">' + (rep.period_start ? "Periodo: " + dmy(rep.period_start) + " – " + dmy(rep.period_end) : "Sin periodo") + "</div></div>" +
-      '<span class="badge ' + (isPaid ? "badge-paid" : rep.status === "submitted" ? "badge-submitted" : "badge-draft") + '">' + STATUS_LABEL[rep.status] + "</span></div>" +
-      '<div class="report-total">' + esc(fmtC(rep.total_cents)) + '</div><div class="report-sub">' + rep.expenses.length + " gasto(s)" +
-      (rep.paid_cents ? " · pagado " + esc(fmtC(rep.paid_cents)) + " de " + esc(fmtC(rep.total_cents)) : "") + "</div>" +
-      (rep.notes ? '<p class="hint" style="margin-top:.5rem">' + esc(rep.notes) + "</p>" : "") +
-      (isPaid && rep.paid_at ? '<div class="paid-note">Pagado el ' + esc(dmy(rep.paid_at)) + (rep.paid_note ? " · " + esc(rep.paid_note) : "") + "</div>" : "") +
-      "</div>" +
+      '<article class="report-card' + (isAging(rep) ? " aging" : "") + '">' +
+      '<div class="rc-top"><div><div class="report-title">' + esc(rep.title) + '</div><div class="report-period">' + esc(fmtPeriod(rep)) + "</div></div>" +
+      '<span class="badge badge-' + rep.status + '">' + esc(STATUS_LABEL[rep.status] || rep.status) + "</span></div>" +
+      '<div class="report-total">' + esc(fmtC(rep.total_cents)) + "</div>" +
+      '<div class="report-sub">' + rep.expense_count + " gasto" + (rep.expense_count === 1 ? "" : "s") +
+      (rep.status === "submitted" ? esc(submittedAgoText(rep)) : "") +
+      (rep.paid_cents > 0 && rep.status !== "paid" ? " · Pagado " + esc(fmtC(rep.paid_cents)) + " de " + esc(fmtC(rep.total_cents)) : "") + agingBadge(rep) + "</div>" +
+      (rep.paid_cents > 0 ? '<div class="paid-progress"><div class="pp-bar"><span style="width:' + paidPct + '%"></span></div><div class="pp-text">Pagado ' + esc(fmtC(rep.paid_cents)) + " de " + esc(fmtC(rep.total_cents)) + " (" + paidPct + "%)" + (rep.remaining_cents > 0 ? " · Faltan " + esc(fmtC(rep.remaining_cents)) : "") + "</div></div>" : "") +
+      ((rep.payments && rep.payments.length) ? '<div class="payment-list">' + rep.payments.map((p) =>
+        '<div class="payment-item"><span class="payment-main">' + esc(fmtDate(p.paid_at, true)) + (p.note ? " · " + esc(p.note) : "") + '</span><span class="expense-amount">' + esc(fmtC(p.amount_cents)) + '</span><button type="button" class="remove-btn" data-del-payment="' + esc(p.id) + '" title="Eliminar pago" aria-label="Eliminar pago">✕</button></div>').join("") + "</div>" : "") +
+      (rep.notes ? '<p class="hint">' + esc(rep.notes) + "</p>" : "") +
+      (isPaid ? "" : '<p class="hint">Este reporte aún no está pagado: puedes agregar más gastos antes de marcarlo como pagado.</p>') +
+      "</article>" +
+      (isPaid ? '<div class="paid-note">✅ Pagado el ' + esc(fmtDate(rep.paid_at, true)) + (rep.paid_note ? " · " + esc(rep.paid_note) : "") + "</div>" : "") +
       '<div class="detail-actions">' +
-      (rep.status === "draft" ? '<button type="button" class="btn-primary" id="btnMarkSubmitted">Marcar enviado</button>' : "") +
-      (rep.status === "submitted" ? '<button type="button" class="btn-primary" id="btnRegPayment">Registrar pago</button><button type="button" class="btn-ghost" id="btnBackDraft">Volver a borrador</button>' : "") +
-      (isPaid ? '<button type="button" class="btn-ghost" id="btnBackDraft">Reabrir a borrador</button>' : "") +
+      '<div class="export-wrap"><button type="button" class="btn-primary" data-action="export-menu" aria-haspopup="menu" aria-expanded="false">⬆ Exportar ▾</button>' +
+      '<div class="export-menu align-left hidden" id="exportMenu" role="menu">' +
+      '<button type="button" class="export-item" data-export="whatsapp" role="menuitem"><span class="ei-ico">💬</span><span class="ei-main"><span class="ei-title">WhatsApp</span><span class="ei-sub">Abrir WhatsApp con el texto listo</span></span></button>' +
+      '<button type="button" class="export-item" data-export="copy" role="menuitem"><span class="ei-ico">📋</span><span class="ei-main"><span class="ei-title">Copiar texto</span><span class="ei-sub">Pegar en WhatsApp u otro lado</span></span></button>' +
+      '<button type="button" class="export-item" data-export="print" role="menuitem"><span class="ei-ico">🖨</span><span class="ei-main"><span class="ei-title">PDF</span><span class="ei-sub">Descargar o compartir el PDF</span></span></button>' +
+      '<button type="button" class="export-item" data-export="csv" role="menuitem"><span class="ei-ico">⬇</span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>' +
+      '<button type="button" class="export-item" data-export="zip" role="menuitem"><span class="ei-ico">📦</span><span class="ei-main"><span class="ei-title">ZIP completo</span><span class="ei-sub">PDF + CSV + texto + fotos de facturas</span></span></button>' +
+      "</div></div>" +
+      '<div class="export-wrap"><button type="button" class="btn-ghost" data-action="actions-menu" aria-haspopup="menu" aria-expanded="false">⚙ Acciones ▾</button>' +
+      '<div class="export-menu hidden" id="actionsMenu" role="menu">' + actionItems + "</div></div>" +
       "</div>" +
-      '<div class="detail-actions">' +
-      (!isPaid ? '<button type="button" class="btn-ghost" id="btnEditReport2">Editar</button><button type="button" class="btn-ghost" id="btnAddToReport">Agregar gastos</button>' : "") +
-      '<button type="button" class="btn-ghost" id="btnCopyReport">📋 Copiar texto</button>' +
-      '<button type="button" class="btn-ghost" id="btnCsvReport">⬇ CSV</button>' +
-      '<button type="button" class="btn-ghost" id="btnTxtReport">⬇ TXT</button>' +
-      (!isPaid ? '<button type="button" class="btn-danger-ghost" id="btnDeleteReport">Eliminar reporte</button>' : "") +
-      "</div>" +
-      (rep.payments && rep.payments.length ? '<h3>Pagos registrados</h3><div class="payment-list">' + rep.payments.map((p) =>
-        '<div class="payment-item"><span class="payment-main"><strong>' + esc(fmtC(p.amount_cents)) + "</strong> · " + esc(dmy(p.paid_at)) + (p.note ? " · " + esc(p.note) : "") + "</span>" +
-        (!isPaid ? '<button type="button" class="remove-btn" data-delpay="' + p.id + '" aria-label="Quitar pago">✕</button>' : "") + "</div>").join("") + "</div>" : "") +
-      "<h3>Detalle</h3>" +
-      rep.expenses.map((e) => expenseItemHTML(e, true) + "").join("") +
-      (rep.expenses.length ? "" : '<div class="empty"><p>Este reporte no tiene gastos todavía.</p></div>');
-    // quitar gastos del reporte: clic en gasto -> editar (desde ahi tambien puedes... ) usamos data-remove
+      (detailRows || '<div class="empty"><p>Este reporte no tiene gastos.</p></div>') +
+      (rep.expenses && rep.expenses.length ? '<div class="list-total">Total del reporte: ' + esc(fmtC(rep.total_cents)) + "</div>" : "");
+    /* filas del detalle: foto -> visor; Editar -> sheet; ✕ -> quitar del reporte (con Deshacer) */
     $$("#reportDetail [data-exp]").forEach((el) => el.addEventListener("click", (ev) => {
       const e = rep.expenses.find((x) => x.id === el.dataset.exp);
       if (!e) return;
@@ -586,41 +657,76 @@ async function openExpReport(id, keep) {
         openViewer(photo.dataset.photoUrl, photo.dataset.photoPdf === "1", e.description);
         return;
       }
+      if (ev.target.closest("[data-edit-exp]")) { openExpenseSheet(e); return; }
+      if (ev.target.closest("[data-remove-exp]")) return; // lo maneja su propio handler
       openExpenseSheet(e);
     }));
-    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
-    on("#btnMarkSubmitted", async () => { try { await api(API + "/reports/" + rep.id + "/status", {method: "POST", body: {status: "submitted"}}); toast("Reporte enviado."); openExpReport(rep.id, true); loadExpReports(); } catch (e) { toast(e.message, true); } });
-    on("#btnBackDraft", async () => { try { await api(API + "/reports/" + rep.id + "/status", {method: "POST", body: {status: "draft"}}); toast("Reporte en borrador."); openExpReport(rep.id, true); loadExpReports(); } catch (e) { toast(e.message, true); } });
-    on("#btnRegPayment", () => {
-      $("#payAmount").value = ""; $("#paidDate").value = todayISO(); $("#paidNote").value = "";
-      $("#pagoHint").textContent = "Pendiente: " + fmtC(rep.remaining_cents) + " de " + fmtC(rep.total_cents) + ". Puedes registrar pagos parciales.";
-      showErr("paidErr", null); openSheet("expPaidSheet");
-    });
-    on("#btnCopyReport", () => copyText(rep.text || ""));
-    on("#btnCsvReport", () => download(API + "/reports/" + rep.id + "/csv"));
-    on("#btnTxtReport", () => download(API + "/reports/" + rep.id + "/txt"));
-    on("#btnEditReport2", () => {
-      editingExpReport = rep;
-      $("#erTitle").value = rep.title; $("#erNotes").value = rep.notes; $("#erStart").value = rep.period_start; $("#erEnd").value = rep.period_end;
-      showErr("erErr", null); openSheet("expEditReportSheet");
-    });
-    on("#btnAddToReport", () => openAddToReportSheet(rep));
-    on("#btnDeleteReport", async () => {
+    $$("#reportDetail [data-remove-exp]").forEach((b) => b.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const expId = b.dataset.removeExp;
       await undoableDelete({
-        title: "Eliminar reporte", message: "Sus gastos volverán a «Por reportar» (no se borran).", confirmText: "Eliminar reporte", doneText: "Reporte eliminado",
-        optimistic: () => {
-          pendingReports.add(rep.id);
-          reportsCache = reportsCache.filter((x) => x.id !== rep.id);
-          showListView(); setGTab("reportes");
-          renderReportsList(reportsCache); // fuera al instante, sin esperar red
-        },
-        restore: () => { pendingReports.delete(rep.id); loadExpReports(); },
-        execute: async () => { await api(API + "/reports/" + rep.id, {method: "DELETE"}); },
-        onDone: () => { pendingReports.delete(rep.id); loadExpReports(); loadGastos(); },
+        title: "Quitar gasto del reporte", message: "El gasto volverá a «Por reportar».", confirmText: "Quitar", doneText: "Gasto quitado del reporte",
+        optimistic: () => { const row = b.closest(".expense-item"); if (row) row.remove(); },
+        restore: () => openExpReport(rep.id, true),
+        execute: async () => { await api(API + "/reports/" + rep.id + "/remove-expense", {method: "POST", body: {expense_id: expId}}); },
+        onDone: () => { openExpReport(rep.id, true); loadExpReports(); loadGastos(); },
       });
-    });
-    $$("#reportDetail [data-delpay]").forEach((b) => b.addEventListener("click", async () => {
-      const payId = b.dataset.delpay;
+    }));
+    /* menus Exportar / Acciones */
+    $$("#reportDetail [data-action]").forEach((btn) => btn.addEventListener("click", () => {
+      toggleMenu(btn.dataset.action === "export-menu" ? $("#exportMenu") : $("#actionsMenu"), btn);
+    }));
+    $$("#reportDetail [data-export]").forEach((el) => el.addEventListener("click", () => {
+      const kind = el.dataset.export;
+      closeMenus();
+      if (kind === "copy") copyText(rep.text || "");
+      else if (kind === "whatsapp") window.open("https://wa.me/?text=" + encodeURIComponent(rep.text || ""), "_blank", "noopener");
+      else if (kind === "csv") download(API + "/reports/" + rep.id + "/csv");
+      else if (kind === "print") downloadReportPdf(rep);
+      else if (kind === "zip") download(API + "/reports/" + rep.id + "/zip");
+    }));
+    $$("#reportDetail [data-report-action]").forEach((el) => el.addEventListener("click", async () => {
+      const kind = el.dataset.reportAction;
+      closeMenus();
+      if (kind === "edit") {
+        editingExpReport = rep;
+        $("#erTitle").value = rep.title; $("#erNotes").value = rep.notes; $("#erStart").value = rep.period_start; $("#erEnd").value = rep.period_end;
+        showErr("erErr", null); openSheet("expEditReportSheet");
+      } else if (kind === "add") {
+        openAddToReportSheet(rep);
+      } else if (kind === "submit") {
+        if (await confirmDialog({title: "Marcar como enviado", message: "¿Marcar este reporte como enviado a la empresa?", confirmText: "Marcar enviado"})) {
+          try { await api(API + "/reports/" + rep.id + "/status", {method: "POST", body: {status: "submitted"}}); toast("Reporte marcado como enviado"); openExpReport(rep.id, true); loadExpReports(); loadGastos(); }
+          catch (e) { toast(e.message, true); }
+        }
+      } else if (kind === "paid") {
+        const remaining = rep.remaining_cents != null ? rep.remaining_cents : rep.total_cents;
+        $("#paidDate").value = todayISO(); $("#paidNote").value = "";
+        $("#payAmount").value = (remaining / 100).toFixed(2);
+        $("#pagoHint").textContent = "Saldo pendiente: " + fmtC(remaining) + ". Puedes registrar un pago parcial.";
+        showErr("paidErr", null); openSheet("expPaidSheet");
+      } else if (kind === "draft") {
+        if (await confirmDialog({title: isPaid ? "Reabrir reporte" : "Volver a borrador", message: "¿Volver este reporte a borrador?", confirmText: "Volver a borrador"})) {
+          try { await api(API + "/reports/" + rep.id + "/status", {method: "POST", body: {status: "draft"}}); toast("Reporte de vuelta a borrador"); openExpReport(rep.id, true); loadExpReports(); loadGastos(); }
+          catch (e) { toast(e.message, true); }
+        }
+      } else if (kind === "delete") {
+        await undoableDelete({
+          title: "Eliminar reporte", message: "Sus gastos volverán a «Por reportar» (no se borran).", confirmText: "Eliminar reporte", doneText: "Reporte eliminado",
+          optimistic: () => {
+            pendingReports.add(rep.id);
+            reportsCache = reportsCache.filter((x) => x.id !== rep.id);
+            showListView(); setGTab("reportes");
+            renderReportsList(reportsCache); // fuera al instante, sin esperar red
+          },
+          restore: () => { pendingReports.delete(rep.id); loadExpReports(); },
+          execute: async () => { await api(API + "/reports/" + rep.id, {method: "DELETE"}); },
+          onDone: () => { pendingReports.delete(rep.id); loadExpReports(); loadGastos(); },
+        });
+      }
+    }));
+    $$("#reportDetail [data-del-payment]").forEach((b) => b.addEventListener("click", async () => {
+      const payId = b.dataset.delPayment;
       await undoableDelete({
         title: "Quitar pago", message: "Se quitará este pago del reporte.", confirmText: "Quitar pago", doneText: "Pago quitado",
         optimistic: () => {
@@ -811,4 +917,11 @@ $("#btnRefresh").addEventListener("click", () => {
   });
   loadGastos();
   loadExpReports();
+  document.addEventListener("click", (e) => { if (!e.target.closest(".export-wrap")) closeMenus(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+  /* Atajos del Home (long-press): ?accion=nuevo-gasto|nuevo-reporte|reportes */
+  const accion = new URLSearchParams(location.search).get("accion") || "";
+  if (accion === "nuevo-gasto") setTimeout(() => openExpenseSheet(), 350);
+  else if (accion === "nuevo-reporte") setTimeout(() => { setGTab("reportes"); openExpReportSheet(); }, 350);
+  else if (accion === "reportes") setTimeout(() => setGTab("reportes"), 150);
 })();

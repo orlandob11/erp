@@ -44,6 +44,8 @@ erp/
 5. **Home:** el núcleo pide a cada módulo activado su aporte
    (`dashboard()` → insignia + línea de estado) y pinta los iconos en la
    rejilla, con el icono PWA de cada módulo (`icon` del manifiesto).
+   Mantener presionado un icono (o click derecho) abre su menú de atajos
+   (`shortcuts` del manifiesto) más «Desactivar módulo» para administradores.
 
 Para crear un módulo: copia `modules/_template/`, renombra la carpeta y
 ajusta `id` en `module.json`, escribe `module.py` y la página en `app/`.

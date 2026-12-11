@@ -3,7 +3,7 @@
      cliente guarda los gastos nuevos y los sincroniza al volver).
    - Los assets se sirven red primero y se guardan; si no hay red, del cache.
    Sube CACHE_NAME cuando cambies los assets para invalidar a los clientes. */
-const CACHE_NAME = "erp-v12";
+const CACHE_NAME = "erp-v15";
 const SHELL = [
   "/",
   "/app/style.css",

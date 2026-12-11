@@ -358,6 +358,9 @@ async function init() {
     ],
     onTab: (id) => { /* cargar datos de la sección */ },
   });
+  /* Atajos del Home (long-press): ?accion=<tab|accion-propia> */
+  const accion = new URLSearchParams(location.search).get("accion") || "";
+  if (accion && moduleTabsCfg.some((t) => t.id === accion)) setActiveTab(accion);
   const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
   on("#demoToast", () => toast("Guardado ✔"));
   on("#demoToastErr", () => toast("Algo salió mal", true));

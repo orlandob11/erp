@@ -6,5 +6,9 @@
   "entry": "module.py",
   "app_dir": "app",
   "icon": "icon-512.png",
-  "order": 50
+  "order": 50,
+  "shortcuts": [
+    {"id": "uno", "label": "Ir a Uno", "icon": "📄", "url": "/modules/mimodulo/?accion=uno"},
+    {"id": "dos", "label": "Ir a Dos", "icon": "📋", "url": "/modules/mimodulo/?accion=dos"}
+  ]
 }

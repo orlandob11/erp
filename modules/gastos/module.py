@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import time
+import zipfile
 from datetime import date as _date
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -274,13 +275,12 @@ def report_text(row, exps, currency):
     lines.append("Estado: " + label)
     lines.append("")
     for e in exps:
-        line = "• %s — %s" % (dmy(e["date"]), e["description"])
+        # Orden pedido para WhatsApp/copiar texto: monto - descripcion, lugar - fecha (sin notas)
+        line = "• %s - %s" % (mn(e["amount_cents"]), e["description"])
         if e["vendor"]:
-            line += " · " + e["vendor"]
-        line += " — " + mn(e["amount_cents"])
+            line += ", " + e["vendor"]
+        line += " - " + dmy(e["date"])
         lines.append(line)
-        if e["notes"]:
-            lines.append("  Nota: " + e["notes"])
     lines.append("")
     lines.append("Total: %s (%d gastos)" % (mn(row["total"]), len(exps)))
     if row["paid_cents"]:
@@ -310,6 +310,176 @@ def report_csv(row, exps, currency):
         w.writerow([e["date"], e["description"], e["vendor"], e["notes"], "%.2f" % (e["amount_cents"] / 100)])
     w.writerow(["", "", "", "TOTAL", "%.2f" % (row["total"] / 100)])
     return buf.getvalue().encode("utf-8-sig")
+
+
+# ---- PDF del reporte (minimo, sin dependencias; mismo que la app original) ----
+def _pdf_esc(s):
+    return str(s).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf_txt(s):
+    return _pdf_esc(s).encode("latin-1", "replace")
+
+
+def _pdf_assemble(pages_content):
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        None,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>",
+    ]
+    kids = []
+    for i, content in enumerate(pages_content):
+        d_no = 7 + i * 2
+        c_no = 8 + i * 2
+        kids.append("%d 0 R" % d_no)
+        objs.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     "/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> "
+                     "/Contents %d 0 R >>" % c_no).encode("latin-1"))
+        objs.append(("<< /Length %d >>\nstream\n" % len(content)).encode("latin-1") + content + b"endstream")
+    objs[1] = ("<< /Type /Pages /Kids [%s] /Count %d >>" % (" ".join(kids), len(pages_content))).encode("latin-1")
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for i, body in enumerate(objs, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += b"xref\n0 %d\n" % (len(objs) + 1)
+    pdf += b"0000000000 65535 f \n"
+    for off in offsets:
+        pdf += b"%010d 00000 n \n" % off
+    pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+    return bytes(pdf)
+
+
+def _wrap_text(s, maxchars):
+    s = " ".join(str(s or "").split())
+    if not s:
+        return [""]
+    lines, cur = [], ""
+    for word in s.split(" "):
+        while len(word) > maxchars:
+            if cur:
+                lines.append(cur)
+                cur = ""
+            lines.append(word[:maxchars])
+            word = word[maxchars:]
+        if not cur:
+            cur = word
+        elif len(cur) + 1 + len(word) <= maxchars:
+            cur += " " + word
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def build_report_pdf(report, expenses, currency):
+    ML, MR, TOP, BOTTOM = 40, 40, 752, 48
+    RIGHT = 612 - MR
+    X_FECHA, X_DESC, X_LUGAR = ML, 118, 370
+    HEADER_FIRST, HEADER_REST = 88, 36
+    STATUS_LABEL = {"draft": "Borrador", "submitted": "Enviado", "paid": "Pagado"}
+
+    def money(cents):
+        return "%s %s" % (currency, format(cents / 100, ",.2f"))
+
+    def text_op(x, y, font, size, s):
+        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (font, size, x, y, _pdf_txt(s))
+
+    def right_op(x_right, y, font, size, s):
+        return text_op(x_right - len(str(s)) * size * 0.6, y, font, size, s)
+
+    def line_op(y):
+        return b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y, RIGHT, y)
+
+    prepared = []
+    for e in expenses:
+        desc_lines = _wrap_text(e["description"], 50)
+        lugar_lines = _wrap_text(e["vendor"], 25)
+        n = max(len(desc_lines), len(lugar_lines), 1)
+        prepared.append((dmy(e["date"]), desc_lines, lugar_lines, money(e["amount_cents"]), n * 12.5 + 6))
+    note_lines = _wrap_text(report["notes"], 95) if report["notes"] else []
+    total_h = 34 + (len(note_lines) * 12.5 + 6 if note_lines else 0)
+    pages, cur, used = [], [], 0
+    avail = TOP - HEADER_FIRST - BOTTOM
+    for row in prepared:
+        if cur and used + row[4] > avail:
+            pages.append(cur)
+            cur, used = [], 0
+            avail = TOP - HEADER_REST - BOTTOM
+        cur.append(row)
+        used += row[4]
+    last_avail = (TOP - HEADER_FIRST - BOTTOM) if len(pages) == 0 else (TOP - HEADER_REST - BOTTOM)
+    if used + total_h > last_avail:
+        if cur:
+            pages.append(cur)
+        pages.append([])
+    else:
+        pages.append(cur)
+    title = str(report["title"] or "Reporte de gastos")
+    if len(title) > 48:
+        title = title[:45] + "..."
+    if report["period_start"] and report["period_end"]:
+        period_s = "Periodo: %s al %s" % (dmy(report["period_start"]), dmy(report["period_end"]))
+    elif report["period_start"] or report["period_end"]:
+        period_s = "Periodo: " + dmy(report["period_start"] or report["period_end"])
+    else:
+        period_s = "Reporte de gastos reembolsables"
+    status_s = "Estado: " + STATUS_LABEL.get(report["status"], report["status"])
+    if report["status"] == "paid" and report["paid_at"]:
+        status_s += " · Pagado el " + dmy(report["paid_at"])
+        if report["paid_note"]:
+            status_s += " · " + str(report["paid_note"])[:60]
+    elif "paid_cents" in report.keys() and report["paid_cents"]:
+        status_s = "Estado: Pagado parcial (%s de %s)" % (money(report["paid_cents"]), money(report["total"]))
+    pages_content = []
+    for pi, page_rows in enumerate(pages):
+        c = b""
+        y = TOP
+        if pi == 0:
+            y -= 16
+            c += text_op(ML, y, b"F2", 16, title)
+            y -= 18
+            c += b"0.3 g\n" + text_op(ML, y, b"F1", 9.5, period_s) + b"0 g\n"
+            y -= 13
+            c += b"0.3 g\n" + text_op(ML, y, b"F1", 9.5, status_s) + b"0 g\n"
+            y -= 10
+            c += line_op(y)
+            y -= 15
+        else:
+            y -= 14
+        c += text_op(X_FECHA, y, b"F2", 9, "FECHA")
+        c += text_op(X_DESC, y, b"F2", 9, "DESCRIPCION")
+        c += text_op(X_LUGAR, y, b"F2", 9, "LUGAR")
+        c += right_op(RIGHT, y, b"F4", 9, "MONTO")
+        y -= 5
+        c += line_op(y)
+        for fecha, desc_lines, lugar_lines, amount, h in page_rows:
+            y -= 11
+            c += text_op(X_FECHA, y, b"F1", 9, fecha)
+            for i, dl in enumerate(desc_lines):
+                c += text_op(X_DESC, y - i * 12.5, b"F1", 9, dl)
+            for i, ll in enumerate(lugar_lines):
+                c += text_op(X_LUGAR, y - i * 12.5, b"F1", 9, ll)
+            c += right_op(RIGHT, y, b"F3", 9, amount)
+            y -= (h - 11)
+        if pi == len(pages) - 1:
+            y -= 6
+            c += line_op(y)
+            y -= 16
+            c += text_op(ML, y, b"F2", 11, "TOTAL")
+            c += right_op(RIGHT, y, b"F4", 11, money(report["total"]))
+            for nl in note_lines:
+                y -= 12.5
+                c += text_op(ML, y, b"F1", 9, nl)
+        c += text_op(ML, 28, b"F1", 7.5, "Pag. %d de %d" % (pi + 1, len(pages)))
+        pages_content.append(c)
+    return _pdf_assemble(pages_content)
 
 
 def summary_data(conn):
@@ -590,6 +760,59 @@ def get_report_export(h, m, q):
         conn.close()
 
 
+def get_report_pdf(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        row = _report_row_or_404(h, conn, m.group(1))
+        if not row:
+            return
+        exps = conn.execute("SELECT * FROM exp_expenses WHERE report_id=? ORDER BY date ASC, created_at ASC", (row["id"],)).fetchall()
+        try:
+            pdf = build_report_pdf(row, exps, h.setting(conn, "currency", "RD$"))
+        except Exception:
+            return h.json({"error": "no se pudo generar el PDF"}, 500)
+        fname = "reporte_" + re.sub(r"[^A-Za-z0-9]+", "_", row["title"] or "gastos")[:40] + ".pdf"
+        h.send_bytes(pdf, "application/pdf", fname)
+    finally:
+        conn.close()
+
+
+def get_report_zip(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        row = _report_row_or_404(h, conn, m.group(1))
+        if not row:
+            return
+        exps = conn.execute("SELECT * FROM exp_expenses WHERE report_id=? ORDER BY date ASC, created_at ASC", (row["id"],)).fetchall()
+        currency = h.setting(conn, "currency", "RD$")
+        try:
+            pdf = build_report_pdf(row, exps, currency)
+        except Exception:
+            return h.json({"error": "no se pudo generar el ZIP"}, 500)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("reporte.pdf", pdf)
+            z.writestr("reporte.csv", report_csv(row, exps, currency))
+            z.writestr("reporte.txt", report_text(row, exps, currency))
+            n = 0
+            for e in exps:
+                for fn in expense_photos(conn, e["id"]):
+                    if not PHOTO_FILE_RE.match(fn):
+                        continue
+                    fpath = os.path.join(UPLOAD_DIR, fn)
+                    if os.path.isfile(fpath):
+                        n += 1
+                        z.write(fpath, "fotos/foto_%03d%s" % (n, os.path.splitext(fn)[1].lower()))
+        fname = "reporte_" + re.sub(r"[^A-Za-z0-9]+", "_", row["title"] or "gastos")[:40] + ".zip"
+        h.send_bytes(buf.getvalue(), "application/zip", fname)
+    finally:
+        conn.close()
+
+
 def post_report_status(h, m, q):
     if not h.require_auth():
         return
@@ -766,6 +989,8 @@ ROUTES = [
     ("PATCH", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)$", patch_report),
     ("DELETE", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)$", delete_report),
     ("GET", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)/(csv|txt)$", get_report_export),
+    ("GET", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)/pdf$", get_report_pdf),
+    ("GET", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)/zip$", get_report_zip),
     ("POST", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)/status$", post_report_status),
     ("POST", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)/payments$", post_report_payment),
     ("POST", r"^/api/modules/gastos/reports/([A-Za-z0-9_]+)/add-expenses$", post_report_add),

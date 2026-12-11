@@ -6,5 +6,10 @@
   "entry": "module.py",
   "app_dir": "app",
   "icon": "icon-512.png",
-  "order": 10
+  "order": 10,
+  "shortcuts": [
+    {"id": "nuevo-gasto", "label": "Nuevo gasto", "icon": "🧾", "url": "/modules/gastos/?accion=nuevo-gasto"},
+    {"id": "nuevo-reporte", "label": "Nuevo reporte", "icon": "📄", "url": "/modules/gastos/?accion=nuevo-reporte"},
+    {"id": "reportes", "label": "Ver reportes", "icon": "🗂️", "url": "/modules/gastos/?accion=reportes"}
+  ]
 }
