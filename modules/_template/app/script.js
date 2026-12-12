@@ -63,6 +63,44 @@ async function api(path, opts) {
 /* ---------- toast (con accion opcional estilo Deshacer) ----------
    toast("Guardado") | toast("Error", true) |
    toast("Gasto eliminado", {actionLabel:"Deshacer", onAction:fn, ms:6000}) */
+/* Iconos planos (SVG, trazo) del kit: icon("nombre") -> <svg class="ico">… */
+const ICONS = {
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  sparkles: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+  send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+  bulb: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  "check-square": '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 1 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/>',
+  landmark: '<path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="M12 2 3 7h18z"/>',
+  umbrella: '<path d="M12 2a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8z"/><path d="M12 10v6a2 2 0 0 0 4 0"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  package: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  banknote: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="M4.9 4.9l14.2 14.2"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+};
+function icon(name) {
+  return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
+}
 function toast(msg, optsOrErr, onAction) {
   const isErr = optsOrErr === true;
   const opts = (optsOrErr && typeof optsOrErr === "object") ? optsOrErr : {};
@@ -93,11 +131,12 @@ function showErr(id, err) {
        <div class="sheet"><div class="sheet-grip"></div><h3>Titulo</h3>…</div>
      </div>
    La manija es la agarradera y el titulo. */
-function resetSheetTransform(backdrop) {
+function resetSheetTransform(backdrop, keepExpanded) {
   const sheet = backdrop.querySelector(".sheet");
   if (!sheet) return;
   sheet.style.transition = ""; sheet.style.transform = "";
   sheet.classList.remove("dragging");
+  if (!keepExpanded) sheet.classList.remove("expanded");
 }
 function openSheet(id) {
   const bd = document.getElementById(id);
@@ -117,7 +156,7 @@ function setupSheetDrag() {
   document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
     const sheet = backdrop.querySelector(".sheet");
     if (!sheet) return;
-    let startY = 0, startT = 0, lastY = 0, dragging = false, pointerId = null;
+    let startY = 0, startT = 0, lastY = 0, startTop = 0, dragging = false, pointerId = null;
     function endDrag(commit) {
       if (!dragging) return;
       dragging = false;
@@ -128,10 +167,15 @@ function setupSheetDrag() {
         sheet.style.transition = "transform .22s ease-in";
         sheet.style.transform = "translateY(105%)";
         setTimeout(() => { backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
+      } else if (commit && (dy < -80 || (dy < -45 && velocity < -0.45))) {
+        sheet.classList.add("expanded"); // arrastrar hacia arriba: pantalla completa
+        sheet.style.transition = "transform .25s ease-out";
+        sheet.style.transform = "translateY(0)";
+        setTimeout(() => resetSheetTransform(backdrop, true), 260);
       } else {
         sheet.style.transition = "transform .25s ease-out";
         sheet.style.transform = "translateY(0)";
-        setTimeout(() => resetSheetTransform(backdrop), 260);
+        setTimeout(() => resetSheetTransform(backdrop, true), 260);
       }
     }
     sheet.querySelectorAll(".sheet-grip, h3").forEach((handle) => {
@@ -139,6 +183,7 @@ function setupSheetDrag() {
         if (e.button > 0 || dragging) return;
         dragging = true; pointerId = e.pointerId;
         startY = lastY = e.clientY; startT = performance.now();
+        startTop = sheet.getBoundingClientRect().top;
         sheet.classList.add("dragging");
         sheet.style.transition = "none";
         try { handle.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
@@ -148,10 +193,12 @@ function setupSheetDrag() {
         if (!dragging || e.pointerId !== pointerId) return;
         lastY = e.clientY;
         const dy = lastY - startY;
-        sheet.style.transform = "translateY(" + (dy < 0 ? dy * 0.3 : dy) + "px)";
+        const applied = Math.max(dy, -startTop); // hacia arriba sin pasar el borde superior
+        sheet.style.transform = "translateY(" + applied + "px)";
       });
       handle.addEventListener("pointerup", (e) => { if (e.pointerId === pointerId) endDrag(true); });
       handle.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) endDrag(false); });
+      handle.addEventListener("dblclick", () => { if (!dragging) sheet.classList.toggle("expanded"); });
     });
   });
 }
@@ -324,7 +371,7 @@ function renderModuleTabbar() {
   bar.classList.toggle("hidden", !moduleTabsCfg.length);
   bar.innerHTML = moduleTabsCfg.map((t) =>
     '<button type="button" class="nav-btn' + (t.id === activeTabId ? " active" : "") + '" data-mtab="' + esc(t.id) + '">' +
-    '<span class="nav-ico">' + t.icon + "</span><span>" + esc(t.label) + "</span></button>").join("");
+    '<span class="nav-ico">' + icon(t.icon) + "</span><span>" + esc(t.label) + "</span></button>").join("");
 }
 function setActiveTab(id) {
   activeTabId = id;
@@ -421,7 +468,7 @@ function addChatMsg(role, text, ts) {
   if (!isUser && role !== "system") {
     const av = document.createElement("div");
     av.className = "chat-avatar";
-    av.textContent = "🤖";
+    av.innerHTML = icon("sparkles");
     row.appendChild(av);
   }
   const wrap = document.createElement("div");
@@ -457,7 +504,7 @@ function renderChatHistory() {
   if (!box) return;
   box.innerHTML = "";
   if (!chatHistory.length) {
-    box.innerHTML = '<div class="empty" style="align-self:stretch"><p>🤖 Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
+    box.innerHTML = '<div class="empty" style="align-self:stretch"><p>Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
     return;
   }
   chatHistory.forEach((m) => addChatMsg(m.role, m.content, m.ts));
@@ -508,7 +555,7 @@ function initAIChat() {
       try {
         const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
         const summary = JSON.stringify(r.result).slice(0, 400);
-        card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
+        card.innerHTML = "<strong>" + icon("check") + " " + esc(r.label || "Acción") + " ejecutada.</strong>";
         chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
         saveChat();
       } catch (err) {
@@ -566,14 +613,15 @@ async function init() {
   try { await api("/api/me"); }
   catch (e) { location.href = "/"; return; }
   setupSheetDrag();
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
   document.addEventListener("click", (e) => { if (e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $$(".sheet-backdrop:not(.hidden)").forEach((b) => resetSheetTransform(b) || b.classList.add("hidden")); closeCalendar(); } });
   attachCalendars(document);
   initAIChat();
   initModuleTabs({
     tabs: [
-      {id: "uno", label: "Uno", icon: "📄"},
-      {id: "dos", label: "Dos", icon: "📋"},
+      {id: "uno", label: "Uno", icon: "file"},
+      {id: "dos", label: "Dos", icon: "list"},
     ],
     onTab: (id) => { /* cargar datos de la sección */ },
   });

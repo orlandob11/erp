@@ -59,7 +59,7 @@
 
     <div class="card">
       <h3>Calendario</h3>
-      <label>Fecha (input con calendario)<span class="cal-field"><input id="demoCal" data-calendar readonly placeholder="AAAA-MM-DD"><button type="button" class="cal-btn" id="demoCalBtn" aria-label="Abrir calendario">🗓️</button></span></label>
+      <label>Fecha (input con calendario)<span class="cal-field"><input id="demoCal" data-calendar readonly placeholder="AAAA-MM-DD"><button type="button" class="cal-btn" id="demoCalBtn" aria-label="Abrir calendario"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button></span></label>
       <p class="hint">Enlaza cualquier campo con <code>data-calendar</code> vía <code>attachCalendars()</code>.</p>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost btn-sm" id="demoLoad">Llamada API (carga)</button>
@@ -116,6 +116,7 @@
 <div class="sheet-backdrop hidden" id="demoSheetEl">
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Sheet de ejemplo</h3>
     <p class="hint">Arrastra hacia abajo (o toca fuera / Esc) para cerrar.</p>
     <div class="sheet-actions">
@@ -126,12 +127,13 @@
   </div>
 </div>
 
-<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA">💬</button>
+<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
 <div id="aiChatSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
-    <h3>🤖 Asistente IA</h3>
-    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat">🧹 Nueva conversación</button></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Asistente IA</h3>
+    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Nueva conversación</button></div>
     <div id="chatMessages" class="chat-messages"></div>
     <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
       <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
@@ -139,7 +141,7 @@
       <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
     </div>
     <form id="chatForm" class="chat-form">
-      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias">💡</button>
+      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></button>
       <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
       <button type="submit" class="btn-primary chat-send" id="btnChatSend" aria-label="Enviar">➤</button>
     </form>

@@ -8,7 +8,17 @@
   "icon": "icon-512.png",
   "order": 50,
   "shortcuts": [
-    {"id": "uno", "label": "Ir a Uno", "icon": "📄", "url": "/modules/mimodulo/?accion=uno"},
-    {"id": "dos", "label": "Ir a Dos", "icon": "📋", "url": "/modules/mimodulo/?accion=dos"}
+    {
+      "id": "uno",
+      "label": "Ir a Uno",
+      "icon": "file",
+      "url": "/modules/mimodulo/?accion=uno"
+    },
+    {
+      "id": "dos",
+      "label": "Ir a Dos",
+      "icon": "list",
+      "url": "/modules/mimodulo/?accion=dos"
+    }
   ]
 }

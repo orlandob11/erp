@@ -605,3 +605,19 @@ table.data .total-cell{font-weight:800;color:var(--brand-dark)}
 .chat-form input{border-radius:999px}
 .chat-send{width:48px;height:48px;min-height:48px;border-radius:50%;flex:none;padding:0;font-size:1.05rem}
 #chatSuggests{margin-top:10px}
+
+/* iconos planos del kit + boton cerrar de sheets + expansion a pantalla completa */
+.ico{width:1.15em;height:1.15em;flex:none;vertical-align:-.18em}
+.nav-ico .ico{width:22px;height:22px;vertical-align:middle}
+.ei-ico .ico{width:20px;height:20px}
+.chat-avatar .ico{width:17px;height:17px}
+.ai-fab .ico{width:24px;height:24px}
+button .ico{vertical-align:-.2em}
+.sheet{position:relative;transition:height .25s ease}
+.sheet.expanded{height:92dvh}
+.sheet-close{position:absolute;top:10px;right:12px;z-index:7;width:40px;height:40px;border-radius:50%;
+  border:1.5px solid var(--line);background:var(--grey-bg);color:var(--ink-soft);
+  display:flex;align-items:center;justify-content:center;-webkit-touch-callout:none}
+.sheet-close .ico{width:18px;height:18px}
+.sheet-close:active{transform:scale(.94)}
+@media(prefers-reduced-motion:reduce){.sheet{transition:none}}

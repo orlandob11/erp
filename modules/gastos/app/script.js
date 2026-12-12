@@ -76,6 +76,44 @@ function download(url) {
   a.href = url; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
 }
 /* Toast del kit (modules/_template): con accion opcional estilo Deshacer. */
+/* Iconos planos (SVG, trazo) del kit: icon("nombre") -> <svg class="ico">… */
+const ICONS = {
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  sparkles: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+  send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+  bulb: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  "check-square": '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 1 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/>',
+  landmark: '<path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="M12 2 3 7h18z"/>',
+  umbrella: '<path d="M12 2a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8z"/><path d="M12 10v6a2 2 0 0 0 4 0"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  package: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  banknote: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="M4.9 4.9l14.2 14.2"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+};
+function icon(name) {
+  return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
+}
 function toast(msg, optsOrErr, onAction) {
   const isErr = optsOrErr === true;
   const opts = (optsOrErr && typeof optsOrErr === "object") ? optsOrErr : {};
@@ -150,11 +188,12 @@ function confirmDialog(opts) {
       dlg.querySelector('[data-dlg="cancel"]').addEventListener("click", () => close(false));
     });
 }
-function resetSheetTransform(backdrop) {
+function resetSheetTransform(backdrop, keepExpanded) {
   const sheet = backdrop.querySelector(".sheet");
   if (!sheet) return;
   sheet.style.transition = ""; sheet.style.transform = "";
   sheet.classList.remove("dragging");
+  if (!keepExpanded) sheet.classList.remove("expanded");
 }
 function openSheet(id) {
   const bd = $("#" + id);
@@ -174,22 +213,26 @@ function setupSheetDrag() {
   document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
     const sheet = backdrop.querySelector(".sheet");
     if (!sheet) return;
-    let startY = 0, startT = 0, lastY = 0, dragging = false, pointerId = null;
+    let startY = 0, startT = 0, lastY = 0, startTop = 0, dragging = false, pointerId = null;
     function endDrag(commit) {
       if (!dragging) return;
       dragging = false;
       sheet.classList.remove("dragging");
       const dy = lastY - startY;
-      const dt = Math.max(1, performance.now() - startT);
-      const velocity = dy / dt; // px/ms
+      const velocity = dy / Math.max(1, performance.now() - startT); // px/ms
       if (commit && (dy > 100 || (dy > 45 && velocity > 0.45))) {
         sheet.style.transition = "transform .22s ease-in";
         sheet.style.transform = "translateY(105%)";
         setTimeout(() => { backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
+      } else if (commit && (dy < -80 || (dy < -45 && velocity < -0.45))) {
+        sheet.classList.add("expanded"); // arrastrar hacia arriba: pantalla completa
+        sheet.style.transition = "transform .25s ease-out";
+        sheet.style.transform = "translateY(0)";
+        setTimeout(() => resetSheetTransform(backdrop, true), 260);
       } else {
         sheet.style.transition = "transform .25s ease-out";
         sheet.style.transform = "translateY(0)";
-        setTimeout(() => resetSheetTransform(backdrop), 260);
+        setTimeout(() => resetSheetTransform(backdrop, true), 260);
       }
     }
     sheet.querySelectorAll(".sheet-grip, h3").forEach((handle) => {
@@ -197,6 +240,7 @@ function setupSheetDrag() {
         if (e.button > 0 || dragging) return;
         dragging = true; pointerId = e.pointerId;
         startY = lastY = e.clientY; startT = performance.now();
+        startTop = sheet.getBoundingClientRect().top;
         sheet.classList.add("dragging");
         sheet.style.transition = "none";
         try { handle.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
@@ -206,15 +250,17 @@ function setupSheetDrag() {
         if (!dragging || e.pointerId !== pointerId) return;
         lastY = e.clientY;
         const dy = lastY - startY;
-        const applied = dy < 0 ? dy * 0.3 : dy; // resistencia hacia arriba
+        const applied = Math.max(dy, -startTop); // hacia arriba sin pasar el borde superior
         sheet.style.transform = "translateY(" + applied + "px)";
       });
       handle.addEventListener("pointerup", (e) => { if (e.pointerId === pointerId) endDrag(true); });
       handle.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) endDrag(false); });
+      handle.addEventListener("dblclick", () => { if (!dragging) sheet.classList.toggle("expanded"); });
     });
   });
 }
 setupSheetDrag();
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".sheet-backdrop:not(.hidden)").forEach((bd) => bd.classList.add("hidden")); });
 function showErr(id, err) { const el = $("#" + id); if (!el) return; el.textContent = err ? err.message : ""; el.classList.toggle("hidden", !err); }
 function copyText(txt) {
@@ -280,7 +326,7 @@ async function loadGastos() {
   expensesCache = r.expenses.filter((e) => !pendingExpenses.has(e.id));
   renderExpenses(expensesCache);
   $("#expenseEmpty").classList.toggle("hidden", expensesCache.length > 0);
-  if (!expensesCache.length) $("#expenseEmpty").innerHTML = gSearch ? "<p>🔍 Sin resultados para esa búsqueda.</p>" : "<p>🧾 Aún no tienes gastos aquí.</p><p>Toca <strong>＋</strong> para apuntar el primero.</p>";
+  if (!expensesCache.length) $("#expenseEmpty").innerHTML = gSearch ? "<p>Sin resultados para esa búsqueda.</p>" : "<p>Aún no tienes gastos aquí.</p><p>Toca <strong>＋</strong> para apuntar el primero.</p>";
   if (v) $("#vendorList").innerHTML = v.vendors.map((x) => '<option value="' + esc(x) + '">').join("");
 }
 /* Markup y helpers de cards: identicos a la app original de Gastos. */
@@ -320,7 +366,7 @@ function submittedAgoText(r) {
 function agingBadge(r) {
   const d = daysSinceSubmitted(r);
   if (d === null || d < PENDING_ALERT_DAYS) return "";
-  return ' <span class="badge badge-aging">⚠ ' + d + " días sin pagar</span>";
+  return ' <span class="badge badge-aging">' + icon("alert") + ' ' + d + " días sin pagar</span>";
 }
 function reportOf(expense) {
   if (!expense.report_id) return null;
@@ -339,7 +385,7 @@ function thumbHtml(e) {
   const count = (e.photos && e.photos.length) ? e.photos.length : 1;
   const badge = count > 1 ? '<span class="thumb-count">×' + count + "</span>" : "";
   const inner = first.is_pdf
-    ? '<div class="thumb pdf" title="Ver factura">📄</div>'
+    ? '<div class="thumb pdf" title="Ver factura">' + icon("file") + '</div>'
     : '<img class="thumb" src="' + esc(first.url) + '" alt="Factura" loading="lazy">';
   return '<span class="thumb-wrap" data-photo-url="' + esc(first.url) + '" data-photo-pdf="' + (first.is_pdf ? "1" : "") + '">' + inner + badge + "</span>";
 }
@@ -422,7 +468,7 @@ function renderPhotoPreview() {
   const box = $("#photoPreview");
   box.classList.toggle("hidden", !expensePhotos.length);
   box.innerHTML = expensePhotos.length ? '<div class="photo-grid">' + expensePhotos.map((p, i) =>
-    '<div class="photo-thumb">' + (p.is_pdf ? '<div class="photo-pdf">📄</div>' : '<img src="' + esc(p.kind === "existing" ? p.url : p.data) + '" alt="">') +
+    '<div class="photo-thumb">' + (p.is_pdf ? '<div class="photo-pdf">' + icon("file") + '</div>' : '<img src="' + esc(p.kind === "existing" ? p.url : p.data) + '" alt="">') +
     '<button type="button" class="photo-rm" data-rmphoto="' + i + '" aria-label="Quitar foto">✕</button></div>').join("") + "</div>" : "";
   box.querySelectorAll("[data-rmphoto]").forEach((b) => b.addEventListener("click", () => { expensePhotos.splice(+b.dataset.rmphoto, 1); renderPhotoPreview(); }));
 }
@@ -512,7 +558,7 @@ function renderReportsList(list) {
       (rep.paid_cents > 0 && rep.status !== "paid" ? " · Pagado " + esc(fmtC(rep.paid_cents)) + " de " + esc(fmtC(rep.total_cents)) : "") + agingBadge(rep) + "</div>" +
       '<div class="report-actions">' +
       '<button type="button" class="btn-primary btn-sm" data-open-report="' + rep.id + '">Ver detalle</button>' +
-      '<button type="button" class="btn-ghost btn-sm" data-copy-report="' + rep.id + '">📋 Copiar texto</button>' +
+      '<button type="button" class="btn-ghost btn-sm" data-copy-report="' + rep.id + '">' + icon("copy") + ' Copiar texto</button>' +
       "</div></article>").join("");
     $("#reportEmpty").classList.toggle("hidden", list.length > 0);
     box.querySelectorAll("[data-open-report]").forEach((el) => el.addEventListener("click", () => openExpReport(el.dataset.openReport)));
@@ -602,12 +648,12 @@ async function openExpReport(id, keep) {
        Exportar (WhatsApp/copiar/PDF/CSV/ZIP) y Acciones. */
     const paidPct = Math.min(100, Math.round((rep.paid_cents || 0) * 100 / Math.max(1, rep.total_cents)));
     const actionItems =
-      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="edit" role="menuitem"><span class="ei-ico">✏️</span><span class="ei-main"><span class="ei-title">Editar reporte</span><span class="ei-sub">Título, nota y periodo</span></span></button>') +
+      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="edit" role="menuitem"><span class="ei-ico">' + icon("edit") + '</span><span class="ei-main"><span class="ei-title">Editar reporte</span><span class="ei-sub">Título, nota y periodo</span></span></button>') +
       (isPaid ? "" : '<button type="button" class="export-item" data-report-action="add" role="menuitem"><span class="ei-ico">＋</span><span class="ei-main"><span class="ei-title">Agregar gastos</span><span class="ei-sub">Sumar gastos sin asignar a este reporte</span></span></button>') +
-      (rep.status === "draft" ? '<button type="button" class="export-item" data-report-action="submit" role="menuitem"><span class="ei-ico">☑</span><span class="ei-main"><span class="ei-title">Marcar como enviado</span><span class="ei-sub">Ya lo mandaste a la empresa</span></span></button>' : "") +
-      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="paid" role="menuitem"><span class="ei-ico">💵</span><span class="ei-main"><span class="ei-title">Registrar pago</span><span class="ei-sub">Pago total o parcial del reporte</span></span></button>') +
-      (rep.status === "draft" ? "" : '<button type="button" class="export-item" data-report-action="draft" role="menuitem"><span class="ei-ico">↩</span><span class="ei-main"><span class="ei-title">' + (isPaid ? "Reabrir reporte" : "Volver a borrador") + '</span><span class="ei-sub">Quitar el envío' + (isPaid ? "/pago" : "") + " para poder editarlo</span></span></button>") +
-      '<button type="button" class="export-item danger" data-report-action="delete" role="menuitem"><span class="ei-ico">🗑</span><span class="ei-main"><span class="ei-title">Eliminar reporte</span><span class="ei-sub">Los gastos quedan por reportar</span></span></button>';
+      (rep.status === "draft" ? '<button type="button" class="export-item" data-report-action="submit" role="menuitem"><span class="ei-ico">' + icon("check-square") + '</span><span class="ei-main"><span class="ei-title">Marcar como enviado</span><span class="ei-sub">Ya lo mandaste a la empresa</span></span></button>' : "") +
+      (isPaid ? "" : '<button type="button" class="export-item" data-report-action="paid" role="menuitem"><span class="ei-ico">' + icon("banknote") + '</span><span class="ei-main"><span class="ei-title">Registrar pago</span><span class="ei-sub">Pago total o parcial del reporte</span></span></button>') +
+      (rep.status === "draft" ? "" : '<button type="button" class="export-item" data-report-action="draft" role="menuitem"><span class="ei-ico">' + icon("undo") + '</span><span class="ei-main"><span class="ei-title">' + (isPaid ? "Reabrir reporte" : "Volver a borrador") + '</span><span class="ei-sub">Quitar el envío' + (isPaid ? "/pago" : "") + " para poder editarlo</span></span></button>") +
+      '<button type="button" class="export-item danger" data-report-action="delete" role="menuitem"><span class="ei-ico">' + icon("trash") + '</span><span class="ei-main"><span class="ei-title">Eliminar reporte</span><span class="ei-sub">Los gastos quedan por reportar</span></span></button>';
     const detailRows = rep.expenses.map((e) => {
       const p = String(e.date || "").split("-").map(Number);
       const dt = new Date(p[0], p[1] - 1, p[2]);
@@ -632,17 +678,17 @@ async function openExpReport(id, keep) {
       (rep.notes ? '<p class="hint">' + esc(rep.notes) + "</p>" : "") +
       (isPaid ? "" : '<p class="hint">Este reporte aún no está pagado: puedes agregar más gastos antes de marcarlo como pagado.</p>') +
       "</article>" +
-      (isPaid ? '<div class="paid-note">✅ Pagado el ' + esc(fmtDate(rep.paid_at, true)) + (rep.paid_note ? " · " + esc(rep.paid_note) : "") + "</div>" : "") +
+      (isPaid ? '<div class="paid-note">' + icon("check") + ' Pagado el ' + esc(fmtDate(rep.paid_at, true)) + (rep.paid_note ? " · " + esc(rep.paid_note) : "") + "</div>" : "") +
       '<div class="detail-actions">' +
-      '<div class="export-wrap"><button type="button" class="btn-primary" data-action="export-menu" aria-haspopup="menu" aria-expanded="false">⬆ Exportar ▾</button>' +
+      '<div class="export-wrap"><button type="button" class="btn-primary" data-action="export-menu" aria-haspopup="menu" aria-expanded="false">' + icon("upload") + ' Exportar ▾</button>' +
       '<div class="export-menu align-left hidden" id="exportMenu" role="menu">' +
-      '<button type="button" class="export-item" data-export="whatsapp" role="menuitem"><span class="ei-ico">💬</span><span class="ei-main"><span class="ei-title">WhatsApp</span><span class="ei-sub">Abrir WhatsApp con el texto listo</span></span></button>' +
-      '<button type="button" class="export-item" data-export="copy" role="menuitem"><span class="ei-ico">📋</span><span class="ei-main"><span class="ei-title">Copiar texto</span><span class="ei-sub">Pegar en WhatsApp u otro lado</span></span></button>' +
-      '<button type="button" class="export-item" data-export="print" role="menuitem"><span class="ei-ico">🖨</span><span class="ei-main"><span class="ei-title">PDF</span><span class="ei-sub">Descargar o compartir el PDF</span></span></button>' +
-      '<button type="button" class="export-item" data-export="csv" role="menuitem"><span class="ei-ico">⬇</span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>' +
-      '<button type="button" class="export-item" data-export="zip" role="menuitem"><span class="ei-ico">📦</span><span class="ei-main"><span class="ei-title">ZIP completo</span><span class="ei-sub">PDF + CSV + texto + fotos de facturas</span></span></button>' +
+      '<button type="button" class="export-item" data-export="whatsapp" role="menuitem"><span class="ei-ico">' + icon("chat") + '</span><span class="ei-main"><span class="ei-title">WhatsApp</span><span class="ei-sub">Abrir WhatsApp con el texto listo</span></span></button>' +
+      '<button type="button" class="export-item" data-export="copy" role="menuitem"><span class="ei-ico">' + icon("copy") + '</span><span class="ei-main"><span class="ei-title">Copiar texto</span><span class="ei-sub">Pegar en WhatsApp u otro lado</span></span></button>' +
+      '<button type="button" class="export-item" data-export="print" role="menuitem"><span class="ei-ico">' + icon("printer") + '</span><span class="ei-main"><span class="ei-title">PDF</span><span class="ei-sub">Descargar o compartir el PDF</span></span></button>' +
+      '<button type="button" class="export-item" data-export="csv" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>' +
+      '<button type="button" class="export-item" data-export="zip" role="menuitem"><span class="ei-ico">' + icon("package") + '</span><span class="ei-main"><span class="ei-title">ZIP completo</span><span class="ei-sub">PDF + CSV + texto + fotos de facturas</span></span></button>' +
       "</div></div>" +
-      '<div class="export-wrap"><button type="button" class="btn-ghost" data-action="actions-menu" aria-haspopup="menu" aria-expanded="false">⚙ Acciones ▾</button>' +
+      '<div class="export-wrap"><button type="button" class="btn-ghost" data-action="actions-menu" aria-haspopup="menu" aria-expanded="false">' + icon("settings") + ' Acciones ▾</button>' +
       '<div class="export-menu hidden" id="actionsMenu" role="menu">' + actionItems + "</div></div>" +
       "</div>" +
       (detailRows || '<div class="empty"><p>Este reporte no tiene gastos.</p></div>') +
@@ -848,7 +894,7 @@ function renderModuleTabbar() {
   bar.classList.toggle("hidden", !moduleTabsCfg.length);
   bar.innerHTML = moduleTabsCfg.map((t) =>
     '<button type="button" class="nav-btn' + (t.id === activeTabId ? " active" : "") + '" data-mtab="' + esc(t.id) + '">' +
-    '<span class="nav-ico">' + t.icon + "</span><span>" + esc(t.label) + "</span></button>").join("");
+    '<span class="nav-ico">' + icon(t.icon) + "</span><span>" + esc(t.label) + "</span></button>").join("");
 }
 function setActiveTab(id) {
   activeTabId = id; gTab = id;
@@ -976,7 +1022,7 @@ function addChatMsg(role, text, ts) {
   if (!isUser && role !== "system") {
     const av = document.createElement("div");
     av.className = "chat-avatar";
-    av.textContent = "🤖";
+    av.innerHTML = icon("sparkles");
     row.appendChild(av);
   }
   const wrap = document.createElement("div");
@@ -1012,7 +1058,7 @@ function renderChatHistory() {
   if (!box) return;
   box.innerHTML = "";
   if (!chatHistory.length) {
-    box.innerHTML = '<div class="empty" style="align-self:stretch"><p>🤖 Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
+    box.innerHTML = '<div class="empty" style="align-self:stretch"><p>Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
     return;
   }
   chatHistory.forEach((m) => addChatMsg(m.role, m.content, m.ts));
@@ -1063,7 +1109,7 @@ function initAIChat() {
       try {
         const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
         const summary = JSON.stringify(r.result).slice(0, 400);
-        card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
+        card.innerHTML = "<strong>" + icon("check") + " " + esc(r.label || "Acción") + " ejecutada.</strong>";
         chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
         saveChat();
       } catch (err) {
@@ -1126,8 +1172,8 @@ initAIChat();
   }
   initModuleTabs({
     tabs: [
-      {id: "gastos", label: "Gastos", icon: "🧾", go: () => { showListView(); setActiveTab("gastos"); loadGastos(); }},
-      {id: "reportes", label: "Reportes", icon: "📄", go: () => { showListView(); setActiveTab("reportes"); }},
+      {id: "gastos", label: "Gastos", icon: "receipt", go: () => { showListView(); setActiveTab("gastos"); loadGastos(); }},
+      {id: "reportes", label: "Reportes", icon: "file", go: () => { showListView(); setActiveTab("reportes"); }},
     ],
     onTab: (id) => { if (id === "reportes") loadExpReports(); },
   });

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Gastos — ERP</title>
 <link rel="icon" href="/modules/gastos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/modules/gastos/style.css?v=12">
+<link rel="stylesheet" href="/modules/gastos/style.css?v=13">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -19,7 +19,7 @@
     </a>
     <span class="mod-title-text" id="modTitle">Gastos</span>
     <span class="spacer"></span>
-    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
+    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
     <a id="btnAvatar" class="avatar" href="/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
   </header>
 
@@ -58,7 +58,7 @@
           <button id="btnNewExpReport" class="btn-primary btn-sm">＋ Nuevo reporte</button></div>
         <p class="hint">Reúne los gastos de un periodo, mándalo a la empresa y marca cuando te paguen.</p>
         <div id="reportList"></div>
-        <div id="reportEmpty" class="empty hidden"><p>📄 Aún no tienes reportes.</p></div>
+        <div id="reportEmpty" class="empty hidden"><p>Aún no tienes reportes.</p></div>
       </div>
     </section>
 
@@ -76,6 +76,7 @@
 <div id="expenseSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="expenseSheetTitle">Nuevo gasto</h3>
     <form id="expenseForm">
       <label>Fecha<input id="exDate" type="date" required></label>
@@ -87,7 +88,7 @@
       <div class="photo-box">
         <span class="photo-label">Fotos de la factura (opcional, hasta 6)</span>
         <div id="photoPreview" class="photo-preview hidden"></div>
-        <div class="photo-actions"><button type="button" id="btnPhoto" class="btn-ghost btn-sm">📷 Agregar fotos</button></div>
+        <div class="photo-actions"><button type="button" id="btnPhoto" class="btn-ghost btn-sm"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Agregar fotos</button></div>
         <input id="exPhoto" type="file" accept="image/*,application/pdf" multiple class="hidden">
         <p class="hint">JPG, PNG o PDF, hasta 6. Las imágenes se reducen solas antes de subir.</p>
       </div>
@@ -107,6 +108,7 @@
 <div id="expReportSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Nuevo reporte de reembolso</h3>
     <form id="expReportForm">
       <label>Título<input id="rpTitle" maxlength="120" placeholder="Reporte quincena… (opcional)"></label>
@@ -130,6 +132,7 @@
 <div id="expEditReportSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Editar reporte</h3>
     <form id="expEditReportForm">
       <label>Título<input id="erTitle" maxlength="120" required></label>
@@ -151,6 +154,7 @@
 <div id="expAddSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Agregar gastos a este reporte</h3>
     <div id="addCandidates" class="candidate-list"></div>
     <p class="candidate-total" id="addTotal"></p>
@@ -166,6 +170,7 @@
 <div id="expPaidSheet" class="sheet-backdrop hidden">
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Registrar pago</h3>
     <form id="expPaidForm">
       <label>Monto del pago<input id="payAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="0.00"></label>
@@ -186,13 +191,14 @@
 <div id="copySheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Texto</h3>
     <p class="hint">Copia este texto y pégalo donde quieras (por ejemplo, en WhatsApp).</p>
     <textarea id="copyText" class="copy-text" rows="12" readonly></textarea>
     <div class="sheet-actions">
       <span class="spacer"></span>
       <button type="button" id="btnCloseCopy" class="btn-ghost">Cerrar</button>
-      <button type="button" id="btnCopyAgain" class="btn-primary">📋 Copiar texto</button>
+      <button type="button" id="btnCopyAgain" class="btn-primary"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copiar texto</button>
     </div>
   </div>
 </div>
@@ -209,12 +215,13 @@
   <div id="viewerBody" class="viewer-body"></div>
 </div>
 
-<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA">💬</button>
+<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
 <div id="aiChatSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
-    <h3>🤖 Asistente IA</h3>
-    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat">🧹 Nueva conversación</button></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Asistente IA</h3>
+    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Nueva conversación</button></div>
     <div id="chatMessages" class="chat-messages"></div>
     <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
       <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
@@ -222,7 +229,7 @@
       <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
     </div>
     <form id="chatForm" class="chat-form">
-      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias">💡</button>
+      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></button>
       <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
       <button type="submit" class="btn-primary chat-send" id="btnChatSend" aria-label="Enviar">➤</button>
     </form>
@@ -232,6 +239,6 @@
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="/modules/gastos/script.js?v=13"></script>
+<script src="/modules/gastos/script.js?v=14"></script>
 </body>
 </html>

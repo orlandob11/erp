@@ -8,9 +8,29 @@
   "icon": "icon-512.png",
   "order": 30,
   "shortcuts": [
-    {"id": "nueva-quincena", "label": "Nueva quincena", "icon": "🗓️", "url": "/modules/nomina/?accion=nueva-quincena"},
-    {"id": "nuevo-empleado", "label": "Nuevo empleado", "icon": "👥", "url": "/modules/nomina/?accion=nuevo-empleado"},
-    {"id": "quincenas", "label": "Ver quincenas", "icon": "🗓️", "url": "/modules/nomina/?accion=quincenas"},
-    {"id": "vacaciones", "label": "Vacaciones", "icon": "🏖️", "url": "/modules/nomina/?accion=vacaciones"}
+    {
+      "id": "nueva-quincena",
+      "label": "Nueva quincena",
+      "icon": "calendar",
+      "url": "/modules/nomina/?accion=nueva-quincena"
+    },
+    {
+      "id": "nuevo-empleado",
+      "label": "Nuevo empleado",
+      "icon": "users",
+      "url": "/modules/nomina/?accion=nuevo-empleado"
+    },
+    {
+      "id": "quincenas",
+      "label": "Ver quincenas",
+      "icon": "calendar",
+      "url": "/modules/nomina/?accion=quincenas"
+    },
+    {
+      "id": "vacaciones",
+      "label": "Vacaciones",
+      "icon": "umbrella",
+      "url": "/modules/nomina/?accion=vacaciones"
+    }
   ]
 }

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Nómina — ERP</title>
 <link rel="icon" href="/modules/nomina/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/modules/nomina/style.css?v=5">
+<link rel="stylesheet" href="/modules/nomina/style.css?v=6">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -19,7 +19,7 @@
     </a>
     <span class="mod-title-text" id="modTitle">Nómina</span>
     <span class="spacer"></span>
-    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
+    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
     <a id="btnAvatar" class="avatar" href="/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
   </header>
 
@@ -38,7 +38,7 @@
         <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
         <div class="summary" id="nomSummary" style="grid-template-columns:repeat(2,minmax(0,1fr))"></div>
         <div id="periodList"></div>
-        <div id="periodEmpty" class="empty hidden"><p>🗓️ Aún no hay quincenas.</p><p>Crea la primera y luego registra las horas de cada empleado.</p></div>
+        <div id="periodEmpty" class="empty hidden"><p>Aún no hay quincenas.</p><p>Crea la primera y luego registra las horas de cada empleado.</p></div>
       </div>
 
       <div data-tab-panel="empleados" class="hidden">
@@ -48,7 +48,7 @@
           <button id="btnNewEmployee" class="btn-ghost">＋ Empleado</button>
         </div>
         <div id="employeeList"></div>
-        <div id="employeeEmpty" class="empty hidden"><p>👥 Sin empleados todavía.</p></div>
+        <div id="employeeEmpty" class="empty hidden"><p>Sin empleados todavía.</p></div>
       </div>
 
       <div data-tab-panel="vacaciones" class="hidden">
@@ -61,7 +61,7 @@
           <button id="vacShowInactive" class="btn-ghost" type="button">Mostrar inactivos</button>
         </div>
         <div id="vacationList"></div>
-        <div id="vacationEmpty" class="empty hidden"><p>🏖️ Sin empleados con vacaciones en este filtro.</p></div>
+        <div id="vacationEmpty" class="empty hidden"><p>Sin empleados con vacaciones en este filtro.</p></div>
       </div>
 
       <div data-tab-panel="ajustes" class="hidden">
@@ -111,6 +111,7 @@
 <div id="empSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="empSheetTitle">Nuevo empleado</h3>
     <form id="empForm">
       <label>Nombre<input id="empNombre" required maxlength="120"></label>
@@ -145,6 +146,7 @@
 <div id="periodSheet" class="sheet-backdrop hidden">
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Nueva quincena</h3>
     <form id="periodForm">
       <div class="row-2">
@@ -166,6 +168,7 @@
 <div id="entrySheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="entryTitle">Registrar horas</h3>
     <form id="entryForm">
       <label id="enEmpWrap">Empleado<select id="enEmp" required></select></label>
@@ -195,6 +198,7 @@
 <div id="dedSheet" class="sheet-backdrop hidden">
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Descuento manual</h3>
     <form id="dedForm">
       <label>Empleado<select id="dedEmp" required></select></label>
@@ -214,6 +218,7 @@
 <div id="dailySheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <div id="dailyGridView"></div>
     <div id="dailyDayView" class="hidden"></div>
   </div>
@@ -223,6 +228,7 @@
 <div id="vacSheet" class="sheet-backdrop hidden">
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="vacSheetTitle">Registrar vacaciones</h3>
     <form id="vacForm">
       <label id="vcEmpWrap">Empleado<select id="vcEmp"></select></label>
@@ -249,6 +255,7 @@
 <div id="payoutSheet" class="sheet-backdrop hidden">
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="payoutSheetTitle">Pagar días de vacaciones</h3>
     <form id="payoutForm">
       <label id="vpEmpWrap">Empleado<select id="vpEmp"></select></label>
@@ -271,12 +278,13 @@
   </div>
 </div>
 
-<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA">💬</button>
+<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
 <div id="aiChatSheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
-    <h3>🤖 Asistente IA</h3>
-    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat">🧹 Nueva conversación</button></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Asistente IA</h3>
+    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Nueva conversación</button></div>
     <div id="chatMessages" class="chat-messages"></div>
     <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
       <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
@@ -284,7 +292,7 @@
       <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
     </div>
     <form id="chatForm" class="chat-form">
-      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias">💡</button>
+      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></button>
       <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
       <button type="submit" class="btn-primary chat-send" id="btnChatSend" aria-label="Enviar">➤</button>
     </form>
@@ -293,6 +301,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/modules/nomina/script.js?v=7"></script>
+<script src="/modules/nomina/script.js?v=8"></script>
 </body>
 </html>
