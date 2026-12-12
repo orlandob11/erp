@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -56,11 +57,27 @@ STATIC_EXTS = frozenset(MIME)
 REGISTRY = {}
 
 
+_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_READY = False
+
+
 def get_db():
+    global _SCHEMA_READY
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    if _SCHEMA_READY:
+        return conn
+    with _SCHEMA_LOCK:
+        if _SCHEMA_READY:
+            return conn
+        _create_core_schema(conn)
+        _SCHEMA_READY = True
+    return conn
+
+
+def _create_core_schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
         pw TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member',
@@ -255,6 +272,7 @@ def module_public(m, conn=None):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ERP/1.0"
+    protocol_version = "HTTP/1.1"  # keep-alive: el navegador reusa la conexion entre llamadas API
 
     def log_message(self, *args):
         pass

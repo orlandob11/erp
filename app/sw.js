@@ -1,9 +1,11 @@
-/* Service worker: abre la app sin conexion mostrando la ultima version vista.
-   - La API (/api/*) NUNCA se cachea: siempre red (sin red, la cola del
-     cliente guarda los gastos nuevos y los sincroniza al volver).
-   - Los assets se sirven red primero y se guardan; si no hay red, del cache.
+/* Service worker: sensacion de app nativa al navegar.
+   - La API (/api/*) NUNCA se cachea: siempre red.
+   - Navegaciones (HTML): red primero, cache de respaldo sin conexion.
+   - Assets versionados (css/js/iconos, con ?v=): cache primero y
+     revalidacion en segundo plano (stale-while-revalidate) para abrir
+     modulos al instante; el cambio de ?v= pide la version nueva.
    Sube CACHE_NAME cuando cambies los assets para invalidar a los clientes. */
-const CACHE_NAME = "erp-v15";
+const CACHE_NAME = "erp-v16";
 const SHELL = [
   "/",
   "/app/style.css",
@@ -34,16 +36,26 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.pathname.indexOf("/api/") === 0) return;
+  const isNavigate = event.request.mode === "navigate";
   event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const hit = await cache.match(event.request, {ignoreSearch: false});
+    if (!isNavigate && hit) {
+      // stale-while-revalidate: servir ya, actualizar detras
+      event.waitUntil(fetch(event.request).then((res) => {
+        if (res && res.ok) cache.put(event.request, res.clone());
+      }).catch(() => {}));
+      return hit;
+    }
     try {
       const res = await fetch(event.request);
-      const copy = res.clone();
-      caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+      if (res && res.ok) cache.put(event.request, res.clone());
       return res;
     } catch (err) {
-      const hit = await caches.match(event.request, { ignoreSearch: true });
       if (hit) return hit;
-      if (event.request.mode === "navigate") return caches.match("/");
+      const loose = await cache.match(event.request, {ignoreSearch: true});
+      if (loose) return loose;
+      if (isNavigate) return cache.match("/");
       throw err;
     }
   })());

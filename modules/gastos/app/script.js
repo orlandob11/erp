@@ -262,26 +262,23 @@ function updateSelectInfo() { $("#selectInfo").textContent = selected.size + " s
 $("#btnCreateFromSelection").addEventListener("click", () => openExpReportSheet(Array.from(selected)));
 
 async function loadGastos() {
-  try {
-    const d = await api(API + "/summary");
-    summaryCache = d;
-    renderSummary();
-  } catch (e) {}
   const params = new URLSearchParams();
   if (gFilter === "month") { params.set("scope", "all"); params.set("month", monthStr()); }
   else params.set("scope", gFilter);
   if (gSearch) params.set("q", gSearch);
-  try {
-    const r = await api(API + "/expenses?" + params.toString());
-    expensesCache = r.expenses.filter((e) => !pendingExpenses.has(e.id));
-    renderExpenses(expensesCache);
-    $("#expenseEmpty").classList.toggle("hidden", expensesCache.length > 0);
-    if (!expensesCache.length) $("#expenseEmpty").innerHTML = gSearch ? "<p>🔍 Sin resultados para esa búsqueda.</p>" : "<p>🧾 Aún no tienes gastos aquí.</p><p>Toca <strong>＋</strong> para apuntar el primero.</p>";
-    try {
-      const v = await api(API + "/vendors");
-      $("#vendorList").innerHTML = v.vendors.map((x) => '<option value="' + esc(x) + '">').join("");
-    } catch (e) {}
-  } catch (e) { toast(e.message, true); }
+  /* En paralelo: resumen + lista + lugares a la vez (antes iban en serie). */
+  const [d, r, v] = await Promise.all([
+    api(API + "/summary").catch(() => null),
+    api(API + "/expenses?" + params.toString()).catch((e) => { toast(e.message, true); return null; }),
+    api(API + "/vendors").catch(() => null),
+  ]);
+  if (d) { summaryCache = d; renderSummary(); }
+  if (!r) return;
+  expensesCache = r.expenses.filter((e) => !pendingExpenses.has(e.id));
+  renderExpenses(expensesCache);
+  $("#expenseEmpty").classList.toggle("hidden", expensesCache.length > 0);
+  if (!expensesCache.length) $("#expenseEmpty").innerHTML = gSearch ? "<p>🔍 Sin resultados para esa búsqueda.</p>" : "<p>🧾 Aún no tienes gastos aquí.</p><p>Toca <strong>＋</strong> para apuntar el primero.</p>";
+  if (v) $("#vendorList").innerHTML = v.vendors.map((x) => '<option value="' + esc(x) + '">').join("");
 }
 /* Markup y helpers de cards: identicos a la app original de Gastos. */
 let reportsCache = [];
@@ -915,8 +912,8 @@ $("#btnRefresh").addEventListener("click", () => {
     ],
     onTab: (id) => { if (id === "reportes") loadExpReports(); },
   });
-  loadGastos();
-  loadExpReports();
+  try { await Promise.all([loadGastos(), loadExpReports()]); }
+  finally { const sk = $("#moduleSkeleton"); if (sk) sk.remove(); }
   document.addEventListener("click", (e) => { if (!e.target.closest(".export-wrap")) closeMenus(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
   /* Atajos del Home (long-press): ?accion=nuevo-gasto|nuevo-reporte|reportes */

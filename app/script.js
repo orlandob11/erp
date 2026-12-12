@@ -151,15 +151,21 @@ function showErr(id, err) {
 
 /* ================= AUTH ================= */
 async function init() {
-  let needed = false;
-  try { needed = (await api("/api/setup-needed")).needed; } catch (e) { /* servidor aun no */ }
+  const [sRes, meRes] = await Promise.allSettled([api("/api/setup-needed"), api("/api/me")]);
+  const needed = sRes.status === "fulfilled" && sRes.value.needed;
   $("#setupForm").classList.toggle("hidden", !needed);
   $("#loginForm").classList.toggle("hidden", needed);
-  try {
-    const r = await api("/api/me");
-    if (r.user) return enterApp(r);
-  } catch (e) { /* no autenticado */ }
+  if (meRes.status === "fulfilled" && meRes.value.user) return enterApp(meRes.value);
   $("#authView").classList.remove("hidden");
+}
+function prefetchModule(m) {
+  if (!m) return;
+  [m.url, m.icon].forEach((u) => { try { fetch(u, {credentials: "same-origin"}).catch(() => {}); } catch (e) {} });
+}
+function prefetchModulesIdle(mods) {
+  const run = () => (mods || []).forEach(prefetchModule);
+  if ("requestIdleCallback" in window) requestIdleCallback(run, {timeout: 1500});
+  else setTimeout(run, 600);
 }
 function enterApp(r) {
   me = r.user; currency = r.currency || "RD$"; company = r.company || "";
@@ -259,6 +265,7 @@ async function loadDashboard() {
   $("#appGrid").innerHTML = tiles + cuenta || '<p class="hint" style="grid-column:1/-1">No hay módulos instalados todavía. Agrega una carpeta en <code>modules/</code> (ver <code>modules/_template</code>) y aparecerá aquí.</p>';
   const tc = $("#tileCuenta");
   if (tc) tc.addEventListener("click", () => showView("cuenta"));
+  prefetchModulesIdle(d.modules || []);
 }
 
 /* ================= MENU DE ATAJOS (long-press en el Home) =================
@@ -308,6 +315,7 @@ function clearLongPress() {
 $("#appGrid").addEventListener("pointerdown", (e) => {
   const tile = e.target.closest("[data-module]");
   if (!tile) return;
+  prefetchModule(homeModulesById[tile.dataset.module]); // calienta pagina+icono antes del click
   lpFired = false; lpTile = tile; lpStartX = e.clientX; lpStartY = e.clientY;
   tile.classList.add("longpressing");
   lpTimer = setTimeout(() => {

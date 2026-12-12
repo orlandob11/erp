@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Gastos — ERP</title>
 <link rel="icon" href="/modules/gastos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/modules/gastos/style.css?v=7">
+<link rel="stylesheet" href="/modules/gastos/style.css?v=8">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -32,6 +32,7 @@
       <div id="gtab-gastos" data-tab-panel="gastos">
         <div class="section-head only-desktop" style="margin-bottom:10px"><span class="spacer"></span>
           <button type="button" id="btnNewExpense" class="btn-primary btn-sm">＋ Nuevo gasto</button></div>
+        <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
         <div class="summary" id="summaryCards"></div>
         <div class="search-row">
           <div class="search-box"><span aria-hidden="true">⌕</span>
@@ -212,6 +213,6 @@
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="/modules/gastos/script.js?v=8"></script>
+<script src="/modules/gastos/script.js?v=9"></script>
 </body>
 </html>
