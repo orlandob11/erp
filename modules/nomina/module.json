@@ -1,0 +1,15 @@
+{
+  "id": "nomina",
+  "name": "Nómina",
+  "version": "1.0.0",
+  "description": "Empleados, quincenas, horas extra, descuentos y exportación CSV/BHD.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 30,
+  "shortcuts": [
+    {"id": "nueva-quincena", "label": "Nueva quincena", "icon": "🗓️", "url": "/modules/nomina/?accion=nueva-quincena"},
+    {"id": "nuevo-empleado", "label": "Nuevo empleado", "icon": "👥", "url": "/modules/nomina/?accion=nuevo-empleado"},
+    {"id": "quincenas", "label": "Ver quincenas", "icon": "🗓️", "url": "/modules/nomina/?accion=quincenas"}
+  ]
+}

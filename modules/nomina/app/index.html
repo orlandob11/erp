@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Nómina — ERP</title>
+<link rel="icon" href="/modules/nomina/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/modules/nomina/style.css?v=1">
+</head>
+<body>
+<div id="loadingBar" class="loading-bar hidden"><span></span></div>
+<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
+<div id="mainView">
+  <header class="topbar">
+    <a id="btnHome" class="home-btn" href="/" title="Volver al inicio del ERP" aria-label="Volver al inicio">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
+      <span>Inicio</span>
+    </a>
+    <span class="mod-title-text" id="modTitle">Nómina</span>
+    <span class="spacer"></span>
+    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
+    <a id="btnAvatar" class="avatar" href="/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
+  </header>
+
+  <main class="wrap">
+    <section id="view-nomina">
+      <div class="seg" role="tablist">
+        <button type="button" data-tab-seg="quincenas" class="active">Quincenas</button>
+        <button type="button" data-tab-seg="empleados">Empleados</button>
+        <button type="button" data-tab-seg="ajustes">Ajustes</button>
+      </div>
+
+      <div data-tab-panel="quincenas">
+        <div class="section-head"><h2>Mis quincenas</h2><span class="spacer"></span>
+          <button id="btnNewPeriod" class="btn-primary btn-sm">＋ Nueva quincena</button></div>
+        <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
+        <div class="summary" id="nomSummary" style="grid-template-columns:repeat(2,minmax(0,1fr))"></div>
+        <div id="periodList"></div>
+        <div id="periodEmpty" class="empty hidden"><p>🗓️ Aún no hay quincenas.</p><p>Crea la primera y luego registra las horas de cada empleado.</p></div>
+      </div>
+
+      <div data-tab-panel="empleados" class="hidden">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="empSearch" type="search" placeholder="Buscar nombre o cédula…" autocomplete="off"></div>
+          <button id="btnNewEmployee" class="btn-ghost">＋ Empleado</button>
+        </div>
+        <div id="employeeList"></div>
+        <div id="employeeEmpty" class="empty hidden"><p>👥 Sin empleados todavía.</p></div>
+      </div>
+
+      <div data-tab-panel="ajustes" class="hidden">
+        <div class="card">
+          <h3>Tasas de nómina</h3>
+          <p class="hint">El valor hora sale del salario mensual ÷ días del mes ÷ horas de jornada, y cada recargo se aplica sobre ese valor hora. Domingos y feriados se pagan al 100%.</p>
+          <div class="row-2">
+            <label>Días del mes<input id="payDias" type="number" step="0.01" min="1"></label>
+            <label>Horas de jornada<input id="payHoras" type="number" step="0.5" min="1"></label>
+          </div>
+          <div class="row-2">
+            <label>Recargo hora extra (%)<input id="payRecExtra" type="number" step="1" min="0"></label>
+            <label>Recargo 100% (%)<input id="payRec100" type="number" step="1" min="0"></label>
+          </div>
+          <label>Recargo nocturnas (%)<input id="payRecNoct" type="number" step="1" min="0"></label>
+          <button id="btnSavePaySettings" class="btn-primary" type="button">Guardar tasas</button>
+        </div>
+        <div class="card">
+          <h3>Días feriados</h3>
+          <p class="hint">Los domingos y feriados se pagan al 100%. Agrega los feriados del año:</p>
+          <div id="holidayList"></div>
+          <div class="inline-form">
+            <input id="holFecha" type="text" data-calendar readonly placeholder="AAAA-MM-DD">
+            <input id="holNombre" maxlength="80" placeholder="Nombre del feriado">
+            <button id="btnAddHoliday" class="btn-primary btn-sm" type="button">Agregar</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-nomina-period" class="hidden">
+      <button id="btnBackPeriods" class="back-btn">‹ Volver a quincenas</button>
+      <div id="periodDetail"></div>
+    </section>
+  </main>
+
+  <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Nómina"></nav>
+  <button id="fab" class="fab" aria-label="Nueva quincena">＋</button>
+</div>
+
+<!-- ============ SHEET: EMPLEADO ============ -->
+<div id="empSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3 id="empSheetTitle">Nuevo empleado</h3>
+    <form id="empForm">
+      <label>Nombre<input id="empNombre" required maxlength="120"></label>
+      <div class="row-2">
+        <label>Cédula<input id="empCedula" maxlength="20"></label>
+        <label>Teléfono<input id="empTelefono" maxlength="30"></label>
+      </div>
+      <div class="row-2">
+        <label>Puesto<input id="empPuesto" maxlength="80"></label>
+        <label>Salario mensual<input id="empSalario" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+      </div>
+      <div class="row-2">
+        <label>Banco<input id="empBanco" maxlength="40" placeholder="BHD, Popular…"></label>
+        <label>Cuenta<input id="empCuenta" maxlength="40"></label>
+      </div>
+      <div class="row-2">
+        <label>Fecha de ingreso<input id="empIngreso" type="date"></label>
+        <label>Estado<select id="empEstado"><option value="activo">Activo</option><option value="inactivo">Inactivo</option></select></label>
+      </div>
+      <p class="form-err hidden" id="empErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="btnDeleteEmployee" class="btn-danger hidden">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelEmp" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar empleado</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: QUINCENA ============ -->
+<div id="periodSheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Nueva quincena</h3>
+    <form id="periodForm">
+      <div class="row-2">
+        <label>Año<input id="perYear" type="number" required min="2000" max="2100"></label>
+        <label>Mes<select id="perMonth"></select></label>
+      </div>
+      <label>Quincena<select id="perHalf"><option value="1">1ra (días 1–15)</option><option value="2">2da (días 16–fin)</option></select></label>
+      <p class="form-err hidden" id="perErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelPeriod" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Crear quincena</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: HORAS ============ -->
+<div id="entrySheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3 id="entryTitle">Registrar horas</h3>
+    <form id="entryForm">
+      <label>Fecha<input id="enFecha" type="text" data-calendar readonly required placeholder="AAAA-MM-DD"></label>
+      <p class="hint" id="enDoubleHint"></p>
+      <div class="row-2">
+        <label>Horas extra<input id="enE35" type="number" inputmode="decimal" step="0.25" min="0"></label>
+        <label>Horas al 100%<input id="enE100" type="number" inputmode="decimal" step="0.25" min="0"></label>
+      </div>
+      <div class="row-2">
+        <label>Horas nocturnas<input id="enNoct" type="number" inputmode="decimal" step="0.25" min="0"></label>
+        <label>Ausencias (horas)<input id="enAus" type="number" inputmode="decimal" step="0.25" min="0"></label>
+      </div>
+      <label class="check-row"><input id="enAusPag" type="checkbox"><span>Ausencia pagada<small>No se descuenta del pago</small></span></label>
+      <label>Nota<input id="enNota" maxlength="200" placeholder="Ej.: Domingo trabajado"></label>
+      <p class="form-err hidden" id="enErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelEntry" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar horas</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: DESCUENTO ============ -->
+<div id="dedSheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>Descuento manual</h3>
+    <form id="dedForm">
+      <label>Empleado<select id="dedEmp" required></select></label>
+      <label>Monto<input id="dedMonto" type="number" inputmode="decimal" step="0.01" min="0.01" required></label>
+      <label>Nota<input id="dedNota" maxlength="200" placeholder="Ej.: Adelanto, préstamo…"></label>
+      <p class="form-err hidden" id="dedErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelDed" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Agregar descuento</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="dialogRoot"></div>
+<div id="calendarRoot"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/modules/nomina/script.js?v=1"></script>
+</body>
+</html>
