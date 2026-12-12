@@ -98,6 +98,10 @@ def _create_core_schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_chats (
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         messages_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_conversations (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '', messages_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     for k, v in SETTING_DEFS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)", (k, v))
     conn.commit()
@@ -558,6 +562,34 @@ def all_tools():
     return out
 
 
+def _ai_conv_title(clean_msgs):
+    for mitem in clean_msgs:
+        if mitem.get("role") == "user" and mitem.get("content"):
+            return clean_str(mitem["content"], 48)
+    return "Conversación"
+
+
+def _ai_latest_conversation(conn, user_id):
+    """Ultima conversacion del usuario; migra la unica legacy de ai_chats si hace falta."""
+    row = conn.execute("SELECT id FROM ai_conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 1", (user_id,)).fetchone()
+    if row:
+        return row["id"]
+    legacy = conn.execute("SELECT messages_json FROM ai_chats WHERE user_id=?", (user_id,)).fetchone()
+    if legacy and legacy["messages_json"] and legacy["messages_json"] != "[]":
+        try:
+            msgs = json.loads(legacy["messages_json"] or "[]")
+        except Exception:
+            msgs = []
+        if msgs:
+            cid = new_id("chat_")
+            ts = now_iso()
+            conn.execute("INSERT INTO ai_conversations (id,user_id,title,messages_json,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                         (cid, user_id, _ai_conv_title(msgs), json.dumps(msgs, ensure_ascii=False), ts, ts))
+            conn.commit()
+            return cid
+    return None
+
+
 def _exec_tool(tool, user, args):
     conn = get_db()
     try:
@@ -946,16 +978,55 @@ class Handler(BaseHTTPRequestHandler):
                 return
             conn = get_db()
             try:
-                row = conn.execute("SELECT messages_json FROM ai_chats WHERE user_id=?", (user["id"],)).fetchone()
-                msgs = []
-                if row:
+                cid = _ai_latest_conversation(conn, user["id"])
+                msgs, title = [], ""
+                if cid:
+                    row = conn.execute("SELECT title, messages_json FROM ai_conversations WHERE id=?", (cid,)).fetchone()
+                    if row:
+                        title = row["title"]
+                        try:
+                            parsed = json.loads(row["messages_json"] or "[]")
+                            msgs = parsed if isinstance(parsed, list) else []
+                        except Exception:
+                            msgs = []
+                self.json({"messages": msgs, "conversation_id": cid, "title": title})
+            finally:
+                conn.close()
+            return
+        if path == "/api/ai/conversations":
+            user = self.require_auth()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                _ai_latest_conversation(conn, user["id"])
+                rows = conn.execute("SELECT id, title, messages_json, updated_at FROM ai_conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 50", (user["id"],)).fetchall()
+                out = []
+                for r in rows:
                     try:
-                        parsed = json.loads(row["messages_json"] or "[]")
-                        if isinstance(parsed, list):
-                            msgs = parsed
+                        cnt = len(json.loads(r["messages_json"] or "[]"))
                     except Exception:
-                        msgs = []
-                self.json({"messages": msgs})
+                        cnt = 0
+                    out.append({"id": r["id"], "title": r["title"], "updated_at": r["updated_at"], "count": cnt})
+                self.json({"conversations": out})
+            finally:
+                conn.close()
+            return
+        m = re.match(r"^/api/ai/conversations/([A-Za-z0-9_]+)$", path)
+        if m:
+            user = self.require_auth()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                row = conn.execute("SELECT title, messages_json, updated_at FROM ai_conversations WHERE id=? AND user_id=?", (m.group(1), user["id"])).fetchone()
+                if not row:
+                    return self.json({"error": "conversación no encontrada"}, 404)
+                try:
+                    msgs = json.loads(row["messages_json"] or "[]")
+                except Exception:
+                    msgs = []
+                self.json({"id": m.group(1), "title": row["title"], "updated_at": row["updated_at"], "messages": msgs if isinstance(msgs, list) else []})
             finally:
                 conn.close()
             return
@@ -1262,11 +1333,17 @@ class Handler(BaseHTTPRequestHandler):
                         clean.append(entry)
             conn = get_db()
             try:
-                conn.execute("""INSERT INTO ai_chats (user_id, messages_json, updated_at) VALUES (?,?,?)
-                    ON CONFLICT(user_id) DO UPDATE SET messages_json=excluded.messages_json, updated_at=excluded.updated_at""",
-                             (user["id"], json.dumps(clean, ensure_ascii=False), now_iso()))
+                cid = clean_str(data.get("conversation_id"), 40) or _ai_latest_conversation(conn, user["id"])
+                ts = now_iso()
+                if cid and conn.execute("SELECT id FROM ai_conversations WHERE id=? AND user_id=?", (cid, user["id"])).fetchone():
+                    conn.execute("UPDATE ai_conversations SET messages_json=?, title=?, updated_at=? WHERE id=?",
+                                 (json.dumps(clean, ensure_ascii=False), _ai_conv_title(clean), ts, cid))
+                else:
+                    cid = new_id("chat_")
+                    conn.execute("INSERT INTO ai_conversations (id,user_id,title,messages_json,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                                 (cid, user["id"], _ai_conv_title(clean), json.dumps(clean, ensure_ascii=False), ts, ts))
                 conn.commit()
-                self.json({"ok": True, "count": len(clean)})
+                self.json({"ok": True, "count": len(clean), "conversation_id": cid})
             finally:
                 conn.close()
             return
@@ -1419,9 +1496,28 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_auth()
             if not user:
                 return
+            data = self.body() or {}
             conn = get_db()
             try:
-                conn.execute("DELETE FROM ai_chats WHERE user_id=?", (user["id"],))
+                cid = clean_str(data.get("conversation_id"), 40) or _ai_latest_conversation(conn, user["id"])
+                if cid:
+                    conn.execute("DELETE FROM ai_conversations WHERE id=? AND user_id=?", (cid, user["id"]))
+                else:
+                    conn.execute("DELETE FROM ai_conversations WHERE user_id=?", (user["id"],))
+                    conn.execute("DELETE FROM ai_chats WHERE user_id=?", (user["id"],))
+                conn.commit()
+                self.json({"ok": True})
+            finally:
+                conn.close()
+            return
+        m = re.match(r"^/api/ai/conversations/([A-Za-z0-9_]+)$", path)
+        if m:
+            user = self.require_auth()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                conn.execute("DELETE FROM ai_conversations WHERE id=? AND user_id=?", (m.group(1), user["id"]))
                 conn.commit()
                 self.json({"ok": True})
             finally:

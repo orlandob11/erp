@@ -635,3 +635,21 @@ button .ico{vertical-align:-.2em}
 .sheet.expanded{height:100dvh;max-height:100dvh;border-radius:0}
 .sheet.chat-sheet{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 8px)}
 .sheet.chat-sheet .chat-form{padding-bottom:0}
+
+
+/* topbar del chat + historial */
+.chat-topbar{display:flex;align-items:center;gap:10px;padding:8px 2px 12px;border-bottom:1px solid var(--line);margin-bottom:10px;touch-action:none;cursor:grab}
+.chat-topbar-title{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+.chat-avatar.lg{width:40px;height:40px;font-size:1.1rem}
+.chat-title{font-weight:800;font-size:1.02rem;line-height:1.2}
+.chat-subtitle{font-size:.78rem;color:var(--green);font-weight:600}
+.chat-top-actions{display:flex;gap:6px;align-items:center;flex:none}
+.chat-top-icon{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--brand-dark);display:flex;align-items:center;justify-content:center;-webkit-touch-callout:none}
+.chat-top-icon .ico{width:19px;height:19px}
+.chat-topbar .sheet-close{position:static}
+.chat-history-panel{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:10px;margin-bottom:12px;max-height:38dvh;overflow-y:auto}
+.chat-history-head{display:flex;align-items:center;justify-content:space-between;font-weight:800;margin-bottom:8px}
+.chat-history-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:none;border-radius:12px;padding:9px 10px;color:var(--ink);min-height:44px;cursor:pointer}
+.chat-history-item.active{background:var(--brand-soft)}
+.chi-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.chi-meta{font-size:.72rem;color:var(--ink-soft);flex:none}

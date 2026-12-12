@@ -96,6 +96,7 @@ const ICONS = {
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  "message-plus": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/>',
   power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
 };
 function icon(name) {
@@ -178,9 +179,9 @@ function setupSheetDrag() {
         setTimeout(() => resetSheetTransform(backdrop, true), 260);
       }
     }
-    sheet.querySelectorAll(".sheet-grip, h3").forEach((handle) => {
+    sheet.querySelectorAll(".sheet-grip, h3, .chat-topbar").forEach((handle) => {
       handle.addEventListener("pointerdown", (e) => {
-        if (e.button > 0 || dragging) return;
+        if (e.button > 0 || dragging || e.target.closest("button")) return;
         dragging = true; pointerId = e.pointerId;
         startY = lastY = e.clientY; startT = performance.now();
         startTop = sheet.getBoundingClientRect().top;
@@ -438,6 +439,8 @@ function renderMarkdown(md) {
   return s;
 }
 let chatHistory = [];
+let chatConvId = null;
+try { chatConvId = localStorage.getItem("erp-ai-chat-id") || null; } catch (e) {}
 try {
   const saved = JSON.parse(localStorage.getItem("erp-ai-chat") || "[]");
   if (Array.isArray(saved)) chatHistory = saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
@@ -445,11 +448,12 @@ try {
 function saveChat() {
   try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
   clearTimeout(saveChat._t);
-  saveChat._t = setTimeout(() => { try { api("/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40)}, quiet: true}).catch(() => {}); } catch (e) {} }, 800);
+  saveChat._t = setTimeout(() => { try { api("/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40), conversation_id: chatConvId}, quiet: true}).then((r) => { if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} } }).catch(() => {}); } catch (e) {} }, 800);
 }
 async function loadChatHistory() {
   try {
     const r = await api("/api/ai/history", {quiet: true});
+    if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     if (r.messages && r.messages.length) {
       chatHistory = r.messages.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
       try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory)); } catch (e) {}
@@ -594,13 +598,17 @@ function initAIChat() {
     }
   });
   const clearBtn = $("#btnClearChat");
-  if (clearBtn) clearBtn.addEventListener("click", async () => {
-    if (!(await confirmDialog({title: "Nueva conversación", message: "Se borrará el historial del chat en este dispositivo y en tu cuenta.", confirmText: "Borrar historial", danger: true}))) return;
-    chatHistory = [];
-    try { localStorage.removeItem("erp-ai-chat"); } catch (e) {}
-    try { await api("/api/ai/history", {method: "DELETE", quiet: true}); } catch (e) {}
-    renderChatHistory();
+  if (clearBtn) clearBtn.addEventListener("click", () => newChatConversation());
+  const histBtn = $("#btnChatHistory"), histPanel = $("#chatHistoryPanel");
+  if (histBtn && histPanel) histBtn.addEventListener("click", async () => {
+    const willOpen = histPanel.classList.contains("hidden");
+    if (willOpen) await renderChatHistoryList();
+    histPanel.classList.toggle("hidden", !willOpen);
   });
+  const closeHistBtn = $("#btnCloseHistory");
+  if (closeHistBtn) closeHistBtn.addEventListener("click", () => { if (histPanel) histPanel.classList.add("hidden"); });
+  const newChatBtn = $("#btnNewChatTop");
+  if (newChatBtn) newChatBtn.addEventListener("click", () => newChatConversation());
   const open = () => openAIChat();
   const fab = $("#btnAIChatFloat");
   if (fab) fab.addEventListener("click", open);

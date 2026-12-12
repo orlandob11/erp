@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Nómina — ERP</title>
 <link rel="icon" href="/modules/nomina/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/modules/nomina/style.css?v=8">
+<link rel="stylesheet" href="/modules/nomina/style.css?v=9">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -281,10 +281,18 @@
 <button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
 <div id="aiChatSheet" class="sheet-backdrop hidden">
   <div class="sheet chat-sheet" role="dialog" aria-modal="true">
-    <div class="sheet-grip"></div>
-    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-    <h3>Asistente IA</h3>
-    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Nueva conversación</button></div>
+    <div class="chat-topbar">
+      <div class="chat-topbar-title"><span class="chat-avatar lg"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg></span><div><div class="chat-title">Asistente IA</div><div class="chat-subtitle" id="aiStatusLine">En línea</div></div></div>
+      <div class="chat-top-actions">
+        <button type="button" class="chat-top-icon" id="btnChatHistory" title="Historial" aria-label="Ver historial"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></button>
+        <button type="button" class="chat-top-icon" id="btnNewChatTop" title="Nuevo chat" aria-label="Nuevo chat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg></button>
+        <button type="button" class="sheet-close chat-top-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+    </div>
+    <div id="chatHistoryPanel" class="chat-history-panel hidden">
+      <div class="chat-history-head"><span>Historial</span><button type="button" class="icon-btn" id="btnCloseHistory" aria-label="Cerrar historial"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div id="chatHistoryList"></div>
+    </div>
     <div id="chatMessages" class="chat-messages"></div>
     <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
       <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
@@ -301,6 +309,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/modules/nomina/script.js?v=8"></script>
+<script src="/modules/nomina/script.js?v=9"></script>
 </body>
 </html>
