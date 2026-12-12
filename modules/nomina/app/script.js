@@ -1531,6 +1531,8 @@ document.addEventListener("click", (e) => { const b = e.target.closest("[data-sh
       updateFab();
     },
   });
+  const _np = new URLSearchParams(location.search);
+  if (_np.get("q")) $("#empSearch").value = _np.get("q");
   try { await Promise.all([loadPeriods(), loadEmployees()]); }
   finally { const sk = $("#moduleSkeleton"); if (sk) sk.remove(); }
   const accion = new URLSearchParams(location.search).get("accion") || "";
@@ -1538,4 +1540,5 @@ document.addEventListener("click", (e) => { const b = e.target.closest("[data-sh
   else if (accion === "nuevo-empleado") setTimeout(() => { showListView(); setActiveTab("empleados"); openEmployeeSheet(); }, 350);
   else if (accion === "quincenas") setTimeout(() => { showListView(); setActiveTab("quincenas"); }, 150);
   else if (accion === "vacaciones") setTimeout(() => { showListView(); setActiveTab("vacaciones"); }, 150);
+  else if (accion === "empleados") setTimeout(() => { showListView(); setActiveTab("empleados"); loadEmployees(); }, 150);
 })();

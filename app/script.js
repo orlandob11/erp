@@ -90,6 +90,7 @@ const ICONS = {
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   "message-plus": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/>',
   power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
 };
@@ -628,33 +629,55 @@ document.addEventListener("click", (e) => { if (e.target.classList && e.target.c
 /* ---------- palette de comandos (Ctrl/Cmd+K) ---------- */
 function openCommandPalette() {
   if (!me) return;
-  const items = [];
+  const localItems = [];
   Object.values(homeModulesById).forEach((m) => {
     if (pendingModules.has(m.id)) return;
-    items.push({label: m.name, kind: "Módulo", go: () => { location.href = m.url; }});
-    (m.shortcuts || []).forEach((s) => items.push({label: m.name + ": " + s.label, kind: "Atajo", go: () => { location.href = s.url; }}));
+    localItems.push({label: m.name, sub: "Módulo", go: () => { location.href = m.url; }});
+    (m.shortcuts || []).forEach((s) => localItems.push({label: m.name + ": " + s.label, sub: "Atajo", go: () => { location.href = s.url; }}));
   });
-  items.push({label: "Asistente IA", kind: "Núcleo", go: () => openAIChat()});
-  items.push({label: "Cuenta", kind: "Núcleo", go: () => showView("cuenta")});
+  localItems.push({label: "Asistente IA", sub: "Núcleo", go: () => openAIChat()});
+  localItems.push({label: "Cuenta", sub: "Núcleo", go: () => showView("cuenta")});
   _dialog(
-    "<h3>Ir a…</h3><label>Buscar módulo o acción<input data-pal-input placeholder='Escribe para filtrar…' autocomplete='off'></label><div data-pal-list></div>",
+    "<h3>Buscar</h3><label>Módulos, acciones, contenido o pregúntale a la IA<input data-pal-input placeholder='Escribe para buscar…' autocomplete='off'></label><div data-pal-list></div>",
     (dlg, close) => {
       const input = dlg.querySelector("[data-pal-input]");
       const list = dlg.querySelector("[data-pal-list]");
-      let filtered = items;
+      let filtered = localItems, sel = 0, timer = null;
+      const aiItem = (q) => ({label: "Preguntar a la IA: «" + q + "»", sub: "IA", go: () => { openAIChat(); sendChat(q); }});
+      const runItem = (it) => { if (!it) return; close(null); it.go(); };
       const render = () => {
+        sel = Math.max(0, Math.min(sel, filtered.length - 1));
         list.innerHTML = filtered.length ? filtered.map((it, i) =>
-          '<button type="button" class="pal-item' + (i === 0 ? " sel" : "") + '" data-pal="' + i + '">' + esc(it.label) + '<span class="pal-kind">' + esc(it.kind) + "</span></button>").join("")
+          '<button type="button" class="pal-item' + (i === sel ? " sel" : "") + '" data-pal="' + i + '">' + esc(it.label) + '<span class="pal-kind">' + esc(it.sub || it.kind || "") + "</span></button>").join("")
           : '<p class="hint">Sin resultados.</p>';
-        list.querySelectorAll("[data-pal]").forEach((b) => b.addEventListener("click", () => { const it = filtered[+b.dataset.pal]; close(null); if (it) it.go(); }));
+        list.querySelectorAll("[data-pal]").forEach((b) => b.addEventListener("click", () => runItem(filtered[+b.dataset.pal])));
       };
       input.addEventListener("input", () => {
-        const f = input.value.trim().toLowerCase();
-        filtered = items.filter((it) => it.label.toLowerCase().includes(f));
-        render();
+        const q = input.value.trim();
+        clearTimeout(timer);
+        if (!q) { filtered = localItems; sel = 0; render(); return; }
+        filtered = [aiItem(q), ...localItems.filter((it) => it.label.toLowerCase().includes(q.toLowerCase()))];
+        sel = 0; render();
+        timer = setTimeout(async () => {
+          try {
+            const r = await api("/api/search?q=" + encodeURIComponent(q), {quiet: true});
+            const serverItems = (r.items || []).map((it) => ({
+              label: it.title, sub: it.kind === "Contenido" ? (it.subtitle || "Contenido") : it.kind,
+              go: () => {
+                if (it.action === "open-chat") openAIChat();
+                else if (it.action === "view-cuenta") showView("cuenta");
+                else if (it.url) location.href = it.url;
+              },
+            }));
+            filtered = [aiItem(q), ...serverItems];
+            sel = 0; render();
+          } catch (e) { /* se queda el filtrado local */ }
+        }, 220);
       });
       input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && filtered[0]) { const it = filtered[0]; close(null); it.go(); }
+        if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(filtered.length - 1, sel + 1); render(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
+        else if (e.key === "Enter") { e.preventDefault(); runItem(filtered[sel]); }
       });
       render();
       setTimeout(() => { try { input.focus(); } catch (e) {} }, 60);

@@ -237,7 +237,7 @@ def discover_modules(conn):
             "order": manifest.get("order") if isinstance(manifest.get("order"), (int, float)) else 100,
             "icon": clean_str(manifest.get("icon", "icon-512.png"), 80),
             "page": "/modules/%s/" % mid,
-            "loaded": False, "error": "", "routes": [], "dashboard": None, "tools": [],
+            "loaded": False, "error": "", "routes": [], "dashboard": None, "tools": [], "search": None,
         }
         try:
             spec = importlib.util.spec_from_file_location("erp_module_" + mid.replace("-", "_"), entry_path)
@@ -250,6 +250,8 @@ def discover_modules(conn):
                 entry_rec["routes"].append((str(method).upper(), re.compile(pattern), func))
             if callable(reg.get("dashboard")):
                 entry_rec["dashboard"] = reg["dashboard"]
+            if callable(reg.get("search")):
+                entry_rec["search"] = reg["search"]
             for t in reg.get("tools") or []:
                 if not isinstance(t, dict) or not callable(t.get("handler")):
                     continue
@@ -588,6 +590,51 @@ def _ai_latest_conversation(conn, user_id):
             conn.commit()
             return cid
     return None
+
+
+def _search_items(conn, user, q):
+    """Resultados del buscador global (Ctrl+K): modulos + atajos + contenido
+    (proveedor search de cada modulo) + acciones del nucleo. Nada se agrega
+    a mano: todo sale del descubrimiento y del registro de cada modulo."""
+    ql = (q or "").strip().lower()
+    items = []
+
+    def wanted(title, sub=""):
+        return not ql or ql in str(title).lower() or ql in str(sub).lower()
+
+    for m in enabled_modules():
+        pub = module_public(m, conn)
+        if wanted(m["name"], m["description"]):
+            items.append({"title": m["name"], "subtitle": "Módulo", "kind": "module", "icon": pub["icon"], "url": m["page"]})
+        for s in module_shortcuts(m):
+            t = "%s: %s" % (m["name"], s["label"])
+            if wanted(t):
+                items.append({"title": t, "subtitle": "Atajo", "kind": "shortcut", "icon": s["icon"], "url": s["url"]})
+        if callable(m.get("search")):
+            try:
+                res = m["search"](Ctx(), conn, user, q or "") or []
+            except Exception as e:
+                print("ERP: busqueda del modulo %s fallo: %s" % (m["id"], e), flush=True)
+                res = []
+            for r in res[:8] if isinstance(res, list) else []:
+                if not isinstance(r, dict):
+                    continue
+                url = clean_str(r.get("url"), 300)
+                if not url.startswith(m["page"]):
+                    continue
+                items.append({"title": clean_str(r.get("title"), 120), "subtitle": clean_str(r.get("subtitle"), 160),
+                              "kind": "Contenido", "icon": clean_str(r.get("icon"), 40) or "file", "url": url})
+    core_items = [
+        {"title": "Asistente IA", "subtitle": "Pregúntale al ERP", "kind": "Núcleo", "icon": "sparkles", "action": "open-chat"},
+        {"title": "Cuenta", "subtitle": "Usuarios y ajustes", "kind": "Núcleo", "icon": "users", "action": "view-cuenta"},
+    ]
+    if user.get("role") == "admin":
+        core_items.append({"title": "Configuración de IA", "subtitle": "Proveedor y API key", "kind": "Núcleo", "icon": "sparkles", "action": "view-cuenta"})
+        core_items.append({"title": "Módulos instalados", "subtitle": "Activar o desactivar", "kind": "Núcleo", "icon": "grid", "action": "view-cuenta"})
+    for it in core_items:
+        if wanted(it["title"], it["subtitle"]):
+            items.append(it)
+    return items[:20]
 
 
 def _exec_tool(tool, user, args):
@@ -1046,6 +1093,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "sin logo"}, 404)
                 return
             self.serve_photo(fpath, "image/jpeg")
+            return
+        if path == "/api/search":
+            user = self.require_auth()
+            if not user:
+                return
+            q = (q.get("q") or [""])[0]
+            conn = get_db()
+            try:
+                self.json({"items": _search_items(conn, user, q), "ai_configured": _ai_config(conn)["configured"]})
+            finally:
+                conn.close()
             return
         if path == "/api/modules":
             if not self.require_auth():

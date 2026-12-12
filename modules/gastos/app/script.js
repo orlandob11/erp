@@ -1244,6 +1244,11 @@ initAIChat();
     ],
     onTab: (id) => { if (id === "reportes") loadExpReports(); },
   });
+  const _bp = new URLSearchParams(location.search);
+  if (_bp.get("accion") === "buscar" && _bp.get("q")) {
+    $("#searchInput").value = _bp.get("q");
+    gSearch = _bp.get("q");
+  }
   try { await Promise.all([loadGastos(), loadExpReports()]); }
   finally { const sk = $("#moduleSkeleton"); if (sk) sk.remove(); }
   document.addEventListener("click", (e) => { if (!e.target.closest(".export-wrap")) closeMenus(); });

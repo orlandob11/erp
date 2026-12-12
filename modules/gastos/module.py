@@ -1110,6 +1110,23 @@ TOOLS = [
 ]
 
 
+def search(ctx, conn, user, q):
+    from urllib.parse import quote as _q
+    q = (q or "").strip()
+    if not q:
+        return []
+    items = []
+    like = "%" + q + "%"
+    for r in conn.execute("SELECT * FROM exp_expenses WHERE description LIKE ? OR vendor LIKE ? ORDER BY date DESC LIMIT 5", (like, like)).fetchall():
+        items.append({"title": r["description"],
+                      "subtitle": "%s · %s%s" % (dmy(r["date"]), _fmt_money(ctx, conn, r["amount_cents"]), (" · " + r["vendor"]) if r["vendor"] else ""),
+                      "icon": "receipt", "url": "/modules/gastos/?accion=buscar&q=" + _q(q)})
+    for r in conn.execute("SELECT * FROM exp_reports WHERE title LIKE ? ORDER BY created_at DESC LIMIT 3", (like,)).fetchall():
+        items.append({"title": r["title"], "subtitle": "Reporte de gastos", "icon": "file",
+                      "url": "/modules/gastos/?accion=reportes"})
+    return items
+
+
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search}

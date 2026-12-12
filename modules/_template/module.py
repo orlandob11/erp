@@ -7,6 +7,7 @@ Contrato con el nucleo:
     "init_db":   fn(conn),                     # crea tus tablas (prefijo propio)
     "routes":    [(metodo, regex, fn), ...],   # fn(h, match, query)
     "dashboard": fn(conn, ctx) -> {"badge": int, "sub": str}  (opcional)
+    "search":    fn(ctx, conn, user, q) -> [{"title","subtitle","icon","url"}]  (opcional, buscador Ctrl+K)
     "tools":     [tool, ...]                   # herramientas para la IA del nucleo (opcional)
   }
 Tool: {"name": "mi_herramienta", "label": "Etiqueta legible",

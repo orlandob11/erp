@@ -99,6 +99,14 @@ def main():
         s, _, pdf = req("GET", "/api/modules/gastos/reports/%s/pdf" % rid, raw=True)
         check("gastos: pdf", s == 200 and pdf.startswith("%PDF"), s)
 
+        # Buscador global (Ctrl+K): modulos + contenido de Gastos
+        s, _, j = req("GET", "/api/search?q=gast")
+        check("buscador: modulo gastos", any(i["title"] == "Gastos" for i in j["items"]), j)
+        s, _, j = req("GET", "/api/search?q=Smoke")
+        check("buscador: contenido de gastos", any("Smoke" in i["title"] for i in j["items"]), j)
+        s, _, j = req("GET", "/api/search?q=asistente")
+        check("buscador: accion del nucleo", any(i["title"] == "Asistente IA" for i in j["items"]), j)
+
         # Nomina: empleado + quincena + calculo base
         s, _, emp = req("POST", "/api/modules/nomina/employees", {"nombre": "Smoke Emp", "salario": 36000, "banco": "BHD", "cuenta": "111"})
         emp_id = emp["employee"]["id"]; check("nomina: empleado", s == 201, (s, emp))
