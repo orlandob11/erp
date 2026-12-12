@@ -629,3 +629,9 @@ button .ico{vertical-align:-.2em}
 .sheet.chat-sheet.expanded .chat-messages{max-height:none}
 .sheet.chat-sheet .chat-form{position:sticky;bottom:0;z-index:5;background:inherit;margin-top:8px;
   padding:10px 0 calc(env(safe-area-inset-bottom,0px) + 4px)}
+
+
+/* expandido a altura completa real + input del chat al borde inferior */
+.sheet.expanded{height:100dvh;max-height:100dvh;border-radius:0}
+.sheet.chat-sheet{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 8px)}
+.sheet.chat-sheet .chat-form{padding-bottom:0}
