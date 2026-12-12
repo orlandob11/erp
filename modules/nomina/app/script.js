@@ -1290,6 +1290,7 @@ async function loadChatHistory() {
     }
   } catch (e) {}
   renderChatHistory();
+  updateAIStatusLine();
 }
 function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
 function addChatMsg(role, text, ts) {
@@ -1374,6 +1375,64 @@ async function sendChat(text) {
   chatScroll();
 }
 function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); }
+
+async function newChatConversation() {
+  if (!chatHistory.length && !chatConvId) { toast("Ya estás en un chat nuevo."); return; }
+  if (chatHistory.length && !(await confirmDialog({title: "Nueva conversación", message: "Se borrará el historial de esta conversación en tu cuenta.", confirmText: "Nueva conversación", danger: true}))) return;
+  const oldId = chatConvId;
+  chatHistory = [];
+  chatConvId = null;
+  try { localStorage.removeItem("erp-ai-chat"); localStorage.removeItem("erp-ai-chat-id"); } catch (e) {}
+  try { await api("/api/ai/history", {method: "DELETE", body: {conversation_id: oldId}, quiet: true}); } catch (e) {}
+  renderChatHistory();
+  const hp = $("#chatHistoryPanel");
+  if (hp) hp.classList.add("hidden");
+  chatScroll();
+}
+async function renderChatHistoryList() {
+  const list = $("#chatHistoryList");
+  if (!list) return;
+  try {
+    const r = await api("/api/ai/conversations", {quiet: true});
+    list.innerHTML = (r.conversations || []).length ? r.conversations.map((c) =>
+      '<div class="chat-history-item' + (c.id === chatConvId ? " active" : "") + '" data-chat-open="' + esc(c.id) + '" role="button" tabindex="0"><span class="chi-title">' + esc(c.title || "Conversación") + '</span><span class="chi-meta">' + esc(c.count || 0) + ' msgs</span><button type="button" class="btn-mini danger" data-chat-del="' + esc(c.id) + '" aria-label="Borrar conversación">' + icon("trash") + "</button></div>").join("")
+      : '<p class="hint">Sin conversaciones anteriores.</p>';
+  } catch (e) {
+    list.innerHTML = '<p class="hint">No se pudo cargar el historial.</p>';
+    return;
+  }
+  list.querySelectorAll("[data-chat-del]").forEach((b) => b.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    try { await api("/api/ai/conversations/" + b.dataset.chatDel, {method: "DELETE", quiet: true}); } catch (e) {}
+    if (b.dataset.chatDel === chatConvId) {
+      chatConvId = null;
+      chatHistory = [];
+      try { localStorage.removeItem("erp-ai-chat"); localStorage.removeItem("erp-ai-chat-id"); } catch (e) {}
+      renderChatHistory();
+    }
+    renderChatHistoryList();
+  }));
+  list.querySelectorAll("[data-chat-open]").forEach((el) => el.addEventListener("click", async () => {
+    try {
+      const r = await api("/api/ai/conversations/" + el.dataset.chatOpen, {quiet: true});
+      chatHistory = (r.messages || []).slice(-40);
+      chatConvId = r.id;
+      try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory)); localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {}
+      renderChatHistory();
+      const hp = $("#chatHistoryPanel");
+      if (hp) hp.classList.add("hidden");
+    } catch (e) { toast(e.message, true); }
+  }));
+}
+async function updateAIStatusLine() {
+  const el = $("#aiStatusLine");
+  if (!el) return;
+  try {
+    const r = await api("/api/ai/settings", {quiet: true});
+    const prov = ((r.providers || {})[r.provider] || {}).label || r.provider;
+    el.textContent = r.configured ? prov + " · " + r.model : "Sin configurar";
+  } catch (e) { el.textContent = "En línea"; }
+}
 function initAIChat() {
   if (!$("#chatMessages")) return;
   renderChatHistory();
@@ -1430,8 +1489,8 @@ function initAIChat() {
   const histBtn = $("#btnChatHistory"), histPanel = $("#chatHistoryPanel");
   if (histBtn && histPanel) histBtn.addEventListener("click", async () => {
     const willOpen = histPanel.classList.contains("hidden");
-    if (willOpen) await renderChatHistoryList();
     histPanel.classList.toggle("hidden", !willOpen);
+    if (willOpen) renderChatHistoryList();
   });
   const closeHistBtn = $("#btnCloseHistory");
   if (closeHistBtn) closeHistBtn.addEventListener("click", () => { if (histPanel) histPanel.classList.add("hidden"); });
