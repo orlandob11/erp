@@ -626,3 +626,11 @@ button .ico{vertical-align:-.2em}
 .sheet-close .ico{width:18px;height:18px}
 .sheet-close:active{transform:scale(.94)}
 @media(prefers-reduced-motion:reduce){.sheet{transition:none}}
+
+
+/* chat: el input siempre abajo, tambien expandido a pantalla completa */
+.sheet.chat-sheet{display:flex;flex-direction:column;overflow:hidden}
+.sheet.chat-sheet .chat-messages{flex:1 1 auto;min-height:90px;max-height:46dvh;overflow-y:auto}
+.sheet.chat-sheet.expanded .chat-messages{max-height:none}
+.sheet.chat-sheet .chat-form{position:sticky;bottom:0;z-index:5;background:inherit;margin-top:8px;
+  padding:10px 0 calc(env(safe-area-inset-bottom,0px) + 4px)}
