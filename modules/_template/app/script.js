@@ -343,6 +343,124 @@ function initModuleTabs(cfg) {
   setActiveTab(cfg.tabs[0].id);
 }
 
+/* ===== Chat IA global (sheet flotante; este mismo bloque va en el nucleo y en cada modulo) =====
+   Requiere en el HTML: #btnAIChatFloat, sheet #aiChatSheet con
+   #chatMessages, chips [data-suggest], form #chatForm con #chatInput. */
+let chatHistory = [];
+try {
+  const saved = JSON.parse(localStorage.getItem("erp-ai-chat") || "[]");
+  if (Array.isArray(saved)) chatHistory = saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
+} catch (e) { chatHistory = []; }
+function saveChat() { try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {} }
+function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
+function addChatMsg(role, text) {
+  const box = $("#chatMessages");
+  const div = document.createElement("div");
+  div.className = "chat-msg " + role;
+  div.textContent = text;
+  box.appendChild(div);
+  chatScroll();
+  return div;
+}
+function renderChatPending(pa) {
+  const box = $("#chatMessages");
+  const div = document.createElement("div");
+  div.className = "chat-pending";
+  div.innerHTML = "<strong>⚠️ Confirmar: " + esc(pa.label) + "</strong><pre>" + esc(JSON.stringify(pa.args || {}, null, 2)) + "</pre>" +
+    '<div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn-ghost btn-sm" data-ai-cancel="' + esc(pa.token) + '">Cancelar</button>' +
+    '<button type="button" class="btn-primary btn-sm" data-ai-confirm="' + esc(pa.token) + '">Ejecutar</button></div>';
+  box.appendChild(div);
+  chatScroll();
+  return div;
+}
+function renderChatHistory() {
+  const box = $("#chatMessages");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!chatHistory.length) {
+    box.innerHTML = '<div class="empty" style="align-self:stretch"><p>🤖 Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
+    return;
+  }
+  chatHistory.forEach((m) => addChatMsg(m.role, m.content));
+}
+async function sendChat(text) {
+  text = (text || "").trim();
+  if (!text) return;
+  addChatMsg("user", text);
+  chatHistory.push({role: "user", content: text});
+  saveChat();
+  const typing = addChatMsg("assistant typing", "Pensando…");
+  try {
+    const r = await api("/api/ai/chat", {method: "POST", body: {messages: chatHistory}});
+    typing.remove();
+    if (r.reply) {
+      addChatMsg("assistant", r.reply);
+      chatHistory.push({role: "assistant", content: r.reply});
+    }
+    if (r.pending_action) renderChatPending(r.pending_action);
+    saveChat();
+  } catch (e) {
+    typing.remove();
+    if (e.data && e.data.code === "ai_not_configured") {
+      const div = addChatMsg("system", e.message);
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn-primary btn-sm"; b.textContent = "Configurar IA";
+      b.style.marginTop = "8px";
+      b.addEventListener("click", () => { location.href = "/?view=cuenta"; });
+      div.appendChild(document.createElement("br"));
+      div.appendChild(b);
+    } else {
+      addChatMsg("system", "Error: " + e.message);
+    }
+  }
+  chatScroll();
+}
+function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); }
+function initAIChat() {
+  if (!$("#chatMessages")) return;
+  renderChatHistory();
+  $("#chatMessages").addEventListener("click", async (e) => {
+    const confirmBtn = e.target.closest("[data-ai-confirm]");
+    const cancelBtn = e.target.closest("[data-ai-cancel]");
+    if (confirmBtn) {
+      const card = confirmBtn.closest(".chat-pending");
+      confirmBtn.disabled = true;
+      try {
+        const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}});
+        const summary = JSON.stringify(r.result).slice(0, 400);
+        card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
+        chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
+        saveChat();
+      } catch (err) {
+        card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
+      }
+      return;
+    }
+    if (cancelBtn) {
+      try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}}); } catch (err) {}
+      const card = cancelBtn.closest(".chat-pending");
+      if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
+      chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
+      saveChat();
+    }
+    const dismiss = e.target.closest("[data-ai-dismiss]");
+    if (dismiss) { const card = dismiss.closest(".chat-pending"); if (card) card.remove(); }
+  });
+  const form = $("#chatForm");
+  if (form) form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = $("#chatInput").value;
+    $("#chatInput").value = "";
+    sendChat(v);
+  });
+  $$("[data-suggest]").forEach((b) => b.addEventListener("click", () => sendChat(b.dataset.suggest)));
+  const open = () => openAIChat();
+  const fab = $("#btnAIChatFloat");
+  if (fab) fab.addEventListener("click", open);
+  const top = $("#btnAIChat");
+  if (top) top.addEventListener("click", open);
+}
+
 /* ---------- demo de la plantilla (borra al copiar) ---------- */
 async function init() {
   try { await api("/api/me"); }
@@ -351,6 +469,7 @@ async function init() {
   document.addEventListener("click", (e) => { if (e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $$(".sheet-backdrop:not(.hidden)").forEach((b) => resetSheetTransform(b) || b.classList.add("hidden")); closeCalendar(); } });
   attachCalendars(document);
+  initAIChat();
   initModuleTabs({
     tabs: [
       {id: "uno", label: "Uno", icon: "📄"},

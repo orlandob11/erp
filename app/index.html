@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
-<link rel="stylesheet" href="/app/style.css?v=15">
+<link rel="stylesheet" href="/app/style.css?v=16">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -77,24 +77,6 @@
       <div class="card">
         <h3>Cómo funciona</h3>
         <p class="hint">El núcleo descubre los módulos instalados en la carpeta <code>modules/</code> (cada uno con su manifiesto, su código y su página) y los muestra aquí como iconos. Desde cualquier módulo, el botón <strong>Inicio</strong> arriba a la izquierda te devuelve a esta pantalla. Tus apps originales siguen funcionando igual en sus puertos; este ERP es independiente.</p>
-      </div>
-    </section>
-
-    <!-- ===== CHAT IA (del nucleo; herramientas de los modulos) ===== -->
-    <section id="view-chat" class="hidden">
-      <h2>🤖 Asistente IA</h2>
-      <p class="hint">Pregúntale por el negocio y pídele acciones: consulta datos reales de tus módulos y, para crear o cambiar cosas, te pedirá confirmación aquí mismo.</p>
-      <div class="chat-box">
-        <div id="chatMessages" class="chat-messages"></div>
-        <div class="chips" style="margin:10px 0 0">
-          <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
-          <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
-          <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
-        </div>
-        <form id="chatForm" class="chat-form">
-          <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
-          <button type="submit" class="btn-primary" id="btnChatSend">Enviar</button>
-        </form>
       </div>
     </section>
 
@@ -180,11 +162,28 @@
       <button id="btnLogout" class="btn-danger-ghost btn-big">Cerrar sesión</button>
     </section>
   </main>
+  <button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA">💬</button>
 </div>
 
 <div id="shortcutMenu" class="shortcut-menu hidden" role="menu" aria-label="Atajos del módulo"></div>
+<div id="aiChatSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>🤖 Asistente IA</h3>
+    <div id="chatMessages" class="chat-messages"></div>
+    <div class="chips" style="margin:10px 0 0">
+      <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
+      <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
+      <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
+    </div>
+    <form id="chatForm" class="chat-form">
+      <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
+      <button type="submit" class="btn-primary" id="btnChatSend">Enviar</button>
+    </form>
+  </div>
+</div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app/script.js?v=16"></script>
+<script src="/app/script.js?v=17"></script>
 </body>
 </html>

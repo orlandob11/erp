@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Gastos — ERP</title>
 <link rel="icon" href="/modules/gastos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/modules/gastos/style.css?v=9">
+<link rel="stylesheet" href="/modules/gastos/style.css?v=10">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -209,10 +209,27 @@
   <div id="viewerBody" class="viewer-body"></div>
 </div>
 
+<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA">💬</button>
+<div id="aiChatSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3>🤖 Asistente IA</h3>
+    <div id="chatMessages" class="chat-messages"></div>
+    <div class="chips" style="margin:10px 0 0">
+      <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
+      <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
+      <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
+    </div>
+    <form id="chatForm" class="chat-form">
+      <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
+      <button type="submit" class="btn-primary" id="btnChatSend">Enviar</button>
+    </form>
+  </div>
+</div>
 <div id="printArea"></div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="/modules/gastos/script.js?v=10"></script>
+<script src="/modules/gastos/script.js?v=11"></script>
 </body>
 </html>

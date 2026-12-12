@@ -244,6 +244,7 @@ function enterApp(r) {
   const startView = new URLSearchParams(location.search).get("view") || "inicio";
   showView(startView === "cuenta" ? "cuenta" : "inicio");
   loadDashboard().catch((e) => toast(e.message, true));
+  if (startView === "chat") setTimeout(openAIChat, 400);
 }
 $("#setupForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -286,15 +287,14 @@ $("#btnSaveSettings").addEventListener("click", async () => {
 
 /* ================= NAVEGACION DEL NUCLEO ================= */
 function showView(v) {
-  currentView = ["cuenta", "chat"].includes(v) ? v : "inicio";
+  currentView = v === "cuenta" ? "cuenta" : "inicio";
   const isHome = currentView === "inicio";
   $("#view-inicio").classList.toggle("hidden", !isHome);
   $("#view-cuenta").classList.toggle("hidden", currentView !== "cuenta");
-  $("#view-chat").classList.toggle("hidden", currentView !== "chat");
   $("#btnHome").classList.toggle("hidden", isHome);
   $("#brandHome").classList.toggle("hidden", !isHome);
   $("#modTitle").classList.toggle("hidden", isHome);
-  $("#modTitle").textContent = currentView === "chat" ? "Asistente IA" : "Cuenta";
+  $("#modTitle").textContent = "Cuenta";
   $("#topTitle").textContent = "ERP";
   if (currentView === "cuenta") loadModulesAdmin().catch(() => {});
   window.scrollTo({top: 0});
@@ -336,7 +336,7 @@ async function loadDashboard() {
   aiTile.setAttribute("aria-label", "Asistente IA");
   aiTile.innerHTML = '<span class="app-icon" style="background:linear-gradient(145deg,#c084fc,#0f766e)">🤖</span>' +
     '<span class="app-name">Asistente IA</span><span class="app-sub">Pregúntale al ERP</span>';
-  aiTile.addEventListener("click", () => showView("chat"));
+  aiTile.addEventListener("click", () => openAIChat());
   $("#appGrid").appendChild(aiTile);
   prefetchModulesIdle(d.modules || []);
 }
@@ -509,6 +509,71 @@ $("#createUserForm").addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
+function resetSheetTransform(backdrop) {
+  const sheet = backdrop.querySelector(".sheet");
+  if (!sheet) return;
+  sheet.style.transition = ""; sheet.style.transform = "";
+  sheet.classList.remove("dragging");
+}
+function openSheet(id) {
+  const bd = document.getElementById(id);
+  if (!bd) return;
+  resetSheetTransform(bd);
+  bd.classList.remove("hidden");
+  const f = bd.querySelector("input:not([type=hidden]), select, textarea");
+  if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 60);
+}
+function closeSheet(id) {
+  const bd = document.getElementById(id);
+  if (!bd) return;
+  resetSheetTransform(bd);
+  bd.classList.add("hidden");
+}
+function setupSheetDrag() {
+  document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
+    const sheet = backdrop.querySelector(".sheet");
+    if (!sheet) return;
+    let startY = 0, startT = 0, lastY = 0, dragging = false, pointerId = null;
+    function endDrag(commit) {
+      if (!dragging) return;
+      dragging = false;
+      sheet.classList.remove("dragging");
+      const dy = lastY - startY;
+      const velocity = dy / Math.max(1, performance.now() - startT); // px/ms
+      if (commit && (dy > 100 || (dy > 45 && velocity > 0.45))) {
+        sheet.style.transition = "transform .22s ease-in";
+        sheet.style.transform = "translateY(105%)";
+        setTimeout(() => { backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
+      } else {
+        sheet.style.transition = "transform .25s ease-out";
+        sheet.style.transform = "translateY(0)";
+        setTimeout(() => resetSheetTransform(backdrop), 260);
+      }
+    }
+    sheet.querySelectorAll(".sheet-grip, h3").forEach((handle) => {
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button > 0 || dragging) return;
+        dragging = true; pointerId = e.pointerId;
+        startY = lastY = e.clientY; startT = performance.now();
+        sheet.classList.add("dragging");
+        sheet.style.transition = "none";
+        try { handle.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+        e.preventDefault();
+      });
+      handle.addEventListener("pointermove", (e) => {
+        if (!dragging || e.pointerId !== pointerId) return;
+        lastY = e.clientY;
+        const dy = lastY - startY;
+        sheet.style.transform = "translateY(" + (dy < 0 ? dy * 0.3 : dy) + "px)";
+      });
+      handle.addEventListener("pointerup", (e) => { if (e.pointerId === pointerId) endDrag(true); });
+      handle.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) endDrag(false); });
+    });
+  });
+}
+setupSheetDrag();
+document.addEventListener("click", (e) => { if (e.target.classList && e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
+
 /* ---------- palette de comandos (Ctrl/Cmd+K) ---------- */
 function openCommandPalette() {
   if (!me) return;
@@ -518,7 +583,7 @@ function openCommandPalette() {
     items.push({label: m.name, kind: "Módulo", go: () => { location.href = m.url; }});
     (m.shortcuts || []).forEach((s) => items.push({label: m.name + ": " + s.label, kind: "Atajo", go: () => { location.href = s.url; }}));
   });
-  items.push({label: "Asistente IA", kind: "Núcleo", go: () => showView("chat")});
+  items.push({label: "Asistente IA", kind: "Núcleo", go: () => openAIChat()});
   items.push({label: "Cuenta", kind: "Núcleo", go: () => showView("cuenta")});
   _dialog(
     "<h3>Ir a…</h3><label>Buscar módulo o acción<input data-pal-input placeholder='Escribe para filtrar…' autocomplete='off'></label><div data-pal-list></div>",
@@ -573,7 +638,9 @@ $("#btnInstall").addEventListener("click", async () => {
   $("#btnInstall").classList.add("hidden");
 });
 
-/* ================= CHAT IA (nucleo + herramientas de modulos) ================= */
+/* ===== Chat IA global (sheet flotante; este mismo bloque va en el nucleo y en cada modulo) =====
+   Requiere en el HTML: #btnAIChatFloat, sheet #aiChatSheet con
+   #chatMessages, chips [data-suggest], form #chatForm con #chatInput. */
 let chatHistory = [];
 try {
   const saved = JSON.parse(localStorage.getItem("erp-ai-chat") || "[]");
@@ -603,6 +670,7 @@ function renderChatPending(pa) {
 }
 function renderChatHistory() {
   const box = $("#chatMessages");
+  if (!box) return;
   box.innerHTML = "";
   if (!chatHistory.length) {
     box.innerHTML = '<div class="empty" style="align-self:stretch"><p>🤖 Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
@@ -630,56 +698,64 @@ async function sendChat(text) {
     typing.remove();
     if (e.data && e.data.code === "ai_not_configured") {
       const div = addChatMsg("system", e.message);
-      if (me && me.role === "admin") {
-        const b = document.createElement("button");
-        b.type = "button"; b.className = "btn-primary btn-sm"; b.textContent = "Configurar IA";
-        b.style.marginTop = "8px";
-        b.addEventListener("click", () => showView("cuenta"));
-        div.appendChild(document.createElement("br"));
-        div.appendChild(b);
-      }
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn-primary btn-sm"; b.textContent = "Configurar IA";
+      b.style.marginTop = "8px";
+      b.addEventListener("click", () => { location.href = "/?view=cuenta"; });
+      div.appendChild(document.createElement("br"));
+      div.appendChild(b);
     } else {
       addChatMsg("system", "Error: " + e.message);
     }
   }
   chatScroll();
 }
-$("#chatMessages").addEventListener("click", async (e) => {
-  const confirmBtn = e.target.closest("[data-ai-confirm]");
-  const cancelBtn = e.target.closest("[data-ai-cancel]");
-  if (confirmBtn) {
-    const card = confirmBtn.closest(".chat-pending");
-    confirmBtn.disabled = true;
-    try {
-      const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}});
-      const summary = r.result && (r.result.mensaje || r.result.ok !== undefined) ? JSON.stringify(r.result).slice(0, 400) : JSON.stringify(r.result).slice(0, 400);
-      card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
-      chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
-      saveChat();
-      loadDashboard().catch(() => {});
-    } catch (err) {
-      card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
+function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); }
+function initAIChat() {
+  if (!$("#chatMessages")) return;
+  renderChatHistory();
+  $("#chatMessages").addEventListener("click", async (e) => {
+    const confirmBtn = e.target.closest("[data-ai-confirm]");
+    const cancelBtn = e.target.closest("[data-ai-cancel]");
+    if (confirmBtn) {
+      const card = confirmBtn.closest(".chat-pending");
+      confirmBtn.disabled = true;
+      try {
+        const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}});
+        const summary = JSON.stringify(r.result).slice(0, 400);
+        card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
+        chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
+        saveChat();
+      } catch (err) {
+        card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
+      }
+      return;
     }
-    return;
-  }
-  if (cancelBtn) {
-    try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}}); } catch (err) {}
-    const card = cancelBtn.closest(".chat-pending");
-    if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
-    chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
-    saveChat();
-  }
-  const dismiss = e.target.closest("[data-ai-dismiss]");
-  if (dismiss) { const card = dismiss.closest(".chat-pending"); if (card) card.remove(); }
-});
-$("#chatForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const v = $("#chatInput").value;
-  $("#chatInput").value = "";
-  sendChat(v);
-});
-$$("[data-suggest]").forEach((b) => b.addEventListener("click", () => sendChat(b.dataset.suggest)));
-$("#btnAIChat").addEventListener("click", () => showView("chat"));
+    if (cancelBtn) {
+      try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}}); } catch (err) {}
+      const card = cancelBtn.closest(".chat-pending");
+      if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
+      chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
+      saveChat();
+    }
+    const dismiss = e.target.closest("[data-ai-dismiss]");
+    if (dismiss) { const card = dismiss.closest(".chat-pending"); if (card) card.remove(); }
+  });
+  const form = $("#chatForm");
+  if (form) form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = $("#chatInput").value;
+    $("#chatInput").value = "";
+    sendChat(v);
+  });
+  $$("[data-suggest]").forEach((b) => b.addEventListener("click", () => sendChat(b.dataset.suggest)));
+  const open = () => openAIChat();
+  const fab = $("#btnAIChatFloat");
+  if (fab) fab.addEventListener("click", open);
+  const top = $("#btnAIChat");
+  if (top) top.addEventListener("click", open);
+}
+initAIChat();
 
 /* ---------- configuracion IA (Cuenta, solo admin guarda) ---------- */
 let aiProvidersInfo = {};

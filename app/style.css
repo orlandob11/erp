@@ -512,6 +512,14 @@ button.sum-card{cursor:pointer}
 @keyframes dialogIn{from{transform:translateY(14px) scale(.97);opacity:0}to{transform:translateY(0) scale(1);opacity:1}}
 @media(prefers-reduced-motion:reduce){.dialog-backdrop,.dialog{animation:none}}
 @media(prefers-color-scheme:dark){.dialog{background:rgba(26,34,32,.94)}}
+/* boton flotante del chat IA (sheet global) */
+.ai-fab{position:fixed;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);z-index:34;
+  width:54px;height:54px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
+  background:linear-gradient(145deg,#c084fc,#0f766e);color:#fff;font-size:1.4rem;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 24px rgba(16,40,36,.3);
+  display:flex;align-items:center;justify-content:center;-webkit-touch-callout:none}
+.ai-fab:active{transform:scale(.94)}
+.sheet .chat-messages{max-height:46dvh}
 /* skeleton del Home + foco visible global */
 :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .skel{background:linear-gradient(100deg,var(--grey-bg) 40%,rgba(255,255,255,.65) 50%,var(--grey-bg) 60%);
