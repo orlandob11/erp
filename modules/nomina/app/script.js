@@ -494,6 +494,7 @@ async function openPeriod(id, keep) {
       '<button type="button" class="btn-ghost" id="btnDailyGrid">📅 Registro diario</button>' +
       '<button type="button" class="btn-ghost" id="btnPeriodCsv">⬇ CSV</button>' +
       '<button type="button" class="btn-ghost" id="btnPeriodBhd">⬇ Nómina BHD (TXT)</button>' +
+      '<button type="button" class="btn-ghost" id="btnNominaPdf">⬇ Nómina general (PDF)</button>' +
       (!locked ? '<button type="button" class="btn-danger-ghost" id="btnDeletePeriod">Eliminar</button>' : "") +
       "</div>" +
       '<div class="table-wrap"><table class="data"><thead><tr><th>Empleado</th><th class="num">Sueldo fijo</th><th class="num">H. extra</th><th class="num">H. 100%</th><th class="num">Noct.</th><th class="num">Aus.</th><th class="num">Desc.</th><th class="num">Total</th>' + (!locked ? "<th></th>" : "") + "</tr></thead><tbody>" +
@@ -508,7 +509,8 @@ async function openPeriod(id, keep) {
           '<td class="num" data-label="Aus.">' + (l.horas.aus ? esc(l.horas.aus.toFixed(2)) + "h · " + esc(fmtC(l.m_aus_cents)) : "—") + "</td>" +
           '<td class="num" data-label="Desc.">' + (l.otros_desc_cents ? esc(fmtC(l.otros_desc_cents)) : "—") + "</td>" +
           '<td class="num total-cell" data-label="Total">' + esc(fmtC(l.total_cents)) + "</td>" +
-          (!locked ? '<td class="row-actions"><button type="button" class="btn-mini" data-hours="' + emp.id + '">Horas</button></td>' : "") + "</tr>";
+          '<td class="row-actions"><button type="button" class="btn-mini" data-volante="' + emp.id + '">Volante</button> <button type="button" class="btn-mini" data-detalle="' + emp.id + '">Detalle</button>' +
+          (!locked ? ' <button type="button" class="btn-mini" data-hours="' + emp.id + '">Horas</button>' : "") + "</td></tr>";
       }).join("") : '<tr><td data-label="">Sin empleados activos. Agrégalos en la pestaña Empleados.</td></tr>') +
       "</tbody></table></div>" +
       "<h3>Registros de horas</h3>" +
@@ -543,6 +545,9 @@ async function openPeriod(id, keep) {
       $("#dedMonto").value = ""; $("#dedNota").value = ""; showErr("dedErr", null); openSheet("dedSheet");
     });
     on("#btnDailyGrid", () => openDailyGrid());
+    on("#btnNominaPdf", () => download(API + "/periods/" + p.id + "/nomina-pdf"));
+    $$("#periodDetail [data-volante]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/volante-pdf?empleado_id=" + encodeURIComponent(b.dataset.volante))));
+    $$("#periodDetail [data-detalle]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/detalle-pdf?empleado_id=" + encodeURIComponent(b.dataset.detalle))));
     on("#btnPeriodCsv", () => download(API + "/periods/" + p.id + "/csv"));
     on("#btnPeriodBhd", () => download(API + "/periods/" + p.id + "/bhd"));
     on("#btnDeletePeriod", async () => {

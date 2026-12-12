@@ -152,6 +152,25 @@ class Ctx:
     def now(self):
         return now_iso()
 
+    def logo_bytes(self, conn):
+        """Bytes JPEG del logo de la empresa (subido en Cuenta) o None."""
+        fname = get_setting(conn, "company_logo", "")
+        if not fname or fname != os.path.basename(fname):
+            return None
+        path = os.path.join(BASE, "uploads", fname)
+        try:
+            with open(path, "rb") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    def logo_dataurl(self, conn):
+        raw = self.logo_bytes(conn)
+        if not raw:
+            return ""
+        import base64 as _b64
+        return "data:image/jpeg;base64," + _b64.b64encode(raw).decode("ascii")
+
 
 def module_enabled(module_id):
     conn = get_db()
@@ -489,7 +508,8 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
-                           "company": get_setting(conn, "company", "")})
+                           "company": get_setting(conn, "company", ""),
+                           "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
             finally:
                 conn.close()
             return
@@ -499,9 +519,27 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 self.json({"currency": get_setting(conn, "currency", "RD$"),
-                           "company": get_setting(conn, "company", "")})
+                           "company": get_setting(conn, "company", ""),
+                           "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
             finally:
                 conn.close()
+            return
+        if path == "/api/company-logo":
+            if not self.require_auth():
+                return
+            conn = get_db()
+            try:
+                fname = get_setting(conn, "company_logo", "")
+            finally:
+                conn.close()
+            if not fname or fname != os.path.basename(fname):
+                self.json({"error": "sin logo"}, 404)
+                return
+            fpath = os.path.join(BASE, "uploads", fname)
+            if not os.path.isfile(fpath):
+                self.json({"error": "sin logo"}, 404)
+                return
+            self.serve_photo(fpath, "image/jpeg")
             return
         if path == "/api/modules":
             if not self.require_auth():
@@ -733,6 +771,37 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == "/api/company-logo":
+            if not self.require_admin():
+                return
+            data = self.body(3 * 1024 * 1024)
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            import base64 as _b64
+            m = re.match(r"^data:image/jpeg;base64,(.*)$", str(data.get("data") or ""), re.S)
+            if not m:
+                return self.json({"error": "el logo debe ser una imagen JPEG (el navegador la convierte al elegirla)"}, 400)
+            try:
+                raw = _b64.b64decode(m.group(1), validate=True)
+            except Exception:
+                return self.json({"error": "logo invalido"}, 400)
+            if not raw or len(raw) > 2 * 1024 * 1024 or raw[:3] != b"\xff\xd8\xff":
+                return self.json({"error": "el logo debe ser un JPEG de menos de 2 MB"}, 400)
+            updir = os.path.join(BASE, "uploads")
+            os.makedirs(updir, exist_ok=True)
+            tmp = os.path.join(updir, "company-logo.tmp.jpg")
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+            os.replace(tmp, os.path.join(updir, "company-logo.jpg"))
+            conn = get_db()
+            try:
+                set_setting(conn, "company_logo", "company-logo.jpg")
+                conn.commit()
+            finally:
+                conn.close()
+            self.json({"ok": True, "logo_url": "/api/company-logo"})
+            return
+
         if self._dispatch_module("POST", path, q):
             return
         self.json({"error": "no encontrado"}, 404)
@@ -776,6 +845,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
+        if path == "/api/company-logo":
+            if not self.require_admin():
+                return
+            try:
+                os.unlink(os.path.join(BASE, "uploads", "company-logo.jpg"))
+            except OSError:
+                pass
+            conn = get_db()
+            try:
+                set_setting(conn, "company_logo", "")
+                conn.commit()
+            finally:
+                conn.close()
+            self.json({"ok": True})
+            return
         if self._dispatch_module("DELETE", path, q):
             return
         self.json({"error": "no encontrado"}, 404)

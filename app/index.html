@@ -83,6 +83,19 @@
         <button id="btnSaveSettings" class="btn-primary btn-sm" type="button">Guardar</button>
       </div>
       <div class="card">
+        <h3>Logo de la empresa</h3>
+        <p class="hint">Un solo logo para todo el ERP: los módulos lo usan en sus volantes y PDF (Nómina, Gastos). Se guarda reducido a JPEG.</p>
+        <div class="profile-row">
+          <img id="logoPreview" alt="Logo de la empresa" class="hidden" style="width:64px;height:64px;border-radius:14px;object-fit:contain;border:1px solid var(--line);background:#fff">
+          <div>
+            <button type="button" class="btn-ghost btn-sm" id="btnLogoPick">🖼 Cambiar logo</button>
+            <button type="button" class="btn-danger-ghost btn-sm hidden" id="btnLogoRemove">Quitar</button>
+            <input id="logoFile" type="file" accept="image/*" class="hidden">
+          </div>
+        </div>
+        <p class="form-err hidden" id="logoErr"></p>
+      </div>
+      <div class="card">
         <h3>Módulos instalados</h3>
         <p class="hint">Descubiertos en <code>modules/</code>. Activa o desactiva un módulo (estilo WordPress): al desactivarlo desaparece del Home y su página/API dejan de responder; su carpeta y sus datos quedan intactos.</p>
         <div id="moduleList"></div>
@@ -121,6 +134,6 @@
 <div id="shortcutMenu" class="shortcut-menu hidden" role="menu" aria-label="Atajos del módulo"></div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app/script.js?v=13"></script>
+<script src="/app/script.js?v=14"></script>
 </body>
 </html>

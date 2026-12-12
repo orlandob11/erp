@@ -321,7 +321,26 @@ def _pdf_txt(s):
     return _pdf_esc(s).encode("latin-1", "replace")
 
 
-def _pdf_assemble(pages_content):
+def _jpeg_size(raw):
+    """Dimensiones de un JPEG (SOF0/SOF2): (ancho, alto, componentes)."""
+    import struct
+    i = 2
+    while i < len(raw) - 8:
+        if raw[i] != 0xFF:
+            i += 1
+            continue
+        marker = raw[i + 1]
+        if marker in (0xC0, 0xC2):
+            h, w = struct.unpack(">HH", raw[i + 5:i + 9])
+            return w, h, raw[i + 9]
+        if marker in (0xD8, 0xD9) or (0xD0 <= marker <= 0xD7) or marker == 0x01:
+            i += 2
+        else:
+            i += 2 + struct.unpack(">H", raw[i + 2:i + 4])[0]
+    raise ValueError("JPEG sin SOF")
+
+
+def _pdf_assemble(pages_content, extra_objs=(), first_res=""):
     objs = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         None,
@@ -336,10 +355,11 @@ def _pdf_assemble(pages_content):
         c_no = 8 + i * 2
         kids.append("%d 0 R" % d_no)
         objs.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-                     "/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> "
-                     "/Contents %d 0 R >>" % c_no).encode("latin-1"))
+                     "/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>%s >> "
+                     "/Contents %d 0 R >>" % (first_res if i == 0 else "", c_no)).encode("latin-1"))
         objs.append(("<< /Length %d >>\nstream\n" % len(content)).encode("latin-1") + content + b"endstream")
     objs[1] = ("<< /Type /Pages /Kids [%s] /Count %d >>" % (" ".join(kids), len(pages_content))).encode("latin-1")
+    objs.extend(extra_objs)
     pdf = b"%PDF-1.4\n"
     offsets = []
     for i, body in enumerate(objs, start=1):
@@ -378,11 +398,22 @@ def _wrap_text(s, maxchars):
     return lines or [""]
 
 
-def build_report_pdf(report, expenses, currency):
+def build_report_pdf(report, expenses, currency, logo_bytes=None):
     ML, MR, TOP, BOTTOM = 40, 40, 752, 48
     RIGHT = 612 - MR
     X_FECHA, X_DESC, X_LUGAR = ML, 118, 370
-    HEADER_FIRST, HEADER_REST = 88, 36
+    # Logo del nucleo (JPEG): se dibuja arriba a la izquierda de la pag. 1
+    img_obj = None
+    if logo_bytes:
+        try:
+            w, h, ncomp = _jpeg_size(logo_bytes)
+            dw, dh = 152.0, 152.0 * h / w
+            if dh > 64:
+                dh, dw = 64.0, 64.0 * w / h
+            img_obj = (logo_bytes, w, h, ncomp, dw, dh)
+        except Exception:
+            img_obj = None
+    HEADER_FIRST, HEADER_REST = (88 + (img_obj[5] + 14 if img_obj else 0), 36)
     STATUS_LABEL = {"draft": "Borrador", "submitted": "Enviado", "paid": "Pagado"}
 
     def money(cents):
@@ -442,6 +473,11 @@ def build_report_pdf(report, expenses, currency):
         c = b""
         y = TOP
         if pi == 0:
+            if img_obj:
+                _raw, _w, _h, _nc, dw, dh = img_obj
+                y -= dh
+                c += b"q %.2f 0 0 %.2f %.2f %.2f cm /Im0 Do Q\n" % (dw, dh, ML, y)
+                y -= 14
             y -= 16
             c += text_op(ML, y, b"F2", 16, title)
             y -= 18
@@ -479,7 +515,15 @@ def build_report_pdf(report, expenses, currency):
                 c += text_op(ML, y, b"F1", 9, nl)
         c += text_op(ML, 28, b"F1", 7.5, "Pag. %d de %d" % (pi + 1, len(pages)))
         pages_content.append(c)
-    return _pdf_assemble(pages_content)
+    extra_objs, first_res = [], ""
+    if img_obj:
+        raw, w, h, ncomp, dw, dh = img_obj
+        img_no = 7 + 2 * len(pages_content)
+        first_res = " /XObject << /Im0 %d 0 R >>" % img_no
+        cs = b"/DeviceRGB" if ncomp >= 3 else b"/DeviceGray"
+        extra_objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n"
+                          % (w, h, cs, len(raw)) + raw + b"\nendstream")
+    return _pdf_assemble(pages_content, extra_objs, first_res)
 
 
 def summary_data(conn):
@@ -770,7 +814,7 @@ def get_report_pdf(h, m, q):
             return
         exps = conn.execute("SELECT * FROM exp_expenses WHERE report_id=? ORDER BY date ASC, created_at ASC", (row["id"],)).fetchall()
         try:
-            pdf = build_report_pdf(row, exps, h.setting(conn, "currency", "RD$"))
+            pdf = build_report_pdf(row, exps, h.setting(conn, "currency", "RD$"), _logo_bytes(conn))
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
         fname = "reporte_" + re.sub(r"[^A-Za-z0-9]+", "_", row["title"] or "gastos")[:40] + ".pdf"
@@ -790,7 +834,7 @@ def get_report_zip(h, m, q):
         exps = conn.execute("SELECT * FROM exp_expenses WHERE report_id=? ORDER BY date ASC, created_at ASC", (row["id"],)).fetchall()
         currency = h.setting(conn, "currency", "RD$")
         try:
-            pdf = build_report_pdf(row, exps, currency)
+            pdf = build_report_pdf(row, exps, currency, _logo_bytes(conn))
         except Exception:
             return h.json({"error": "no se pudo generar el ZIP"}, 500)
         buf = io.BytesIO()
@@ -999,5 +1043,16 @@ ROUTES = [
 ]
 
 
+_CTX = [None]
+
+
+def _logo_bytes(conn):
+    try:
+        return _CTX[0].logo_bytes(conn) if _CTX[0] else None
+    except Exception:
+        return None
+
+
 def register(ctx):
+    _CTX[0] = ctx
     return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard}

@@ -167,14 +167,72 @@ function prefetchModulesIdle(mods) {
   if ("requestIdleCallback" in window) requestIdleCallback(run, {timeout: 1500});
   else setTimeout(run, 600);
 }
+let logoUrl = "";
+function refreshLogoPreview() {
+  const img = $("#logoPreview"), rm = $("#btnLogoRemove");
+  if (logoUrl) {
+    img.src = logoUrl + (logoUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
+    img.classList.remove("hidden");
+    if (me && me.role === "admin") rm.classList.remove("hidden");
+  } else {
+    img.classList.add("hidden");
+    rm.classList.add("hidden");
+  }
+  const isAdmin = me && me.role === "admin";
+  $("#btnLogoPick").classList.toggle("hidden", !isAdmin);
+}
+function processLogo(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const max = 512;
+        const s = Math.min(1, max / Math.max(img.width || 1, img.height || 1));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.width * s));
+        c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", 0.85));
+      } catch (e) { reject(e); }
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+$("#btnLogoPick").addEventListener("click", () => $("#logoFile").click());
+$("#logoFile").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  showErr("logoErr", null);
+  try {
+    const data = await processLogo(f);
+    const r = await api("/api/company-logo", {method: "POST", body: {data}});
+    logoUrl = r.logo_url || "/api/company-logo";
+    refreshLogoPreview();
+    toast("Logo actualizado. Ya aparece en los PDF de los módulos.");
+  } catch (err) { showErr("logoErr", err); }
+});
+$("#btnLogoRemove").addEventListener("click", async () => {
+  if (!(await confirmDialog({title: "Quitar logo", message: "Los PDF y volantes dejarán de mostrar el logo de la empresa.", danger: true, confirmText: "Quitar"}))) return;
+  try {
+    await api("/api/company-logo", {method: "DELETE"});
+    logoUrl = "";
+    refreshLogoPreview();
+    toast("Logo eliminado.");
+  } catch (err) { showErr("logoErr", err); }
+});
 function enterApp(r) {
-  me = r.user; currency = r.currency || "RD$"; company = r.company || "";
+  me = r.user; currency = r.currency || "RD$"; company = r.company || ""; logoUrl = r.logo_url || "";
   $("#authView").classList.add("hidden");
   $("#mainView").classList.remove("hidden");
   const inicial = (me.name || me.username || "?").trim().charAt(0).toUpperCase();
   $("#btnAvatar").textContent = inicial;
   $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + "</div><div class='user-meta'>@" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + "</div></div></div>";
   $("#companyInput").value = company; $("#currencyInput").value = currency;
+  refreshLogoPreview();
   loadUsers().catch(() => {});
   loadModulesAdmin().catch(() => {});
   const startView = new URLSearchParams(location.search).get("view") || "inicio";

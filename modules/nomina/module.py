@@ -16,8 +16,10 @@ Calculo (el mismo de Nóminapp): sueldo quincenal = mensual/2; valor hora =
 (mensual/dias_mes)/horas_jornada; cada recargo se aplica sobre el valor
 hora. Domingos y feriados: toda hora trabajada va al 100%.
 """
+import base64
 import csv
 import io
+import struct
 import os
 import re
 import secrets
@@ -194,6 +196,414 @@ def dashboard(conn, ctx):
     active = conn.execute("SELECT COUNT(*) c FROM pay_employees WHERE estado='activo'").fetchone()["c"]
     return {"badge": pend,
             "sub": ("%d quincena(s) pendiente(s)" % pend) if pend else ("%d empleado(s) activo(s)" % active)}
+
+
+# ---- PDF minimo (tira 80mm), sin dependencias ----
+def _pdf_esc(s):
+    return str(s).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf_txt(s):
+    return _pdf_esc(s).encode("latin-1", "replace")
+
+
+def _jpeg_size(raw):
+    """Dimensiones de un JPEG (SOF0/SOF2)."""
+    i = 2
+    while i < len(raw) - 8:
+        if raw[i] != 0xFF:
+            i += 1
+            continue
+        marker = raw[i + 1]
+        if marker in (0xC0, 0xC2):
+            h, w = struct.unpack(">HH", raw[i + 5:i + 9])
+            ncomp = raw[i + 9]
+            return w, h, ncomp
+        if marker in (0xD8, 0xD9) or (0xD0 <= marker <= 0xD7) or marker == 0x01:
+            i += 2
+        else:
+            i += 2 + struct.unpack(">H", raw[i + 2:i + 4])[0]
+    raise ValueError("JPEG sin SOF")
+
+
+def _money(v):
+    neg = v < -0.0049
+    s = "RD$ %s" % format(abs(v), ",.2f")
+    return ("-" + s) if neg else s
+
+
+def build_volante_pdf(company_name, logo_dataurl, period_label, emp, calc):
+    W_PT = 226.77  # 80mm
+    ML, MR, MT, MB = 12, 12, 12, 14
+    usable = W_PT - ML - MR
+    lines = []  # (kind, ...) kind: logo|center|row|dash|total
+    if logo_dataurl:
+        lines.append(("logo", logo_dataurl))
+    lines.append(("center_b", company_name or ""))
+    lines.append(("center_b", "VOLANTE DE PAGO QUINCENAL"))
+    lines.append(("center", period_label))
+    lines.append(("center", emp.get("nombre", "") + ((" - " + emp["puesto"]) if emp.get("puesto") else "")))
+    lines.append(("dash",))
+    lines.append(("row", "SUELDO FIJO", calc["fijo"]))
+    if calc["e35"] > 0:
+        lines.append(("row", "H.EXTRA %.2fh x %s" % (calc["e35"], _money(calc["vExtra"])), calc["mExtra"]))
+    if calc["e100"] > 0:
+        lines.append(("row", "H.100%% %.2fh x %s" % (calc["e100"], _money(calc["v100"])), calc["m100"]))
+    if calc["noct"] > 0:
+        lines.append(("row", "H.NOCT %.2fh x %s" % (calc["noct"], _money(calc["vNoct"])), calc["mNoct"]))
+    if calc["aus"] > 0:
+        lines.append(("row", "NO TRAB %.2fh" % calc["aus"], -calc["mAus"]))
+    for d in calc["manual"]:
+        lines.append(("row", ("DESC: " + d["concepto"])[:28], d["monto"]))
+    lines.append(("dash",))
+    lines.append(("total", "TOTAL PAGADO", calc["total"]))
+    lines.append(("center", "Imp: " + time.strftime("%d/%m/%Y %H:%M")))
+
+    LH = 11.5
+    height = MT + MB
+    img_obj = None
+    for kind, *rest in lines:
+        if kind == "logo":
+            try:
+                import base64
+                raw = base64.b64decode(rest[0].split(",", 1)[1])
+                w, h, ncomp = _jpeg_size(raw)
+                dw = min(usable, 70.0 * w / h)
+                dh = dw * h / w
+                height += dh + 8
+                img_obj = (raw, w, h, ncomp, dw, dh)
+            except Exception:
+                img_obj = None
+        elif kind in ("center_b",):
+            height += 13
+        else:
+            height += LH
+    H_PT = height
+
+    def text_op(x, y, font, size, s):
+        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (
+            font, size, x, y, _pdf_txt(s))
+
+    def centered(y, font, size, s, cw=0.6):
+        w = len(str(s)) * size * (0.55 if font == b"F1" else cw)
+        return text_op(ML + max(0, (usable - w) / 2), y, font, size, s)
+
+    content = b""
+    y = H_PT - MT
+    for kind, *rest in lines:
+        if kind == "logo":
+            if img_obj:
+                raw, w, h, ncomp, dw, dh = img_obj
+                y -= dh
+                x = ML + (usable - dw) / 2
+                content += b"q %.2f 0 0 %.2f %.2f %.2f cm /Im0 Do Q\n" % (dw, dh, x, y)
+                y -= 6
+            continue
+        if kind == "center_b":
+            y -= 13
+            content += centered(y, b"F2", 10, rest[0])
+        elif kind == "center":
+            y -= LH
+            content += centered(y, b"F1", 8.5, rest[0])
+        elif kind == "dash":
+            y -= LH
+            content += text_op(ML, y, b"F3", 8.5, "-" * 44)
+        elif kind == "row":
+            label, val = rest
+            y -= LH
+            content += text_op(ML, y, b"F1", 8.5, label[:30])
+            amt = _money(val)
+            content += text_op(ML + usable - len(amt) * 8.5 * 0.6, y, b"F3", 8.5, amt)
+        elif kind == "total":
+            label, val = rest
+            y -= 13
+            content += text_op(ML, y, b"F2", 10, label)
+            amt = _money(val)
+            content += text_op(ML + usable - len(amt) * 10 * 0.6, y, b"F2", 10, amt)
+
+    objs = []
+    objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objs.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >>%s >> /Contents 4 0 R >>" % (
+        W_PT, H_PT, (b" /XObject << /Im0 8 0 R >>" if img_obj else b"")))
+    objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"endstream")
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+    if img_obj:
+        raw, w, h, ncomp, dw, dh = img_obj
+        cs = b"/DeviceRGB" if ncomp >= 3 else b"/DeviceGray"
+        objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % (
+            w, h, cs, len(raw)) + raw + b"\nendstream")
+
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for i, body in enumerate(objs, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += b"xref\n0 %d\n" % (len(objs) + 1)
+    pdf += b"0000000000 65535 f \n"
+    for off in offsets:
+        pdf += b"%010d 00000 n \n" % off
+    pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+    return bytes(pdf)
+
+
+def _assemble_pdf(pages_content, extra_objs):
+    """Ensambla objetos PDF con varias páginas. pages_content: [(w,h,content,res_extra)]."""
+    # 1 Catalog, 2 Pages, 3-6 fuentes, luego por página: dict + contenido, al final extras
+    objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        None,  # 2 Pages (se completa abajo)
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>",
+    ]
+    kids = []
+    for i, (w, h, content, res_extra) in enumerate(pages_content):
+        d_no = 7 + i * 2
+        c_no = 8 + i * 2
+        kids.append("%d 0 R" % d_no)
+        objs.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>%s >> /Contents %d 0 R >>" % (
+            w, h, res_extra, c_no)).encode("latin-1"))
+        objs.append(("<< /Length %d >>\nstream\n" % len(content)).encode("latin-1") + content + b"endstream")
+    objs[1] = "<< /Type /Pages /Kids [%s] /Count %d >>" % (" ".join(kids), len(pages_content))
+    objs.extend(extra_objs)
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for i, body in enumerate(objs, start=1):
+        if isinstance(body, str):
+            body = body.encode("latin-1")
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += b"xref\n0 %d\n" % (len(objs) + 1)
+    pdf += b"0000000000 65535 f \n"
+    for off in offsets:
+        pdf += b"%010d 00000 n \n" % off
+    pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+    return bytes(pdf)
+
+
+def build_nomina_pdf(company_name, logo_dataurl, period_label, rows, rec_extra=35):
+    """Reporte de nómina del periodo en Carta apaisada (792x612).
+    rows: [(nombre, base, mExtra, m100, mNoct, mAus, desc, total)]"""
+    W_PT, H_PT = 792.0, 612.0
+    ML, MR, MT, MB = 36, 36, 40, 36
+    usable = W_PT - ML - MR
+    widths = [220, 75, 75, 75, 70, 70, 60, 75]
+    scale = usable / sum(widths)
+    widths = [w * scale for w in widths]
+    try:
+        _p = float(rec_extra)
+    except (TypeError, ValueError):
+        _p = 0
+    _p = int(_p) if float(_p).is_integer() else _p
+    headers = ["EMPLEADO", "BASE", ("EXT %s%%" % _p) if _p > 0 else "EXTRA", "100%", "NOCT", "AUSENC", "DESCTOS", "TOTAL"]
+    LH = 13
+
+    def text_op(x, y, font, size, s):
+        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (
+            font, size, x, y, _pdf_txt(s))
+
+    def right(x_right, y, font, size, s):
+        return text_op(x_right - len(str(s)) * size * 0.6, y, font, size, s)
+
+    pages = []
+    img_obj = None
+    if logo_dataurl:
+        try:
+            import base64
+            raw = base64.b64decode(logo_dataurl.split(",", 1)[1])
+            w, h, ncomp = _jpeg_size(raw)
+            img_obj = (raw, w, h, ncomp)
+        except Exception:
+            img_obj = None
+
+    per_page = 30
+    chunks = [rows[i:i + per_page] for i in range(0, max(1, len(rows)), per_page)] or [[]]
+    extra_objs = []
+    img_ref = ""
+    if img_obj:
+        img_no = 7 + 2 * len(chunks)
+        img_ref = " /XObject << /Im0 %d 0 R >>" % img_no
+        raw, w, h, ncomp = img_obj
+        cs = b"/DeviceRGB" if ncomp >= 3 else b"/DeviceGray"
+        extra_objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % (
+            w, h, cs, len(raw)) + raw + b"\nendstream")
+
+    totals = [0.0] * 7
+    for r in rows:
+        for i, v in enumerate(r[1:]):
+            totals[i] += v
+
+    for pi, chunk in enumerate(chunks):
+        c = b""
+        y = H_PT - MT
+        if img_obj:
+            raw, w, h, ncomp = img_obj
+            dw, dh = 152, 152 * h / w
+            if dh > 110:
+                dh, dw = 110, 110 * w / h
+            y -= dh
+            c += b"q %.2f 0 0 %.2f %.2f %.2f cm /Im0 Do Q\n" % (dw, dh, ML, y)
+            y -= 8
+        y -= 15
+        c += b"BT /F2 13 Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (ML, y, _pdf_txt(company_name or ""))
+        y -= 14
+        c += b"BT /F2 10 Tf 1 0 0 1 %.1f %.1f Tm (NOMINA QUINCENAL - %s) Tj ET\n" % (ML, y, _pdf_txt(period_label))
+        y -= 12
+        c += b"BT /F1 8 Tf 1 0 0 1 %.1f %.1f Tm (Emitido: %s) Tj ET\n" % (ML, y, _pdf_txt(time.strftime("%d/%m/%Y %H:%M")))
+        y -= 16
+        x = ML
+        for i, htxt in enumerate(headers):
+            if i == 0:
+                c += text_op(x, y, b"F2", 8, htxt)
+            else:
+                c += right(x + widths[i], y, b"F2", 8, htxt)
+            x += widths[i]
+        y -= 4
+        c += b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y, ML + usable, y)
+        for r in chunk:
+            y -= LH
+            vals = [r[0][:26]] + [_money(v) for v in r[1:]]
+            x = ML
+            c += text_op(x, y, b"F1", 8, vals[0])
+            x += widths[0]
+            for i, v in enumerate(vals[1:], start=1):
+                c += right(x + widths[i], y, b"F3", 8, v)
+                x += widths[i]
+        y -= 6
+        c += b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y, ML + usable, y)
+        if pi == len(chunks) - 1:
+            y -= LH
+            x = ML
+            c += text_op(x, y, b"F2", 8.5, "TOTALES (%d)" % len(rows))
+            x += widths[0]
+            for i, v in enumerate(totals):
+                c += right(x + widths[i + 1], y, b"F4", 8.5, _money(v))
+                x += widths[i + 1]
+        y = MB - 4
+        c += b"BT /F1 7 Tf 1 0 0 1 %.1f %.1f Tm (Pag. %d de %d) Tj ET\n" % (ML, y, pi + 1, len(chunks))
+        pages.append((W_PT, H_PT, c, img_ref if pi == 0 else ""))
+    return _assemble_pdf(pages, extra_objs)
+
+
+def build_detalle_pdf(company_name, logo_dataurl, period_label, emp, rates, entries, totals, rec_extra=35):
+    """Detalle de horas por día del empleado en Carta vertical (612x792).
+    entries: [(fecha, dow, e35, mExtra, e100, m100, noct, mNoct, aus, nota, total)]
+    totals: dict con te35, mextra, te100, m100, tnoct, mnoct, taus, total"""
+    W_PT, H_PT = 612.0, 792.0
+    ML, MR, MT, MB = 40, 40, 44, 40
+    usable = W_PT - ML - MR
+    widths = [62, 34, 130, 70, 236]
+    scale = usable / sum(widths)
+    widths = [w * scale for w in widths]
+    headers = ["FECHA", "DIA", "DETALLE", "MONTO", "NOTA / CONCEPTO"]
+    LH = 13
+
+    def text_op(x, y, font, size, s):
+        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (
+            font, size, x, y, _pdf_txt(s))
+
+    def right(x_right, y, font, size, s):
+        return text_op(x_right - len(str(s)) * size * 0.6, y, font, size, s)
+
+    pages = []
+    extra_objs = []
+    img_ref = ""
+    img_obj = None
+    if logo_dataurl:
+        try:
+            import base64
+            raw = base64.b64decode(logo_dataurl.split(",", 1)[1])
+            w, h, ncomp = _jpeg_size(raw)
+            img_obj = (raw, w, h, ncomp)
+        except Exception:
+            img_obj = None
+
+    def head_block(c, y, pageno, npages):
+        if img_obj:
+            raw, w, h, ncomp = img_obj
+            dw, dh = 154, 154 * h / w
+            if dh > 112:
+                dh, dw = 112, 112 * w / h
+            y[0] -= dh
+            c += b"q %.2f 0 0 %.2f %.2f %.2f cm /Im0 Do Q\n" % (dw, dh, ML, y[0])
+            y[0] -= 8
+        y[0] -= 15
+        c += b"BT /F2 13 Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (ML, y[0], _pdf_txt(company_name or ""))
+        y[0] -= 14
+        c += b"BT /F2 10 Tf 1 0 0 1 %.1f %.1f Tm (DETALLE DE HORAS - %s) Tj ET\n" % (ML, y[0], _pdf_txt(period_label))
+        y[0] -= 12
+        c += b"BT /F1 8.5 Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (ML, y[0], _pdf_txt(emp.get("nombre", "")))
+        y[0] -= 18
+        x = ML
+        for i, htxt in enumerate(headers):
+            if i in (0, 1, 2):
+                c += text_op(x, y[0], b"F2", 8, htxt)
+            elif i == 3:
+                c += right(x + widths[i] - 10, y[0], b"F2", 8, htxt)
+            else:
+                c += text_op(x + 12, y[0], b"F2", 8, htxt)
+            x += widths[i]
+        y[0] -= 4
+        c += b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y[0], ML + usable, y[0])
+        return c
+
+    per_page = 38
+    chunks = [entries[i:i + per_page] for i in range(0, max(1, len(entries)), per_page)] or [[]]
+    if img_obj:
+        img_ref = " /XObject << /Im0 %d 0 R >>" % (7 + 2 * len(chunks))
+        raw, w, h, ncomp = img_obj
+        cs = b"/DeviceRGB" if ncomp >= 3 else b"/DeviceGray"
+        extra_objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % (
+            w, h, cs, len(raw)) + raw + b"\nendstream")
+    for pi, chunk in enumerate(chunks):
+        c = b""
+        y = [H_PT - MT]
+        c = head_block(c, y, pi, len(chunks))
+        for e in chunk:
+            y[0] -= LH
+            x = ML
+            c += text_op(x, y[0], b"F1", 8, e[0])
+            x += widths[0]
+            c += text_op(x, y[0], b"F1", 8, e[1])
+            x += widths[1]
+            c += text_op(x, y[0], b"F1", 7.5, e[2][:30])
+            x += widths[2]
+            c += right(x + widths[3], y[0], b"F3", 8, e[3])
+            x += widths[3]
+            c += text_op(x + 12, y[0], b"F1", 7.5, e[4][:48])
+            y[0] -= 2
+        y[0] -= 4
+        c += b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y[0], ML + usable, y[0])
+        if pi == len(chunks) - 1:
+            try:
+                _re = float(rec_extra)
+            except (TypeError, ValueError):
+                _re = 0
+            _rl = ("Horas extra %s%%" % (int(_re) if float(_re).is_integer() else _re)) if _re > 0 else "Horas extra"
+            summary = [
+                ("%s: %.2fh" % (_rl, totals["te35"]), totals["mextra"]),
+                ("Horas 100%%: %.2fh" % totals["te100"], totals["m100"]),
+                ("Horas nocturnas: %.2fh" % totals["tnoct"], totals["mnoct"]),
+                ("Ausencias: %.2fh" % totals["taus"], None),
+            ]
+            for label, val in summary:
+                y[0] -= LH
+                c += text_op(ML, y[0], b"F1", 8.5, label)
+                if val is not None:
+                    c += right(ML + usable, y[0], b"F3", 8.5, _money(val))
+            y[0] -= 13
+            c += text_op(ML, y[0], b"F2", 10, "TOTAL HORAS EXTRA")
+            c += right(ML + usable, y[0], b"F2", 10, _money(totals["total"]))
+        yy = MB - 4
+        c += b"BT /F1 7 Tf 1 0 0 1 %.1f %.1f Tm (Pag. %d de %d) Tj ET\n" % (ML, yy, pi + 1, len(chunks))
+        pages.append((W_PT, H_PT, c, img_ref if pi == 0 else ""))
+    return _assemble_pdf(pages, extra_objs)
 
 
 # ---- vacaciones (misma logica que la app original) ----
@@ -965,6 +1375,143 @@ def delete_payout(h, m, q):
         conn.close()
 
 
+def _period_label(row):
+    return "%s %02d/%d" % ("1ra Quincena" if row["half"] == 1 else "2da Quincena", int(row["month"]), int(row["year"]))
+
+
+def _rates_for(conn, ctx, emp):
+    s = pay_settings(conn, ctx)
+    hora = ((emp["salario_cents"] / 100) / s["dias_mes"] / s["horas_jornada"]) if s["dias_mes"] and s["horas_jornada"] else 0.0
+    return s, {"vExtra": hora * (1 + s["rec_extra"] / 100), "v100": hora * (1 + s["rec_100"] / 100), "vNoct": hora * (1 + s["rec_noct"] / 100), "hora": hora}
+
+
+def _logo_dataurl(conn):
+    try:
+        return _CTX[0].logo_dataurl(conn)
+    except Exception:
+        return ""
+
+
+def _pdf_filename(prefix, row, emp_nombre=None):
+    raw = emp_nombre or "empleado"
+    raw = raw.replace("Ñ", "N").replace("ñ", "n")
+    return "%s_%d%02d_Q%d_%s.pdf" % (prefix, row["year"], row["month"], row["half"], re.sub(r"[^A-Za-z0-9]+", "_", raw)[:30])
+
+
+def get_volante_pdf(h, m, q):
+    if not h.require_auth():
+        return
+    emp_id = (q.get("empleado_id") or [""])[0]
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        row = _period_or_none(conn, m.group(1))
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+        if not row or not emp:
+            return h.json({"error": "quincena o empleado no encontrado"}, 404)
+        s, rates = _rates_for(conn, ctx, emp)
+        c = calc_pay(conn, row, emp, s)
+        manual = [{"concepto": (d["nota"] or "Descuento"), "monto": -d["monto_cents"] / 100}
+                  for d in conn.execute("SELECT * FROM pay_deductions WHERE period_id=? AND empleado_id=? ORDER BY created_at", (row["id"], emp["id"])).fetchall()]
+        calc = {"fijo": c["fijo_cents"] / 100, "e35": c["horas"]["e35"], "vExtra": rates["vExtra"], "mExtra": c["m_extra_cents"] / 100,
+                "e100": c["horas"]["e100"], "v100": rates["v100"], "m100": c["m100_cents"] / 100,
+                "noct": c["horas"]["noct"], "vNoct": rates["vNoct"], "mNoct": c["m_noct_cents"] / 100,
+                "aus": c["horas"]["aus"], "mAus": c["m_aus_cents"] / 100, "manual": manual, "total": c["total_cents"] / 100}
+        try:
+            pdf = build_volante_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row),
+                                    {"nombre": emp["nombre"], "puesto": emp["puesto"]}, calc)
+        except Exception:
+            return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"]))
+    finally:
+        conn.close()
+
+
+def get_detalle_pdf(h, m, q):
+    if not h.require_auth():
+        return
+    emp_id = (q.get("empleado_id") or [""])[0]
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        row = _period_or_none(conn, m.group(1))
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+        if not row or not emp:
+            return h.json({"error": "quincena o empleado no encontrado"}, 404)
+        s, rates = _rates_for(conn, ctx, emp)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        WD = ["LUN", "MAR", "MIE", "JUE", "VIE", "SAB", "DOM"]
+        det_rows = []
+        te35 = te100 = tnoct = taus = mextra = m100 = mnoct = 0.0
+        for en in conn.execute("SELECT * FROM pay_entries WHERE period_id=? AND empleado_id=? ORDER BY fecha", (row["id"], emp["id"])).fetchall():
+            d = _date_of(en["fecha"])
+            if not d:
+                continue
+            fecha_dmy = "%02d/%02d/%d" % (d.day, d.month, d.year)
+            dbl = en["fecha"] in holidays or d.weekday() == 6
+            a35, a100, an, aa = en["extra35"] or 0, en["extra100"] or 0, en["noct"] or 0, en["aus_horas"] or 0
+            if dbl:
+                e100 = a35 + a100 + an
+                m_e, m_1, m_n = 0.0, e100 * rates["v100"], 0.0
+                te100 += e100
+                m100 += m_1
+            else:
+                m_e, m_1, m_n = a35 * rates["vExtra"], a100 * rates["v100"], an * rates["vNoct"]
+                te35 += a35
+                te100 += a100
+                tnoct += an
+                mextra += m_e
+                m100 += m_1
+                mnoct += m_n
+            taus += aa
+            parts = []
+            if a35:
+                parts.append("%.2fh%s" % (a35, "100" if dbl else "ext"))
+            if a100:
+                parts.append("%.2fh100" % a100)
+            if an:
+                parts.append("%.2fh%s" % (an, "100" if dbl else "noct"))
+            if aa:
+                parts.append("aus %.2fh" % aa)
+            det_rows.append((fecha_dmy, WD[d.weekday()], " + ".join(parts) or "-",
+                             _money(m_e + m_1 + m_n), str(en["nota"] or "")))
+        totals = {"te35": te35, "mextra": mextra, "te100": te100, "m100": m100,
+                  "tnoct": tnoct, "mnoct": mnoct, "taus": taus, "total": mextra + m100 + mnoct}
+        try:
+            pdf = build_detalle_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row),
+                                    {"nombre": emp["nombre"]}, {"vExtra": rates["vExtra"], "v100": rates["v100"], "vNoct": rates["vNoct"]},
+                                    det_rows, totals, s["rec_extra"])
+        except Exception:
+            return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.send_bytes(pdf, "application/pdf", _pdf_filename("detalle", row, emp["nombre"]))
+    finally:
+        conn.close()
+
+
+def get_nomina_pdf(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        row = _period_or_none(conn, m.group(1))
+        if not row:
+            return h.json({"error": "quincena no encontrada"}, 404)
+        s = pay_settings(conn, ctx)
+        rows = []
+        for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
+            c = calc_pay(conn, row, e, s)
+            rows.append((e["nombre"], c["fijo_cents"] / 100, c["m_extra_cents"] / 100, c["m100_cents"] / 100,
+                         c["m_noct_cents"] / 100, c["m_aus_cents"] / 100, c["otros_desc_cents"] / 100, c["total_cents"] / 100))
+        try:
+            pdf = build_nomina_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row), rows, s["rec_extra"])
+        except Exception:
+            return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.send_bytes(pdf, "application/pdf", "nomina_%d%02d_Q%d.pdf" % (row["year"], row["month"], row["half"]))
+    finally:
+        conn.close()
+
+
 ROUTES = [
     ("GET", r"^/api/modules/nomina/employees$", get_employees),
     ("POST", r"^/api/modules/nomina/employees$", post_employee),
@@ -977,6 +1524,9 @@ ROUTES = [
     ("DELETE", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)$", delete_period),
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/csv$", get_period_csv),
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/bhd$", get_period_bhd),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/volante-pdf$", get_volante_pdf),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/detalle-pdf$", get_detalle_pdf),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/nomina-pdf$", get_nomina_pdf),
     ("POST", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/entries$", post_entry),
     ("POST", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/deductions$", post_deduction),
     ("PATCH", r"^/api/modules/nomina/entries/([A-Za-z0-9_]+)$", patch_entry),
