@@ -28,6 +28,7 @@
       <div class="seg" role="tablist">
         <button type="button" data-tab-seg="quincenas" class="active">Quincenas</button>
         <button type="button" data-tab-seg="empleados">Empleados</button>
+        <button type="button" data-tab-seg="vacaciones">Vacaciones</button>
         <button type="button" data-tab-seg="ajustes">Ajustes</button>
       </div>
 
@@ -48,6 +49,19 @@
         </div>
         <div id="employeeList"></div>
         <div id="employeeEmpty" class="empty hidden"><p>👥 Sin empleados todavía.</p></div>
+      </div>
+
+      <div data-tab-panel="vacaciones" class="hidden">
+        <div class="section-head"><h2>Vacaciones</h2><span class="spacer"></span>
+          <button id="btnNewVacation" class="btn-primary btn-sm">＋ Días disfrutados</button></div>
+        <p class="hint">14 días por año cumplido · sábados cuentan 0.5 · domingos y feriados no cuentan · los días pagados pierden el derecho. Toca un empleado para ver su detalle.</p>
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <select id="vacEmp" style="flex:1;border:none;background:none;font-size:1rem;min-height:44px;color:var(--ink)"><option value="all">Todos los empleados</option></select></div>
+          <button id="vacShowInactive" class="btn-ghost" type="button">Mostrar inactivos</button>
+        </div>
+        <div id="vacationList"></div>
+        <div id="vacationEmpty" class="empty hidden"><p>🏖️ Sin empleados con vacaciones en este filtro.</p></div>
       </div>
 
       <div data-tab-panel="ajustes" class="hidden">
@@ -81,6 +95,11 @@
     <section id="view-nomina-period" class="hidden">
       <button id="btnBackPeriods" class="back-btn">‹ Volver a quincenas</button>
       <div id="periodDetail"></div>
+    </section>
+
+    <section id="view-vacation-detail" class="hidden">
+      <button id="btnBackVacations" class="back-btn">‹ Volver a vacaciones</button>
+      <div id="vacationDetail"></div>
     </section>
   </main>
 
@@ -149,6 +168,7 @@
     <div class="sheet-grip"></div>
     <h3 id="entryTitle">Registrar horas</h3>
     <form id="entryForm">
+      <label id="enEmpWrap">Empleado<select id="enEmp" required></select></label>
       <label>Fecha<input id="enFecha" type="text" data-calendar readonly required placeholder="AAAA-MM-DD"></label>
       <p class="hint" id="enDoubleHint"></p>
       <div class="row-2">
@@ -190,9 +210,70 @@
   </div>
 </div>
 
+<!-- ============ SHEET: REGISTRO DIARIO (rejilla de horas) ============ -->
+<div id="dailySheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <div id="dailyGridView"></div>
+    <div id="dailyDayView" class="hidden"></div>
+  </div>
+</div>
+
+<!-- ============ SHEET: VACACIONES (tomadas) ============ -->
+<div id="vacSheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3 id="vacSheetTitle">Registrar vacaciones</h3>
+    <form id="vacForm">
+      <label id="vcEmpWrap">Empleado<select id="vcEmp"></select></label>
+      <p class="hint hidden" id="vcEmpFixed"></p>
+      <div class="row-2">
+        <label>Fecha inicio<input id="vcInicio" type="text" data-calendar readonly placeholder="AAAA-MM-DD"></label>
+        <label>Fecha fin<input id="vcFin" type="text" data-calendar readonly placeholder="AAAA-MM-DD"></label>
+      </div>
+      <label>Nota<input id="vcNota" maxlength="200" placeholder="Opcional"></label>
+      <p class="hint">Sábados cuentan 0.5 · domingos y feriados no cuentan.</p>
+      <p class="hint" id="vcPreview"></p>
+      <p class="form-err hidden" id="vcErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="btnDeleteVacation" class="btn-danger hidden">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelVac" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: PAGO DE VACACIONES ============ -->
+<div id="payoutSheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <h3 id="payoutSheetTitle">Pagar días de vacaciones</h3>
+    <form id="payoutForm">
+      <label id="vpEmpWrap">Empleado<select id="vpEmp"></select></label>
+      <p class="hint hidden" id="vpEmpFixed"></p>
+      <div class="row-2">
+        <label>Fecha de pago<input id="vpFecha" type="text" data-calendar readonly></label>
+        <label>Días a pagar<input id="vpDias" type="number" step="0.5" min="0.5" placeholder="0"></label>
+      </div>
+      <label>Nota<input id="vpNota" maxlength="200" placeholder="Opcional"></label>
+      <p class="hint">Al pagarlos, el empleado pierde el derecho a esos días.</p>
+      <p class="hint" id="vpPreview"></p>
+      <p class="form-err hidden" id="vpErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="btnDeletePayout" class="btn-danger hidden">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelPayout" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/modules/nomina/script.js?v=1"></script>
+<script src="/modules/nomina/script.js?v=2"></script>
 </body>
 </html>

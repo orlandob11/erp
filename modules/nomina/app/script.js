@@ -346,7 +346,7 @@ function initModuleTabs(cfg) {
 
 /* ================= NOMINA (modulo independiente) ================= */
 let me = null, currency = "RD$";
-let employeesCache = [], periodsCache = [], periodDetail = null, holidaysCache = [];
+let employeesCache = [], periodsCache = [], periodDetail = null, periodFull = null, holidaysCache = [], paySettings = null;
 let editingEmployee = null, entryEmpId = null, detailOpen = false;
 const pendingEmployees = new Set(), pendingPeriods = new Set(), pendingEntries = new Set(), pendingDeductions = new Set();
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -372,6 +372,7 @@ async function loadSettingsIntoNomina() {
   try {
     const r = await api(API + "/settings");
     const p = r.pay || {};
+    paySettings = p;
     if ($("#payDias")) $("#payDias").value = (p.dias_mes == null ? "" : p.dias_mes);
     if ($("#payHoras")) $("#payHoras").value = (p.horas_jornada == null ? "" : p.horas_jornada);
     if ($("#payRecExtra")) $("#payRecExtra").value = (p.rec_extra == null ? "" : p.rec_extra);
@@ -467,6 +468,7 @@ function showDetailView() {
 function showListView() {
   detailOpen = false;
   $("#view-nomina-period").classList.add("hidden");
+  $("#view-vacation-detail").classList.add("hidden");
   $("#view-nomina").classList.remove("hidden");
   renderModuleTabbar(); updateFab();
 }
@@ -474,6 +476,7 @@ async function openPeriod(id, keep) {
   try {
     const r = await api(API + "/periods/" + id);
     periodDetail = r.period;
+    periodFull = r;
     r.entries = (r.entries || []).filter((en) => !pendingEntries.has(en.id));
     r.deductions = (r.deductions || []).filter((dd) => !pendingDeductions.has(dd.id));
     if (!keep) showDetailView();
@@ -488,6 +491,7 @@ async function openPeriod(id, keep) {
       '<div class="detail-actions">' +
       (!locked ? '<button type="button" class="btn-primary" id="btnMarkPaid">Marcar pagada</button><button type="button" class="btn-ghost" id="btnAddDed">＋ Descuento manual</button>' :
                   '<button type="button" class="btn-ghost" id="btnReopen">Reabrir quincena</button>') +
+      '<button type="button" class="btn-ghost" id="btnDailyGrid">📅 Registro diario</button>' +
       '<button type="button" class="btn-ghost" id="btnPeriodCsv">⬇ CSV</button>' +
       '<button type="button" class="btn-ghost" id="btnPeriodBhd">⬇ Nómina BHD (TXT)</button>' +
       (!locked ? '<button type="button" class="btn-danger-ghost" id="btnDeletePeriod">Eliminar</button>' : "") +
@@ -538,6 +542,7 @@ async function openPeriod(id, keep) {
       $("#dedEmp").innerHTML = r.lines.map((l) => '<option value="' + l.empleado.id + '">' + esc(l.empleado.nombre) + "</option>").join("");
       $("#dedMonto").value = ""; $("#dedNota").value = ""; showErr("dedErr", null); openSheet("dedSheet");
     });
+    on("#btnDailyGrid", () => openDailyGrid());
     on("#btnPeriodCsv", () => download(API + "/periods/" + p.id + "/csv"));
     on("#btnPeriodBhd", () => download(API + "/periods/" + p.id + "/bhd"));
     on("#btnDeletePeriod", async () => {
@@ -582,12 +587,16 @@ async function openPeriod(id, keep) {
   } catch (e) { toast(e.message, true); }
 }
 $("#btnBackPeriods").addEventListener("click", () => { showListView(); setActiveTab("quincenas"); loadPeriods(); });
-function openEntrySheet(empId, existing) {
-  entryEmpId = empId;
-  const emp = employeesCache.find((e) => e.id === empId);
+function openEntrySheet(empId, existing, presetFecha) {
+  entryEmpId = empId || (existing && existing.empleado_id) || null;
+  const empSel = $("#enEmp");
+  const activos = employeesCache.filter((e) => e.estado === "activo");
+  empSel.innerHTML = (activos.length ? activos : employeesCache).map((e) => '<option value="' + e.id + '">' + esc(e.nombre) + "</option>").join("");
+  if (entryEmpId) empSel.value = entryEmpId;
+  const emp = employeesCache.find((e) => e.id === empSel.value);
   $("#entryTitle").textContent = "Horas — " + (emp ? emp.nombre : "");
   const rg = periodDetail ? periodRange(periodDetail) : {from: todayISO(), to: todayISO()};
-  $("#enFecha").value = existing ? existing.fecha : rg.from;
+  $("#enFecha").value = existing ? existing.fecha : (presetFecha || rg.from);
   $("#enE35").value = existing ? existing.extra35 : "";
   $("#enE100").value = existing ? existing.extra100 : "";
   $("#enNoct").value = existing ? existing.noct : "";
@@ -607,7 +616,7 @@ $("#entryForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("enErr", null);
   try {
     await api(API + "/periods/" + periodDetail.id + "/entries", {method: "POST", body: {
-      empleado_id: entryEmpId, fecha: $("#enFecha").value,
+      empleado_id: $("#enEmp").value, fecha: $("#enFecha").value,
       extra35: parseFloat($("#enE35").value) || 0, extra100: parseFloat($("#enE100").value) || 0,
       noct: parseFloat($("#enNoct").value) || 0, aus_horas: parseFloat($("#enAus").value) || 0,
       aus_pagadas: $("#enAusPag").checked, nota: $("#enNota").value.trim()}});
@@ -700,6 +709,439 @@ $("#empForm").addEventListener("submit", async (e) => {
   } catch (err) { showErr("empErr", err); }
 });
 
+/* ---------- registro diario (rejilla dias x empleados) ---------- */
+function _empRates(emp) {
+  const s = paySettings || {dias_mes: 23.83, horas_jornada: 8, rec_extra: 35, rec_100: 100, rec_noct: 54};
+  const mensual = emp.salario_cents / 100;
+  const diario = mensual / (s.dias_mes || 23.83);
+  const hora = diario / (s.horas_jornada || 8);
+  return {diario, hora, vExtra: hora * (1 + (s.rec_extra || 0) / 100), v100: hora * (1 + (s.rec_100 || 0) / 100), vNoct: hora * (1 + (s.rec_noct || 0) / 100)};
+}
+function _entryAmount(en) {
+  const emp = employeesCache.find((x) => x.id === en.empleado_id);
+  if (!emp) return 0;
+  const r = _empRates(emp);
+  const e35 = en.extra35 || 0, e100 = en.extra100 || 0, nc = en.noct || 0;
+  return isDouble(en.fecha) ? (e35 + e100 + nc) * r.v100 : e35 * r.vExtra + e100 * r.v100 + nc * r.vNoct;
+}
+function _isoAddDays(iso, n) {
+  const d = parseISO(iso); d.setDate(d.getDate() + n);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function _dayList(p) {
+  const rg = periodRange(p);
+  const out = [];
+  for (let iso = rg.from; iso <= rg.to; iso = _isoAddDays(iso, 1)) out.push(iso);
+  return out;
+}
+let showDayTotals = false;
+try { showDayTotals = localStorage.getItem("nomina-show-totals") === "1"; } catch (e) {}
+async function openDailyGrid() {
+  if (!periodDetail) return;
+  await loadHolidays();
+  renderDailyGrid();
+  $("#dailyDayView").classList.add("hidden");
+  $("#dailyGridView").classList.remove("hidden");
+  openSheet("dailySheet");
+}
+function renderDailyGrid() {
+  const p = periodDetail;
+  if (!p || !periodFull) return;
+  const emps = employeesCache.filter((e) => e.estado === "activo");
+  const WD = ["DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"];
+  const holMap = {};
+  holidaysCache.forEach((h) => { holMap[h.fecha] = h; });
+  const findEn = (fecha, empId) => (periodFull.entries || []).find((x) => x.fecha === fecha && x.empleado_id === empId);
+  const cell = (fecha, empId) => {
+    const en = findEn(fecha, empId);
+    if (!en) return '<span style="color:var(--ink-soft)">·</span>';
+    const parts = [];
+    if (en.extra35) parts.push(en.extra35 + "h");
+    if (en.extra100) parts.push(en.extra100 + "h100");
+    if (en.noct) parts.push(en.noct + "hn");
+    if (en.aus_horas) parts.push("aus." + en.aus_horas + "h");
+    return "<b>" + esc(parts.join(" ") || "·") + "</b>";
+  };
+  const dayTotal = (fecha) => (periodFull.entries || []).filter((x) => x.fecha === fecha).reduce((s, en) => s + _entryAmount(en), 0);
+  $("#dailyGridView").innerHTML =
+    "<h3 style='margin:0 0 4px'>📅 Registro diario · " + esc(periodLabel(p)) + "</h3>" +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+    '<div class="hint" style="margin:0">Toca un día para ver/editar sus registros y marcar feriados. Doble clic en una celda: edición rápida.</div>' +
+    '<label class="check-row" style="margin:0"><input type="checkbox" id="dgTotals"' + (showDayTotals ? " checked" : "") + '><span>Totales</span></label></div>' +
+    '<div style="display:flex;gap:12px;font-size:11px;color:var(--ink-soft);margin-bottom:8px"><span><span class="day-tag day-sunday">DOM</span> domingo (hora doble)</span><span><span class="day-tag day-holiday">FER</span> feriado (hora doble)</span></div>' +
+    '<div style="overflow-x:auto;max-height:55vh;overflow-y:auto"><table class="daily-table"><thead><tr><th style="text-align:left">Día</th>' +
+    emps.map((e) => "<th>" + esc(e.nombre.split(" ")[0]) + "</th>").join("") +
+    (showDayTotals ? "<th>Total extra</th>" : "") + "</tr></thead><tbody>" +
+    _dayList(p).map((iso) => {
+      const d = parseISO(iso);
+      const hol = holMap[iso];
+      const sun = isSunday(iso);
+      const tot = dayTotal(iso);
+      return '<tr class="' + (hol ? "day-row-holiday" : sun ? "day-row-sunday" : "") + '">' +
+        '<td style="text-align:left;white-space:nowrap"><button type="button" class="btn-ghost btn-sm" data-day="' + iso + '">' + d.getDate() + ' <span style="font-size:10px">' + WD[d.getDay()] + "</span></button>" +
+        (hol ? '<div style="font-size:10px" title="' + esc(hol.nombre || "Feriado") + '">🚫 ' + esc((hol.nombre || "FERIADO").slice(0, 12)) + "</div>" : "") + "</td>" +
+        emps.map((e) => '<td class="daycell" data-entry-day="' + iso + '" data-entry-emp="' + e.id + '" title="Doble clic para registrar / editar">' + cell(iso, e.id) + "</td>").join("") +
+        (showDayTotals ? "<td>" + (tot > 0 ? "<b>" + esc(fmtC(Math.round(tot * 100))) + "</b>" : '<span style="color:var(--ink-soft)">·</span>') + "</td>" : "") +
+        "</tr>";
+    }).join("") + "</tbody></table></div>" +
+    '<div class="sheet-actions"><span class="spacer"></span><button type="button" class="btn-ghost" id="dgClose">Cerrar</button></div>';
+  $("#dgClose").addEventListener("click", () => closeSheet("dailySheet"));
+  const tot = $("#dgTotals");
+  if (tot) tot.addEventListener("change", () => {
+    showDayTotals = tot.checked;
+    try { localStorage.setItem("nomina-show-totals", showDayTotals ? "1" : "0"); } catch (e) {}
+    renderDailyGrid();
+  });
+  $$("#dailyGridView [data-day]").forEach((b) => b.addEventListener("click", () => openDayDetail(b.dataset.day)));
+  if (!p.pagada) {
+    $$("#dailyGridView .daycell").forEach((td) => td.addEventListener("dblclick", () => startInlineEdit(td, td.dataset.entryDay, td.dataset.entryEmp)));
+  }
+}
+function startInlineEdit(td, fecha, empId) {
+  const p = periodDetail;
+  if (!p || p.pagada || td.querySelector("input")) return;
+  const dbl = isDouble(fecha);
+  const field = dbl ? "extra100" : "extra35";
+  const ex = (periodFull.entries || []).find((x) => x.fecha === fecha && x.empleado_id === empId);
+  const cur = ex ? (Number(ex[field]) || 0) : 0;
+  td.innerHTML = '<input type="number" step="0.25" min="0" placeholder="' + (dbl ? "h100" : "h35") + '" value="' + (cur || "") + '">';
+  const inp = td.querySelector("input");
+  inp.focus();
+  try { inp.select(); } catch (e) {}
+  let done = false;
+  const commit = async (save) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const v = Math.max(0, parseFloat(inp.value) || 0);
+      if (v > 0 || ex) {
+        try { await api(API + "/periods/" + p.id + "/entries", {method: "POST", body: {empleado_id: empId, fecha, [field]: v}}); }
+        catch (e) { toast(e.message, true); }
+      }
+    }
+    await openPeriod(p.id, true);
+    renderDailyGrid();
+  };
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(true); }
+    else if (e.key === "Escape") commit(false);
+  });
+  inp.addEventListener("blur", () => commit(true));
+  inp.addEventListener("click", (e) => e.stopPropagation());
+  inp.addEventListener("dblclick", (e) => e.stopPropagation());
+}
+async function openDayDetail(iso) {
+  const p = periodDetail;
+  if (!p) return;
+  const readonly = !!p.pagada;
+  const hol = holidaysCache.find((h) => h.fecha === iso);
+  const list = (periodFull.entries || []).filter((x) => x.fecha === iso);
+  const badge = hol ? ' <span class="day-tag day-holiday">FERIADO · ' + esc(hol.nombre || "") + "</span>"
+    : isSunday(iso) ? ' <span class="day-tag day-sunday">DOMINGO</span>' : "";
+  $("#dailyGridView").classList.add("hidden");
+  const dv = $("#dailyDayView");
+  dv.classList.remove("hidden");
+  dv.innerHTML =
+    "<h3 style='margin:0 0 4px'>Día " + esc(dmy(iso)) + " · " + esc(periodLabel(p)) + badge + "</h3>" +
+    '<div class="hint">' + list.length + " registro(s)" + ((hol || isSunday(iso)) ? " · las horas trabajadas aplican al 100%" : "") + "</div>" +
+    (readonly ? "" : '<button type="button" class="btn-ghost" id="ddHoliday" style="width:100%;margin-bottom:12px">' + (hol ? "🚫 Quitar feriado" : "🚫 Marcar como feriado") + "</button>") +
+    (list.length ? list.map((en) => {
+        const emp = employeesCache.find((x) => x.id === en.empleado_id);
+        return '<div class="report-card" style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0">' +
+          '<div class="report-title">' + esc(emp ? emp.nombre : en.empleado_id) + "</div>" +
+          '<div class="report-sub">extra ' + (en.extra35 || 0) + "h · 100% " + (en.extra100 || 0) + "h · noct. " + (en.noct || 0) + "h · aus. " + (en.aus_horas || 0) + "h" + (en.aus_pagadas ? " (pagadas)" : "") + (en.nota ? " · " + esc(en.nota) : "") + "</div></div>" +
+          (readonly ? "" : '<button type="button" class="btn-ghost btn-sm" data-edit-en="' + en.id + '">Editar</button><button type="button" class="remove-btn" data-del-en="' + en.id + '" aria-label="Borrar">✕</button>') +
+          "</div>";
+      }).join("") : '<div class="empty"><p>Sin registros este día.</p></div>') +
+    '<div class="sheet-actions">' +
+    (readonly ? "" : '<button type="button" class="btn-primary" id="ddAdd" style="flex:1">+ Agregar</button>') +
+    '<button type="button" class="btn-ghost" id="ddBack" style="flex:1">Volver al calendario</button></div>';
+  $("#ddBack").addEventListener("click", () => { dv.classList.add("hidden"); $("#dailyGridView").classList.remove("hidden"); renderDailyGrid(); });
+  if (readonly) return;
+  const holBtn = $("#ddHoliday");
+  if (holBtn) holBtn.addEventListener("click", async () => {
+    try {
+      if (hol) await api(API + "/holidays/" + hol.id, {method: "DELETE"});
+      else {
+        const nombre = await promptDialog({title: "Marcar feriado", label: "Nombre del feriado", placeholder: "Ej.: Día de la Constitución"});
+        if (nombre === null) return;
+        await api(API + "/holidays", {method: "POST", body: {fecha: iso, nombre: nombre || "Feriado"}});
+      }
+      await loadHolidays();
+      await openPeriod(p.id, true);
+      renderDailyGrid();
+      openDayDetail(iso);
+    } catch (e) { toast(e.message, true); }
+  });
+  const addBtn = $("#ddAdd");
+  if (addBtn) addBtn.addEventListener("click", () => openEntrySheet(null, null, iso));
+  dv.querySelectorAll("[data-edit-en]").forEach((b) => b.addEventListener("click", () => {
+    const en = (periodFull.entries || []).find((x) => x.id === b.dataset.editEn);
+    if (en) openEntrySheet(en.empleado_id, en);
+  }));
+  dv.querySelectorAll("[data-del-en]").forEach((b) => b.addEventListener("click", async () => {
+    const enId = b.dataset.delEn;
+    await undoableDelete({
+      title: "Borrar registro", message: "Se quitará este registro de horas del día.", confirmText: "Borrar", doneText: "Registro borrado",
+      optimistic: () => { pendingEntries.add(enId); const row = b.closest(".report-card"); if (row) row.remove(); },
+      restore: () => { pendingEntries.delete(enId); openPeriod(p.id, true).then(() => openDayDetail(iso)); },
+      execute: async () => { await api(API + "/entries/" + enId, {method: "DELETE"}); },
+      onDone: () => { pendingEntries.delete(enId); openPeriod(p.id, true).then(() => { renderDailyGrid(); openDayDetail(iso); }); loadPeriods(); },
+    });
+  }));
+}
+
+/* ---------- vacaciones ---------- */
+function fmtDays(n) { return String(Math.round((Number(n) || 0) * 2) / 2); }
+let vacShowInactive = false, vacDetailEmpId = null;
+const pendingVacations = new Set(), pendingPayouts = new Set();
+function vacationWorkdaysClient(inicioIso, finIso) {
+  const a = parseISO(inicioIso), b = parseISO(finIso);
+  if (!a || !b || b < a) return 0;
+  const hol = new Set(holidaysCache.map((h) => h.fecha));
+  let total = 0;
+  for (let d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) {
+    const dow = d.getDay();
+    const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    if (dow === 0 || hol.has(iso)) continue;
+    total += dow === 6 ? 0.5 : 1;
+  }
+  return Math.round(total * 2) / 2;
+}
+async function loadVacations() {
+  try {
+    const sel = $("#vacEmp");
+    const cur = sel.value || "all";
+    sel.innerHTML = '<option value="all">Todos los empleados</option>' + employeesCache.map((e) => '<option value="' + e.id + '">' + esc(e.nombre) + "</option>").join("");
+    sel.value = cur;
+    const params = new URLSearchParams();
+    if (vacShowInactive) params.set("show_inactive", "1");
+    if (cur && cur !== "all") params.set("empleado_id", cur);
+    const r = await api(API + "/vacations/balance?" + params.toString());
+    const chip = $("#vacShowInactive");
+    chip.textContent = "Mostrar inactivos";
+    chip.classList.toggle("active", vacShowInactive);
+    $("#vacationList").innerHTML = r.balances.map((b) => {
+      const e = b.empleado;
+      const neg = b.balance < 0;
+      return '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(e.nombre) +
+        (e.estado === "inactivo" ? ' <span class="badge badge-draft">inactivo</span>' : "") + "</div>" +
+        '<div class="report-period">' + esc([e.fecha_ingreso ? "Ingreso: " + dmy(e.fecha_ingreso) : "", b.years + " año(s) cumplidos", "Corresponde: " + fmtDays(b.accrued), "Tomados: " + fmtDays(b.taken), "Pagados: " + fmtDays(b.paid), "Saldo: " + fmtDays(b.balance)].filter(Boolean).join(" · ")) + "</div></div>" +
+        '<span class="badge ' + (neg ? "badge-aging" : "badge-paid") + '">' + (neg ? "Saldo negativo" : "Al día") + "</span></div>" +
+        '<div class="report-actions"><button type="button" class="btn-primary btn-sm" data-vac-detail="' + e.id + '">Ver detalle</button></div></article>';
+    }).join("");
+    $("#vacationEmpty").classList.toggle("hidden", r.balances.length > 0);
+    $$("#vacationList [data-vac-detail]").forEach((el) => el.addEventListener("click", () => openVacationDetail(el.dataset.vacDetail)));
+  } catch (e) { toast(e.message, true); }
+}
+$("#vacEmp").addEventListener("change", loadVacations);
+$("#vacShowInactive").addEventListener("click", () => { vacShowInactive = !vacShowInactive; loadVacations(); });
+function showVacationDetailView() {
+  $("#view-nomina").classList.add("hidden");
+  $("#view-nomina-period").classList.add("hidden");
+  $("#view-vacation-detail").classList.remove("hidden");
+  renderModuleTabbar(); updateFab();
+  window.scrollTo({top: 0});
+}
+$("#btnBackVacations").addEventListener("click", () => {
+  $("#view-vacation-detail").classList.add("hidden");
+  showListView(); setActiveTab("vacaciones"); loadVacations();
+});
+async function openVacationDetail(empId) {
+  try {
+    const r = await api(API + "/vacations/employees/" + empId);
+    vacDetailEmpId = empId;
+    const emp = r.empleado, b = r.balance;
+    const diarioCents = paySettings ? Math.round((emp.salario_cents / 100) / (paySettings.dias_mes || 23.83) * 100) : 0;
+    const badge = (iso) => {
+      const d = parseISO(iso);
+      return d ? '<div class="date-badge"><span class="d">' + d.getDate() + '</span><span class="m">' + esc(d.toLocaleDateString("es", {month: "short"}).replace(".", "")) + "</span></div>" : "";
+    };
+    const vacCard = (v) =>
+      '<div class="report-card vac-card">' + badge(v.inicio) + '<div class="vac-main"><div class="vac-top"><span class="report-title">' + fmtDays(v.dias_taken) + " día(s)</span>" +
+      '<span class="vac-amount">' + esc(fmtC(Math.round(v.dias_taken * diarioCents))) + "</span></div>" +
+      '<div class="report-sub">' + esc(v.fin ? "desde " + dmy(v.inicio) + " → " + dmy(v.fin) : "desde " + dmy(v.inicio)) + (v.nota ? " · " + esc(v.nota) : "") + "</div></div>" +
+      '<span class="badge" style="background:' + esc(v.status.color) + ';color:#fff">' + esc(v.status.label) + "</span>" +
+      '<span style="display:flex;flex-direction:column;gap:6px"><button type="button" class="btn-mini" data-vac-edit="' + v.id + '">Editar</button><button type="button" class="btn-mini danger" data-vac-del="' + v.id + '">Eliminar</button></span></div>';
+    const payCard = (p) =>
+      '<div class="report-card vac-card">' + badge(p.fecha) + '<div class="vac-main"><div class="vac-top"><span class="report-title">' + fmtDays(p.dias) + " día(s)</span>" +
+      '<span class="vac-amount">' + esc(fmtC(p.monto_cents)) + "</span></div>" +
+      '<div class="report-sub">pagado ' + esc(dmy(p.fecha)) + (p.nota ? " · " + esc(p.nota) : "") + "</div></div>" +
+      '<span class="badge" style="background:' + esc(p.status.color) + ';color:#fff">' + esc(p.status.label) + "</span>" +
+      '<span style="display:flex;flex-direction:column;gap:6px"><button type="button" class="btn-mini" data-pay-edit="' + p.id + '">Editar</button><button type="button" class="btn-mini danger" data-pay-del="' + p.id + '">Eliminar</button></span></div>';
+    $("#vacationDetail").innerHTML =
+      '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(emp.nombre) + "</div>" +
+      '<div class="report-period">Ingreso: ' + esc(emp.fecha_ingreso ? dmy(emp.fecha_ingreso) : "—") + (emp.fecha_ingreso ? " · " + b.years + " año(s) cumplidos" : " · sin fecha de ingreso") + "</div></div></div>" +
+      '<div class="summary" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">' +
+      '<div class="sum-card"><span class="sum-label">Corresp.</span><span class="sum-amount">' + fmtDays(b.accrued) + "</span></div>" +
+      '<div class="sum-card"><span class="sum-label">Tomados</span><span class="sum-amount">' + fmtDays(b.taken) + "</span></div>" +
+      '<div class="sum-card"><span class="sum-label">Pagados</span><span class="sum-amount">' + fmtDays(b.paid) + "</span></div>" +
+      '<div class="sum-card' + (b.balance < 0 ? " warn" : " ok") + '"><span class="sum-label">Saldo</span><span class="sum-amount">' + fmtDays(b.balance) + "</span></div></div>" +
+      '<div class="vac-actions"><button type="button" class="btn-primary btn-sm" id="btnVacAdd">＋ Días disfrutados</button>' +
+      '<button type="button" class="btn-ghost btn-sm" id="btnPayAdd">💵 Días pagados</button></div></article>' +
+      "<h3>🏖️ Días disfrutados (" + fmtDays(r.vacations.reduce((s, v) => s + v.dias_taken, 0)) + ")</h3>" +
+      (r.vacations.length ? r.vacations.map(vacCard).join("") : '<div class="empty"><p>Sin días disfrutados todavía.</p></div>') +
+      "<h3 style='margin-top:14px'>💵 Días pagados (" + fmtDays(r.payouts.reduce((s, p) => s + (Number(p.dias) || 0), 0)) + ")</h3>" +
+      (r.payouts.length ? r.payouts.map(payCard).join("") : '<div class="empty"><p>Sin días pagados todavía.</p></div>');
+    showVacationDetailView();
+    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
+    on("#btnVacAdd", () => openVacSheet(emp.id));
+    on("#btnPayAdd", () => openPayoutSheet(emp.id));
+    $$("#vacationDetail [data-vac-edit]").forEach((el) => el.addEventListener("click", () => {
+      const v = r.vacations.find((x) => x.id === el.dataset.vacEdit);
+      if (v) openVacSheet(emp.id, v);
+    }));
+    $$("#vacationDetail [data-vac-del]").forEach((el) => el.addEventListener("click", async () => {
+      const vid = el.dataset.vacDel;
+      await undoableDelete({
+        title: "Eliminar vacaciones", message: "Se eliminará este registro de vacaciones.", confirmText: "Eliminar", doneText: "Vacaciones eliminadas",
+        optimistic: () => { pendingVacations.add(vid); const row = el.closest(".report-card"); if (row) row.remove(); },
+        restore: () => { pendingVacations.delete(vid); openVacationDetail(emp.id); },
+        execute: async () => { await api(API + "/vacations/" + vid, {method: "DELETE"}); },
+        onDone: () => { pendingVacations.delete(vid); openVacationDetail(emp.id); loadVacations(); },
+      });
+    }));
+    $$("#vacationDetail [data-pay-edit]").forEach((el) => el.addEventListener("click", () => {
+      const p = r.payouts.find((x) => x.id === el.dataset.payEdit);
+      if (p) openPayoutSheet(emp.id, p);
+    }));
+    $$("#vacationDetail [data-pay-del]").forEach((el) => el.addEventListener("click", async () => {
+      const pid = el.dataset.payDel;
+      await undoableDelete({
+        title: "Eliminar pago", message: "El saldo del empleado se recalculará.", confirmText: "Eliminar", doneText: "Pago eliminado",
+        optimistic: () => { pendingPayouts.add(pid); const row = el.closest(".report-card"); if (row) row.remove(); },
+        restore: () => { pendingPayouts.delete(pid); openVacationDetail(emp.id); },
+        execute: async () => { await api(API + "/vacation-payouts/" + pid, {method: "DELETE"}); },
+        onDone: () => { pendingPayouts.delete(pid); openVacationDetail(emp.id); loadVacations(); },
+      });
+    }));
+  } catch (e) { toast(e.message, true); }
+}
+let editingVacation = null, editingPayout = null;
+function _fillEmpSelect(sel, fixedId, currentId) {
+  sel.innerHTML = employeesCache.map((e) => '<option value="' + e.id + '">' + esc(e.nombre) + (e.estado === "inactivo" ? " (inactivo)" : "") + "</option>").join("");
+  if (currentId) sel.value = currentId;
+  else if (fixedId) sel.value = fixedId;
+}
+function openVacSheet(fixedEmpId, vac) {
+  editingVacation = vac || null;
+  $("#vacSheetTitle").textContent = vac ? "Editar vacaciones" : "Registrar vacaciones";
+  const fixedLabel = $("#vcEmpFixed");
+  if (fixedEmpId) {
+    const emp = employeesCache.find((e) => e.id === fixedEmpId);
+    $("#vcEmpWrap").classList.add("hidden");
+    fixedLabel.textContent = "Empleado: " + (emp ? emp.nombre : "");
+    fixedLabel.classList.remove("hidden");
+    _fillEmpSelect($("#vcEmp"), fixedEmpId, fixedEmpId);
+  } else {
+    $("#vcEmpWrap").classList.remove("hidden");
+    fixedLabel.classList.add("hidden");
+    _fillEmpSelect($("#vcEmp"), null, vac ? vac.empleado_id : null);
+  }
+  $("#vcInicio").value = vac ? vac.inicio : "";
+  $("#vcFin").value = vac ? vac.fin : "";
+  $("#vcNota").value = vac ? vac.nota : "";
+  $("#btnDeleteVacation").classList.toggle("hidden", !vac);
+  const prev = () => {
+    const ini = $("#vcInicio").value, fin = $("#vcFin").value;
+    const el = $("#vcPreview");
+    if (!ini || !fin) { el.textContent = vac && !vac.fin ? "Registro anterior: " + fmtDays(vac.dias) + " día(s) · indica fin para recalcular o déjalo vacío para conservar." : ""; return; }
+    const emp = employeesCache.find((e) => e.id === $("#vcEmp").value);
+    const dias = vacationWorkdaysClient(ini, fin);
+    const s = paySettings || {dias_mes: 23.83};
+    el.textContent = dias > 0 ? "≈ " + fmtDays(dias) + " día(s) hábiles" + (emp ? " · ≈ " + fmtC(Math.round(dias * (emp.salario_cents / 100) / (s.dias_mes || 23.83) * 100)) : "") : "El rango no incluye días laborables.";
+  };
+  $("#vcInicio").onchange = prev; $("#vcFin").onchange = prev; prev();
+  showErr("vcErr", null);
+  openSheet("vacSheet");
+}
+$("#btnNewVacation").addEventListener("click", () => openVacSheet(null));
+$("#btnCancelVac").addEventListener("click", () => closeSheet("vacSheet"));
+$("#vacForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("vcErr", null);
+  const payload = {empleado_id: $("#vcEmp").value, inicio: $("#vcInicio").value, fin: $("#vcFin").value, nota: $("#vcNota").value.trim()};
+  try {
+    if (editingVacation) await api(API + "/vacations/" + editingVacation.id, {method: "PATCH", body: payload});
+    else await api(API + "/vacations", {method: "POST", body: payload});
+    closeSheet("vacSheet"); toast(editingVacation ? "Vacaciones actualizadas." : "Vacaciones registradas.");
+    if (vacDetailEmpId) openVacationDetail(vacDetailEmpId);
+    loadVacations();
+  } catch (err) { showErr("vcErr", err); }
+});
+$("#btnDeleteVacation").addEventListener("click", async () => {
+  const v = editingVacation;
+  if (!v) return;
+  closeSheet("vacSheet");
+  await undoableDelete({
+    title: "Eliminar vacaciones", message: "Se eliminará este registro de vacaciones.", confirmText: "Eliminar", doneText: "Vacaciones eliminadas",
+    optimistic: () => { pendingVacations.add(v.id); },
+    restore: () => { pendingVacations.delete(v.id); if (vacDetailEmpId) openVacationDetail(vacDetailEmpId); },
+    execute: async () => { await api(API + "/vacations/" + v.id, {method: "DELETE"}); },
+    onDone: () => { pendingVacations.delete(v.id); if (vacDetailEmpId) openVacationDetail(vacDetailEmpId); loadVacations(); },
+  });
+});
+function openPayoutSheet(fixedEmpId, payout) {
+  editingPayout = payout || null;
+  $("#payoutSheetTitle").textContent = payout ? "Editar pago de vacaciones" : "Pagar días de vacaciones";
+  const fixedLabel = $("#vpEmpFixed");
+  if (fixedEmpId) {
+    const emp = employeesCache.find((e) => e.id === fixedEmpId);
+    $("#vpEmpWrap").classList.add("hidden");
+    fixedLabel.textContent = "Empleado: " + (emp ? emp.nombre : "");
+    fixedLabel.classList.remove("hidden");
+    _fillEmpSelect($("#vpEmp"), fixedEmpId, fixedEmpId);
+  } else {
+    $("#vpEmpWrap").classList.remove("hidden");
+    fixedLabel.classList.add("hidden");
+    _fillEmpSelect($("#vpEmp"), null, payout ? payout.empleado_id : null);
+  }
+  $("#vpFecha").value = payout ? payout.fecha : todayISO();
+  $("#vpDias").value = payout ? payout.dias : "";
+  $("#vpNota").value = payout ? payout.nota : "";
+  $("#btnDeletePayout").classList.toggle("hidden", !payout);
+  const prev = async () => {
+    const emp = employeesCache.find((e) => e.id === $("#vpEmp").value);
+    const el = $("#vpPreview");
+    if (!emp) { el.textContent = ""; return; }
+    const d = Math.round((parseFloat($("#vpDias").value) || 0) * 2) / 2;
+    try {
+      const det = await api(API + "/vacations/employees/" + emp.id);
+      let disp = det.balance.balance;
+      if (editingPayout) disp = Math.round((disp + (Number(editingPayout.dias) || 0)) * 2) / 2;
+      const s = paySettings || {dias_mes: 23.83};
+      el.textContent = "Disponibles: " + fmtDays(Math.max(0, disp)) + " día(s)" +
+        (d > 0 ? " · ≈ " + fmtC(Math.round(d * (emp.salario_cents / 100) / (s.dias_mes || 23.83) * 100)) : "");
+    } catch (e) { el.textContent = ""; }
+  };
+  $("#vpEmp").onchange = prev; $("#vpDias").oninput = prev; prev();
+  showErr("vpErr", null);
+  openSheet("payoutSheet");
+}
+$("#btnCancelPayout").addEventListener("click", () => closeSheet("payoutSheet"));
+$("#payoutForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("vpErr", null);
+  const payload = {empleado_id: $("#vpEmp").value, fecha: $("#vpFecha").value, dias: parseFloat($("#vpDias").value), nota: $("#vpNota").value.trim()};
+  try {
+    if (editingPayout) await api(API + "/vacation-payouts/" + editingPayout.id, {method: "PATCH", body: payload});
+    else await api(API + "/vacation-payouts", {method: "POST", body: payload});
+    closeSheet("payoutSheet"); toast(editingPayout ? "Pago actualizado." : "Días pagados. El empleado pierde el derecho a esos días.");
+    if (vacDetailEmpId) openVacationDetail(vacDetailEmpId);
+    loadVacations();
+  } catch (err) { showErr("vpErr", err); }
+});
+$("#btnDeletePayout").addEventListener("click", async () => {
+  const p = editingPayout;
+  if (!p) return;
+  closeSheet("payoutSheet");
+  await undoableDelete({
+    title: "Eliminar pago", message: "El saldo del empleado se recalculará.", confirmText: "Eliminar", doneText: "Pago eliminado",
+    optimistic: () => { pendingPayouts.add(p.id); },
+    restore: () => { pendingPayouts.delete(p.id); if (vacDetailEmpId) openVacationDetail(vacDetailEmpId); },
+    execute: async () => { await api(API + "/vacation-payouts/" + p.id, {method: "DELETE"}); },
+    onDone: () => { pendingPayouts.delete(p.id); if (vacDetailEmpId) openVacationDetail(vacDetailEmpId); loadVacations(); },
+  });
+});
+
 /* ---------- FAB + refresco (segun tab activo) ---------- */
 function updateFab() {
   const fab = $("#fab");
@@ -736,10 +1178,12 @@ $("#btnRefresh").addEventListener("click", () => {
     tabs: [
       {id: "quincenas", label: "Quincenas", icon: "🗓️", go: () => { showListView(); setActiveTab("quincenas"); loadPeriods(); }},
       {id: "empleados", label: "Empleados", icon: "👥", go: () => { showListView(); setActiveTab("empleados"); }},
+      {id: "vacaciones", label: "Vacaciones", icon: "🏖️", go: () => { showListView(); setActiveTab("vacaciones"); }},
       {id: "ajustes", label: "Ajustes", icon: "⚙️", go: () => { showListView(); setActiveTab("ajustes"); }},
     ],
     onTab: (id) => {
       if (id === "empleados") loadEmployees();
+      if (id === "vacaciones") loadVacations();
       if (id === "ajustes") { loadHolidays(); loadSettingsIntoNomina(); }
       updateFab();
     },
@@ -750,4 +1194,5 @@ $("#btnRefresh").addEventListener("click", () => {
   if (accion === "nueva-quincena") setTimeout(() => { showListView(); setActiveTab("quincenas"); openPeriodSheet(); }, 350);
   else if (accion === "nuevo-empleado") setTimeout(() => { showListView(); setActiveTab("empleados"); openEmployeeSheet(); }, 350);
   else if (accion === "quincenas") setTimeout(() => { showListView(); setActiveTab("quincenas"); }, 150);
+  else if (accion === "vacaciones") setTimeout(() => { showListView(); setActiveTab("vacaciones"); }, 150);
 })();

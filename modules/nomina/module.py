@@ -54,6 +54,16 @@ def init_db(conn):
         monto_cents INTEGER NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS pay_holidays (
         id TEXT PRIMARY KEY, fecha TEXT NOT NULL UNIQUE, nombre TEXT NOT NULL DEFAULT '')""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS pay_vacations (
+        id TEXT PRIMARY KEY, empleado_id TEXT NOT NULL REFERENCES pay_employees(id) ON DELETE CASCADE,
+        inicio TEXT NOT NULL DEFAULT '', fin TEXT NOT NULL DEFAULT '',
+        dias REAL NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS pay_vacation_payouts (
+        id TEXT PRIMARY KEY, empleado_id TEXT NOT NULL REFERENCES pay_employees(id) ON DELETE CASCADE,
+        fecha TEXT NOT NULL DEFAULT '', dias REAL NOT NULL DEFAULT 0,
+        monto_cents INTEGER NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     conn.commit()
 
 
@@ -184,6 +194,110 @@ def dashboard(conn, ctx):
     active = conn.execute("SELECT COUNT(*) c FROM pay_employees WHERE estado='activo'").fetchone()["c"]
     return {"badge": pend,
             "sub": ("%d quincena(s) pendiente(s)" % pend) if pend else ("%d empleado(s) activo(s)" % active)}
+
+
+# ---- vacaciones (misma logica que la app original) ----
+def _date_of(iso):
+    if not valid_date(iso):
+        return None
+    y, m, d = (int(x) for x in iso.split("-"))
+    return _date(y, m, d)
+
+
+def vacation_workdays(inicio_iso, fin_iso, holidays):
+    a, b = _date_of(inicio_iso), _date_of(fin_iso)
+    if not a or not b or b < a:
+        return 0.0
+    total = 0.0
+    cur = a
+    while cur <= b:
+        dow = cur.weekday()  # lun=0 ... dom=6
+        iso = cur.isoformat()
+        if dow != 6 and iso not in holidays:
+            total += 0.5 if dow == 5 else 1.0
+        cur = _date.fromordinal(cur.toordinal() + 1)
+    return round(total * 2) / 2
+
+
+def service_years(fecha_ingreso_iso, ref=None):
+    a = _date_of(fecha_ingreso_iso)
+    if not a:
+        return 0
+    t = ref or _date.today()
+    y = t.year - a.year
+    if (t.month, t.day) < (a.month, a.day):
+        y -= 1
+    return max(0, y)
+
+
+def _round_half(x):
+    return round(float(x or 0) * 2) / 2
+
+
+def vacation_assignments(emp, taken_rows, payout_rows, holidays):
+    """FIFO por año de servicio (14 dias/ano): devuelve balances por año."""
+    ing = _date_of(emp["fecha_ingreso"]) if emp else None
+    if not ing:
+        return []
+    years = service_years(emp["fecha_ingreso"])
+    used = 0.0
+    for v in taken_rows:
+        used += vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+    for p in payout_rows:
+        used += _round_half(p["dias"])
+    out = []
+    remaining = used
+    for y in range(years):
+        from datetime import timedelta
+        start = _date(ing.year + y, ing.month, ing.day)
+        end = _date(ing.year + y + 1, ing.month, ing.day) - timedelta(days=1)
+        take = min(14.0, remaining)
+        remaining -= take
+        out.append({"year": y + 1, "accrued": 14.0, "taken": _round_half(take),
+                    "balance": _round_half(14.0 - take), "start": start.isoformat(), "end": end.isoformat()})
+    return out
+
+
+def vacation_balance(conn, ctx, emp):
+    holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+    taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio", (emp["id"],)).fetchall()
+    payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha", (emp["id"],)).fetchall()
+    balances = vacation_assignments(emp, taken_rows, payout_rows, holidays)
+    accrued = sum(b["accrued"] for b in balances)
+    taken = sum((vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])) for v in taken_rows)
+    paid = sum(_round_half(p["dias"]) for p in payout_rows)
+    balance = sum(b["balance"] for b in balances)
+    return {"years": len(balances), "accrued": accrued, "taken": _round_half(taken),
+            "paid": _round_half(paid), "balance": _round_half(balance), "year_balances": balances}
+
+
+def vacation_status(inicio_iso, fin_iso, dias):
+    ini = _date_of(inicio_iso)
+    if not ini:
+        return {"key": "tomada", "label": "Tomada", "color": "#6B6B70"}
+    if fin_iso and valid_date(fin_iso):
+        fin = _date_of(fin_iso)
+    else:
+        from datetime import timedelta
+        fin = ini + timedelta(days=max(1, int(float(dias or 1))) - 1)
+    today = _date.today()
+    if today < ini:
+        return {"key": "planificada", "label": "Planificada", "color": "#0A84FF"}
+    if ini <= today <= fin:
+        return {"key": "en-curso", "label": "En curso", "color": "#FF9500"}
+    return {"key": "tomada", "label": "Tomada", "color": "#27864A"}
+
+
+def public_vacation(row):
+    return {"id": row["id"], "empleado_id": row["empleado_id"], "inicio": row["inicio"],
+            "fin": row["fin"], "dias": row["dias"], "nota": row["nota"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+
+def public_payout(row):
+    return {"id": row["id"], "empleado_id": row["empleado_id"], "fecha": row["fecha"],
+            "dias": row["dias"], "monto_cents": row["monto_cents"], "monto": money(row["monto_cents"]),
+            "nota": row["nota"], "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
 
 # ---- rutas ----
@@ -404,13 +518,19 @@ def post_entry(h, m, q):
         if not valid_date(fecha):
             return h.json({"error": "fecha invalida"}, 400)
 
+        existing = conn.execute("SELECT * FROM pay_entries WHERE period_id=? AND empleado_id=? AND fecha=?",
+                                (per["id"], emp_id, fecha)).fetchone()
+
         def hrs(k):
+            if k not in data and existing:
+                return existing[k] or 0.0
             try:
                 return max(0.0, float(data.get(k) or 0))
             except (TypeError, ValueError):
                 return 0.0
         vals = (hrs("extra35"), hrs("extra100"), hrs("noct"), hrs("aus_horas"),
-                1 if data.get("aus_pagadas") else 0, clean_str(data.get("nota"), 200))
+                (1 if data.get("aus_pagadas") else 0) if ("aus_pagadas" in data or not existing) else existing["aus_pagadas"],
+                clean_str(data.get("nota", existing["nota"] if existing else ""), 200))
         ts = now_iso()
         cur = conn.execute("""UPDATE pay_entries SET extra35=?, extra100=?, noct=?, aus_horas=?, aus_pagadas=?, nota=?, updated_at=?
             WHERE period_id=? AND empleado_id=? AND fecha=?""",
@@ -642,6 +762,209 @@ def get_period_bhd(h, m, q):
         conn.close()
 
 
+def get_vacation_balances(h, m, q):
+    if not h.require_auth():
+        return
+    show_inactive = (q.get("show_inactive") or ["0"])[0] in ("1", "true")
+    emp_filter = (q.get("empleado_id") or [""])[0]
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        emps = conn.execute("SELECT * FROM pay_employees ORDER BY nombre").fetchall()
+        out = []
+        for e in emps:
+            if emp_filter and e["id"] != emp_filter:
+                continue
+            if not show_inactive and e["estado"] == "inactivo":
+                continue
+            b = vacation_balance(conn, ctx, e)
+            out.append({"empleado": public_employee(e), "years": b["years"], "accrued": b["accrued"],
+                        "taken": b["taken"], "paid": b["paid"], "balance": b["balance"]})
+        h.json({"balances": out})
+    finally:
+        conn.close()
+
+
+def get_vacation_detail(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (m.group(1),)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 404)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        b = vacation_balance(conn, ctx, emp)
+        vacs = []
+        for v in conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio", (emp["id"],)).fetchall():
+            item = public_vacation(v)
+            item["dias_taken"] = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+            item["status"] = vacation_status(v["inicio"], v["fin"], v["dias"])
+            vacs.append(item)
+        pays = []
+        for p in conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha", (emp["id"],)).fetchall():
+            item = public_payout(p)
+            item["status"] = vacation_status(p["fecha"], p["fecha"], p["dias"])
+            pays.append(item)
+        h.json({"empleado": public_employee(emp), "balance": b, "vacations": vacs, "payouts": pays})
+    finally:
+        conn.close()
+
+
+def post_vacation(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    inicio = iso_from_any(clean_str(data.get("inicio"), 20))
+    fin = iso_from_any(clean_str(data.get("fin"), 20))
+    if not inicio:
+        return h.json({"error": "Indica la fecha de inicio"}, 400)
+    if fin and fin < inicio:
+        return h.json({"error": "La fecha de fin es anterior al inicio"}, 400)
+    conn = h.db()
+    try:
+        emp_id = clean_str(data.get("empleado_id"), 40)
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 400)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        if fin:
+            dias = vacation_workdays(inicio, fin, holidays)
+            if not dias > 0:
+                return h.json({"error": "El rango no incluye dias laborables"}, 400)
+        else:
+            return h.json({"error": "Indica la fecha de fin"}, 400)
+        vid, ts = new_id("vac_"), now_iso()
+        conn.execute("INSERT INTO pay_vacations (id,empleado_id,inicio,fin,dias,nota,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (vid, emp_id, inicio, fin, dias, clean_str(data.get("nota"), 200), ts, ts))
+        conn.commit()
+        h.json({"vacation": public_vacation(conn.execute("SELECT * FROM pay_vacations WHERE id=?", (vid,)).fetchone())}, 201)
+    finally:
+        conn.close()
+
+
+def patch_vacation(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    conn = h.db()
+    try:
+        row = conn.execute("SELECT * FROM pay_vacations WHERE id=?", (m.group(1),)).fetchone()
+        if not row:
+            return h.json({"error": "vacaciones no encontradas"}, 404)
+        inicio = iso_from_any(clean_str(data.get("inicio", row["inicio"]), 20)) or row["inicio"]
+        fin_raw = data.get("fin", row["fin"])
+        fin = iso_from_any(clean_str(fin_raw, 20)) if fin_raw else ""
+        if fin and fin < inicio:
+            return h.json({"error": "La fecha de fin es anterior al inicio"}, 400)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        if fin:
+            dias = vacation_workdays(inicio, fin, holidays)
+            if not dias > 0:
+                return h.json({"error": "El rango no incluye dias laborables"}, 400)
+        else:
+            dias = _round_half(row["dias"])
+        conn.execute("UPDATE pay_vacations SET inicio=?, fin=?, dias=?, nota=?, updated_at=? WHERE id=?",
+                     (inicio, fin, dias, clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
+        conn.commit()
+        h.json({"vacation": public_vacation(conn.execute("SELECT * FROM pay_vacations WHERE id=?", (row["id"],)).fetchone())})
+    finally:
+        conn.close()
+
+
+def delete_vacation(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        conn.execute("DELETE FROM pay_vacations WHERE id=?", (m.group(1),))
+        conn.commit()
+        h.json({"ok": True})
+    finally:
+        conn.close()
+
+
+def post_payout(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    dias = _round_half(data.get("dias"))
+    if not dias > 0:
+        return h.json({"error": "Indica los dias a pagar"}, 400)
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        emp_id = clean_str(data.get("empleado_id"), 40)
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 400)
+        b = vacation_balance(conn, ctx, emp)
+        if dias > b["balance"]:
+            return h.json({"error": "Solo tiene %s dia(s) disponibles" % b["balance"]}, 400)
+        s = pay_settings(conn, ctx)
+        diario_cents = (emp["salario_cents"] / 100) / s["dias_mes"] * 100
+        monto_cents = int(round(dias * diario_cents))
+        fecha = iso_from_any(clean_str(data.get("fecha"), 20)) or now_iso()[:10]
+        pid, ts = new_id("vp_"), now_iso()
+        conn.execute("INSERT INTO pay_vacation_payouts (id,empleado_id,fecha,dias,monto_cents,nota,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (pid, emp_id, fecha, dias, monto_cents, clean_str(data.get("nota"), 200), ts, ts))
+        conn.commit()
+        h.json({"payout": public_payout(conn.execute("SELECT * FROM pay_vacation_payouts WHERE id=?", (pid,)).fetchone())}, 201)
+    finally:
+        conn.close()
+
+
+def patch_payout(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        row = conn.execute("SELECT * FROM pay_vacation_payouts WHERE id=?", (m.group(1),)).fetchone()
+        if not row:
+            return h.json({"error": "pago no encontrado"}, 404)
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (row["empleado_id"],)).fetchone()
+        dias = _round_half(data.get("dias", row["dias"]))
+        if not dias > 0:
+            return h.json({"error": "Indica los dias a pagar"}, 400)
+        b = vacation_balance(conn, ctx, emp)
+        available = _round_half(b["balance"] + _round_half(row["dias"]))
+        if dias > available:
+            return h.json({"error": "Solo tiene %s dia(s) disponibles" % available}, 400)
+        s = pay_settings(conn, ctx)
+        diario_cents = (emp["salario_cents"] / 100) / s["dias_mes"] * 100
+        monto_cents = int(round(dias * diario_cents))
+        fecha = iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"]
+        conn.execute("UPDATE pay_vacation_payouts SET fecha=?, dias=?, monto_cents=?, nota=?, updated_at=? WHERE id=?",
+                     (fecha, dias, monto_cents, clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
+        conn.commit()
+        h.json({"payout": public_payout(conn.execute("SELECT * FROM pay_vacation_payouts WHERE id=?", (row["id"],)).fetchone())})
+    finally:
+        conn.close()
+
+
+def delete_payout(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        conn.execute("DELETE FROM pay_vacation_payouts WHERE id=?", (m.group(1),))
+        conn.commit()
+        h.json({"ok": True})
+    finally:
+        conn.close()
+
+
 ROUTES = [
     ("GET", r"^/api/modules/nomina/employees$", get_employees),
     ("POST", r"^/api/modules/nomina/employees$", post_employee),
@@ -664,6 +987,14 @@ ROUTES = [
     ("GET", r"^/api/modules/nomina/holidays$", get_holidays),
     ("POST", r"^/api/modules/nomina/holidays$", post_holiday),
     ("DELETE", r"^/api/modules/nomina/holidays/([A-Za-z0-9_]+)$", delete_holiday),
+    ("GET", r"^/api/modules/nomina/vacations/balance$", get_vacation_balances),
+    ("GET", r"^/api/modules/nomina/vacations/employees/([A-Za-z0-9_]+)$", get_vacation_detail),
+    ("POST", r"^/api/modules/nomina/vacations$", post_vacation),
+    ("PATCH", r"^/api/modules/nomina/vacations/([A-Za-z0-9_]+)$", patch_vacation),
+    ("DELETE", r"^/api/modules/nomina/vacations/([A-Za-z0-9_]+)$", delete_vacation),
+    ("POST", r"^/api/modules/nomina/vacation-payouts$", post_payout),
+    ("PATCH", r"^/api/modules/nomina/vacation-payouts/([A-Za-z0-9_]+)$", patch_payout),
+    ("DELETE", r"^/api/modules/nomina/vacation-payouts/([A-Za-z0-9_]+)$", delete_payout),
 ]
 
 _CTX = [None]

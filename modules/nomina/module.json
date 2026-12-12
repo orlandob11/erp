@@ -10,6 +10,7 @@
   "shortcuts": [
     {"id": "nueva-quincena", "label": "Nueva quincena", "icon": "🗓️", "url": "/modules/nomina/?accion=nueva-quincena"},
     {"id": "nuevo-empleado", "label": "Nuevo empleado", "icon": "👥", "url": "/modules/nomina/?accion=nuevo-empleado"},
-    {"id": "quincenas", "label": "Ver quincenas", "icon": "🗓️", "url": "/modules/nomina/?accion=quincenas"}
+    {"id": "quincenas", "label": "Ver quincenas", "icon": "🗓️", "url": "/modules/nomina/?accion=quincenas"},
+    {"id": "vacaciones", "label": "Vacaciones", "icon": "🏖️", "url": "/modules/nomina/?accion=vacaciones"}
   ]
 }

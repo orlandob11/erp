@@ -11,11 +11,14 @@ Uso (desde esta carpeta):
     python3 import_existing.py --force      # borra los datos del modulo y reimporta
 
 Si el ERP no tiene usuarios, se copia el usuario de Gastos (con la misma
-clave) para que entres con tus credenciales de siempre. Los modulos 606 y
-Nomina ya no viven en el ERP: cuando se reconstruyan como modulos en
-modules/, tendran su propio importador o su init_db sobre sus tablas.
+clave) para que entres con tus credenciales de siempre.
+
+Con --nomina-vacations importa ademas las vacaciones y los pagos de dias
+desde el snapshot de la app original de Nomina a las tablas del modulo
+de Nomina (requiere que los empleados ya esten en el ERP).
 """
 import argparse
+import json
 import os
 import shutil
 import sqlite3
@@ -167,15 +170,102 @@ def import_gastos(conn, root, dry):
     return stats
 
 
+def _dmy_iso(s):
+    s = str(s or "").strip()
+    m = _re.match(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$", s)
+    return "%s-%s-%s" % (m.group(3), m.group(2).zfill(2), m.group(1).zfill(2)) if m else (s if _re.match(r"^\d{4}-\d{2}-\d{2}$", s) else "")
+
+
+def import_nom_vacations(conn, root):
+    """Copia vacaciones y pago de dias desde el snapshot de la app original
+    de Nomina (solo lectura) a las tablas del modulo de Nomina."""
+    src = ro_conn(os.path.join(root, "nominapp", "nomina.db"))
+    if src is None or not table_exists(src, "snapshots"):
+        print("  Nomina: no se encontro snapshot en ../nominapp/nomina.db, se omite")
+        if src:
+            src.close()
+        return {}
+    row = src.execute("SELECT value FROM snapshots LIMIT 1").fetchone()
+    src.close()
+    if not row:
+        return {}
+    snap = json.loads(row[0])
+    sys.path.insert(0, os.path.join(BASE, "modules", "nomina"))
+    import module as nom_mod
+    nom_mod.init_db(conn)
+    stats = {"vacaciones": 0, "pagos": 0, "omitidos": 0}
+    if count(conn, "pay_vacations") or count(conn, "pay_vacation_payouts"):
+        print("  Nomina: el modulo ya tiene vacaciones; usa --force para reemplazarlas.")
+        return stats
+    emp_by_id, emp_by_ced, emp_by_name = {}, {}, {}
+    for e in conn.execute("SELECT id, cedula, nombre FROM pay_employees").fetchall():
+        emp_by_id[e["id"]] = e["id"]
+        if e["cedula"]:
+            emp_by_ced[e["cedula"]] = e["id"]
+        emp_by_name[e["nombre"].strip().lower()] = e["id"]
+
+    def resolve(old_id):
+        if old_id in emp_by_id:
+            return emp_by_id[old_id]
+        return None
+
+    snap_emps = {e.get("id"): e for e in snap.get("employees") or []}
+    def map_emp(old_id):
+        got = resolve(old_id)
+        if got:
+            return got
+        se = snap_emps.get(old_id) or {}
+        if se.get("cedula") in emp_by_ced:
+            return emp_by_ced[se["cedula"]]
+        return emp_by_name.get(str(se.get("nombre") or "").strip().lower())
+
+    ts = nom_mod.now_iso()
+    for v in snap.get("vacations") or []:
+        eid = map_emp(v.get("empleadoId"))
+        inicio = _dmy_iso(v.get("inicio") or "")
+        if not eid or not inicio:
+            stats["omitidos"] += 1
+            continue
+        conn.execute("INSERT OR IGNORE INTO pay_vacations (id,empleado_id,inicio,fin,dias,nota,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (v.get("id") or nom_mod.new_id("vac_"), eid, inicio, _dmy_iso(v.get("fin") or ""),
+                      float(v.get("dias") or 0), str(v.get("nota") or "")[:200], ts, ts))
+        stats["vacaciones"] += 1
+    for p in snap.get("vacationPayouts") or []:
+        eid = map_emp(p.get("empleadoId"))
+        fecha = _dmy_iso(p.get("fecha") or "")
+        if not eid or not fecha:
+            stats["omitidos"] += 1
+            continue
+        conn.execute("INSERT OR IGNORE INTO pay_vacation_payouts (id,empleado_id,fecha,dias,monto_cents,nota,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (p.get("id") or nom_mod.new_id("vp_"), eid, fecha, float(p.get("dias") or 0),
+                      int(round(float(p.get("monto") or 0) * 100)), str(p.get("nota") or "")[:200], ts, ts))
+        stats["pagos"] += 1
+    return stats
+
+
 def main():
     ap = argparse.ArgumentParser(description="Importa Gastos (modulo) al ERP (solo lectura de origen)")
     ap.add_argument("--root", default=os.path.dirname(BASE), help="carpeta con gastos/")
     ap.add_argument("--dry-run", action="store_true", help="solo mostrar conteos, no escribir")
     ap.add_argument("--force", action="store_true", help="borrar los datos del modulo Gastos y reimportar")
+    ap.add_argument("--nomina-vacations", action="store_true", help="importar vacaciones/pagos desde la app original de Nomina y salir")
     args = ap.parse_args()
 
     conn = server.get_db()
     try:
+        if args.nomina_vacations:
+            sys.path.insert(0, os.path.join(BASE, "modules", "nomina"))
+            import module as _nom
+            _nom.init_db(conn)
+            if args.force:
+                conn.execute("DELETE FROM pay_vacation_payouts")
+                conn.execute("DELETE FROM pay_vacations")
+                conn.commit()
+            print("Importando vacaciones de Nomina (solo lectura del origen)...")
+            s = import_nom_vacations(conn, args.root)
+            print("  Vacaciones Nomina: %s" % s)
+            conn.commit()
+            return 0
         # asegura las tablas del modulo (su init_db es del modulo, no del nucleo)
         sys.path.insert(0, os.path.join(BASE, "modules", "gastos"))
         import module as gastos_mod

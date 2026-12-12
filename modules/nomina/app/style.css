@@ -532,4 +532,20 @@ table.data .total-cell{font-weight:800;color:var(--brand-dark)}
 .cal-day.empty{background:transparent;cursor:default}
 .cal-foot{display:flex;gap:8px;margin-top:10px}
 .cal-foot button{flex:1}
+/* registro diario + vacaciones */
+.day-tag{display:inline-block;font-size:.62rem;font-weight:800;border-radius:6px;padding:1px 6px;background:var(--grey-bg);color:var(--ink-soft)}
+.day-sunday{background:var(--amber-bg);color:var(--amber)}
+.day-holiday{background:var(--red-bg);color:var(--red)}
+.daily-table{width:100%;border-collapse:collapse;font-size:12px}
+.daily-table th{font-size:.68rem;text-transform:uppercase;letter-spacing:.03em;color:var(--ink-soft);text-align:center;padding:6px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.daily-table td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:center}
+.daily-table td.daycell{cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}
+.daily-table tr.day-row-sunday td{background:rgba(245,158,11,.10)}
+.daily-table tr.day-row-holiday td{background:rgba(185,28,28,.08)}
+.daily-table td.daycell input{width:62px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;text-align:center;border:1.5px solid var(--brand);border-radius:8px;padding:4px 2px;background:var(--card);color:var(--ink)}
+.vac-card{display:flex;gap:12px;align-items:flex-start}
+.vac-main{flex:1;min-width:0}
+.vac-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.vac-amount{font-weight:800;color:var(--brand-dark);white-space:nowrap}
+.vac-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 
