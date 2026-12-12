@@ -27,6 +27,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
     radial-gradient(390px 310px at 86% 14%, rgba(15,118,110,.17), transparent 65%)}
 img,svg,video,iframe{max-width:100%}
 .hidden{display:none!important}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 button{font:inherit;cursor:pointer}
 input,select,textarea{font:inherit}
 h2{font-size:1.25rem;margin:.2rem 0 .6rem}

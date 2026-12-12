@@ -43,6 +43,10 @@ async function api(path, opts) {
     if (!res.ok) {
       const err = new Error((data && data.error) || ("Error " + res.status));
       err.status = res.status; err.data = data;
+      if (res.status === 401 && me && path !== "/api/me" && path !== "/api/login" && path !== "/api/setup") {
+        toast("Tu sesión expiró. Vuelve a entrar.");
+        setTimeout(() => location.reload(), 700);
+      }
       throw err;
     }
     return data;
@@ -480,7 +484,7 @@ async function loadUsers() {
     });
   }));
   box.querySelectorAll("[data-user-pass]").forEach((b) => b.addEventListener("click", async () => {
-    const pw = await promptDialog({title: "Restablecer clave", label: "Nueva clave temporal (mínimo 6 caracteres)", password: true, confirmText: "Guardar clave"});
+    const pw = await promptDialog({title: "Restablecer clave", label: "Nueva clave temporal (mínimo 8 caracteres)", password: true, confirmText: "Guardar clave"});
     if (!pw) return;
     try { await api("/api/users/" + b.dataset.userPass + "/password", {method: "POST", body: {password: pw}}); toast("Clave restablecida."); }
     catch (err) { toast(err.message, true); }
@@ -492,6 +496,69 @@ $("#createUserForm").addEventListener("submit", async (e) => {
     await api("/api/users", {method: "POST", body: {name: $("#nuName").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value}});
     e.target.reset(); toast("Usuario creado."); loadUsers();
   } catch (err) { toast(err.message, true); }
+});
+
+/* ---------- palette de comandos (Ctrl/Cmd+K) ---------- */
+function openCommandPalette() {
+  if (!me) return;
+  const items = [];
+  Object.values(homeModulesById).forEach((m) => {
+    if (pendingModules.has(m.id)) return;
+    items.push({label: m.name, kind: "Módulo", go: () => { location.href = m.url; }});
+    (m.shortcuts || []).forEach((s) => items.push({label: m.name + ": " + s.label, kind: "Atajo", go: () => { location.href = s.url; }}));
+  });
+  items.push({label: "Cuenta", kind: "Núcleo", go: () => showView("cuenta")});
+  _dialog(
+    "<h3>Ir a…</h3><label>Buscar módulo o acción<input data-pal-input placeholder='Escribe para filtrar…' autocomplete='off'></label><div data-pal-list></div>",
+    (dlg, close) => {
+      const input = dlg.querySelector("[data-pal-input]");
+      const list = dlg.querySelector("[data-pal-list]");
+      let filtered = items;
+      const render = () => {
+        list.innerHTML = filtered.length ? filtered.map((it, i) =>
+          '<button type="button" class="pal-item' + (i === 0 ? " sel" : "") + '" data-pal="' + i + '">' + esc(it.label) + '<span class="pal-kind">' + esc(it.kind) + "</span></button>").join("")
+          : '<p class="hint">Sin resultados.</p>';
+        list.querySelectorAll("[data-pal]").forEach((b) => b.addEventListener("click", () => { const it = filtered[+b.dataset.pal]; close(null); if (it) it.go(); }));
+      };
+      input.addEventListener("input", () => {
+        const f = input.value.trim().toLowerCase();
+        filtered = items.filter((it) => it.label.toLowerCase().includes(f));
+        render();
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && filtered[0]) { const it = filtered[0]; close(null); it.go(); }
+      });
+      render();
+      setTimeout(() => { try { input.focus(); } catch (e) {} }, 60);
+    });
+}
+$("#btnPalette").addEventListener("click", openCommandPalette);
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCommandPalette(); }
+});
+
+/* ---------- sin conexion ---------- */
+function updateOfflineBar() {
+  const bar = $("#offlineBar");
+  if (bar) bar.classList.toggle("hidden", navigator.onLine !== false);
+}
+window.addEventListener("online", updateOfflineBar);
+window.addEventListener("offline", updateOfflineBar);
+updateOfflineBar();
+
+/* ---------- instalar PWA (cuando el navegador lo ofrece) ---------- */
+let deferredInstall = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstall = e;
+  $("#btnInstall").classList.remove("hidden");
+});
+$("#btnInstall").addEventListener("click", async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  try { await deferredInstall.userChoice; } catch (e) {}
+  deferredInstall = null;
+  $("#btnInstall").classList.add("hidden");
 });
 
 init().catch((e) => { $("#authView").classList.remove("hidden"); console.error(e); });

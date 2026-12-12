@@ -1,0 +1,20 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sintaxis Python
+        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/_template/module.py
+      - name: Sintaxis JavaScript
+        run: |
+          node --check app/script.js
+          node --check modules/gastos/app/script.js
+          node --check modules/nomina/app/script.js
+          node --check modules/_template/app/script.js
+      - name: Smoke test
+        run: python tests/smoke.py

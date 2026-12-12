@@ -512,6 +512,19 @@ button.sum-card{cursor:pointer}
 @keyframes dialogIn{from{transform:translateY(14px) scale(.97);opacity:0}to{transform:translateY(0) scale(1);opacity:1}}
 @media(prefers-reduced-motion:reduce){.dialog-backdrop,.dialog{animation:none}}
 @media(prefers-color-scheme:dark){.dialog{background:rgba(26,34,32,.94)}}
+/* skeleton del Home + foco visible global */
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.skel{background:linear-gradient(100deg,var(--grey-bg) 40%,rgba(255,255,255,.65) 50%,var(--grey-bg) 60%);
+  background-size:200% 100%;animation:skelShimmer 1.3s ease-in-out infinite;border-radius:16px}
+.skel-icon{width:62px;height:62px;border-radius:16px;margin:0 auto}
+.skel-label{width:54px;height:12px;border-radius:6px;margin:2px auto 0}
+@keyframes skelShimmer{from{background-position:180% 0}to{background-position:-20% 0}}
+@media(prefers-reduced-motion:reduce){.skel{animation:none}}
+/* palette de comandos (Ctrl+K) */
+.pal-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:none;
+  border-radius:12px;padding:10px 12px;color:var(--ink);font-weight:600;min-height:44px}
+.pal-item:active,.pal-item.sel{background:var(--brand-soft)}
+.pal-kind{margin-left:auto;font-size:.72rem;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.04em}
 
 /* menu de atajos (long-press en los iconos del Home) */
 .app-tile.longpressing .app-icon{transform:scale(.88);box-shadow:0 0 0 3px rgba(15,118,110,.45),0 6px 16px rgba(16,40,36,.18)}

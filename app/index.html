@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
-<link rel="stylesheet" href="/app/style.css?v=13">
+<link rel="stylesheet" href="/app/style.css?v=14">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -29,7 +29,7 @@
       <h2>Crea tu cuenta</h2>
       <label>Tu nombre<input id="setupName" required maxlength="80" placeholder="Ej.: María Pérez" autocomplete="name"></label>
       <label>Usuario<input id="setupUser" required maxlength="30" placeholder="ej.: maria" autocomplete="username"></label>
-      <label>Clave<input id="setupPass" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="new-password"></label>
+      <label>Clave<input id="setupPass" type="password" required minlength="8" placeholder="Mínimo 6 caracteres" autocomplete="new-password"></label>
       <label>Empresa (opcional)<input id="setupCompany" maxlength="80" placeholder="Nombre de tu empresa" autocomplete="organization"></label>
       <p class="form-err hidden" id="setupErr"></p>
       <button class="btn-primary btn-big" type="submit">Crear cuenta y empezar</button>
@@ -56,16 +56,23 @@
     </div>
     <span class="mod-title-text hidden" id="modTitle">Cuenta</span>
     <span class="spacer"></span>
+    <button id="btnInstall" class="icon-btn hidden" title="Instalar app" aria-label="Instalar app">⬇</button>
+    <button id="btnPalette" class="icon-btn" title="Buscar módulo o acción (Ctrl+K)" aria-label="Buscar (Ctrl+K)">⌘</button>
     <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
     <button id="btnAvatar" class="avatar" title="Mi cuenta" aria-label="Mi cuenta">?</button>
   </header>
 
   <main class="wrap">
+    <div id="offlineBar" class="offline-bar hidden"><span>📴 Sin conexión — los módulos necesitan red en este momento.</span></div>
     <!-- ===== INICIO (Home screen: lo descubre el nucleo desde modules/) ===== -->
     <section id="view-inicio">
       <h2 id="dashTitle">Inicio</h2>
       <p class="hint" id="dashSub">Toca un icono para abrir el módulo.</p>
-      <div class="app-grid" id="appGrid"></div>
+      <div class="app-grid" id="appGrid">
+        <div class="app-tile" aria-hidden="true"><div class="skel skel-icon"></div><div class="skel skel-label"></div></div>
+        <div class="app-tile" aria-hidden="true"><div class="skel skel-icon"></div><div class="skel skel-label"></div></div>
+        <div class="app-tile" aria-hidden="true"><div class="skel skel-icon"></div><div class="skel skel-label"></div></div>
+      </div>
       <div class="card">
         <h3>Cómo funciona</h3>
         <p class="hint">El núcleo descubre los módulos instalados en la carpeta <code>modules/</code> (cada uno con su manifiesto, su código y su página) y los muestra aquí como iconos. Desde cualquier módulo, el botón <strong>Inicio</strong> arriba a la izquierda te devuelve a esta pantalla. Tus apps originales siguen funcionando igual en sus puertos; este ERP es independiente.</p>
@@ -104,8 +111,8 @@
         <h3>Cambiar mi clave</h3>
         <form id="changePassForm">
           <label>Clave actual<input id="cpCurrent" type="password" required autocomplete="current-password"></label>
-          <label>Nueva clave<input id="cpNew" type="password" required minlength="6" autocomplete="new-password"></label>
-          <label>Confirma la nueva clave<input id="cpConfirm" type="password" required minlength="6" autocomplete="new-password"></label>
+          <label>Nueva clave<input id="cpNew" type="password" required minlength="8" autocomplete="new-password"></label>
+          <label>Confirma la nueva clave<input id="cpConfirm" type="password" required minlength="8" autocomplete="new-password"></label>
           <p class="form-err hidden" id="cpErr"></p>
           <button class="btn-ghost" type="submit">Cambiar clave</button>
         </form>
@@ -118,7 +125,7 @@
           <h4>Nuevo usuario</h4>
           <label>Nombre<input id="nuName" required maxlength="80" autocomplete="off"></label>
           <label>Usuario<input id="nuUser" required maxlength="30" placeholder="mín. 3 caracteres" autocomplete="off"></label>
-          <label>Clave temporal<input id="nuPass" type="password" required minlength="6" autocomplete="new-password"></label>
+          <label>Clave temporal<input id="nuPass" type="password" required minlength="8" autocomplete="new-password"></label>
           <label>Rol<select id="nuRole">
             <option value="member">Miembro — usa los módulos instalados</option>
             <option value="admin">Administrador — además gestiona usuarios y módulos</option>
@@ -134,6 +141,6 @@
 <div id="shortcutMenu" class="shortcut-menu hidden" role="menu" aria-label="Atajos del módulo"></div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app/script.js?v=14"></script>
+<script src="/app/script.js?v=15"></script>
 </body>
 </html>

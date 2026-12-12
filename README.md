@@ -101,6 +101,29 @@ Gastos del ERP y reimporta (conserva los usuarios del ERP).
 | * | `/api/modules/gastos/*` — rutas del módulo Gastos (ver su `module.py`) |
 | GET | `/` (Home) · `/modules/<id>/` (página de cada módulo) |
 
+## Core: seguridad y operación
+
+- **Sesiones:** cookie HttpOnly + SameSite=Lax (Secure con `COOKIE_SECURE=1`
+  detrás de HTTPS), sliding 30 días, claves PBKDF2 (200k) con mínimo de 8
+  caracteres y throttle de login (10 fallos/10 min por IP+usuario).
+- **Headers:** CSP, `nosniff`, anti-frame, referrer estricto, permisos
+  mínimos (cámara solo propia) en toda respuesta; anti-CSRF por chequeo de
+  `Origin` en mutaciones. Scripts externos de CDN permitidos están
+  enumerados en la CSP del núcleo (`ERP_CSP_EXTRA` para ampliarla).
+- **Robustez:** keep-alive HTTP/1.1, timeout de socket 30 s, `busy_timeout`
+  SQLite, envoltorio anti-crash por ruta (un error devuelve 500 JSON, no
+  corta la conexión), setup atómico y healthcheck de Docker
+  (`/api/health` cada 30 s). Log de acceso con `ERP_LOG=1`.
+- **UX:** palette `Ctrl/Cmd+K` (módulos y atajos), banner sin conexión,
+  skeleton en el Home, foco visible global, botón de instalación PWA
+  cuando el navegador lo ofrece, y retorno al login si la sesión expira.
+- **Pruebas:** `python3 tests/smoke.py` levanta el sistema en un temporal
+  y verifica núcleo y módulos; CI en `.github/workflows/ci.yml`.
+- **Modelo de confianza:** los módulos son código del propio servidor
+  (se cargan con `importlib`): instalar un módulo = confiar en su código,
+  igual que un plugin de WordPress. El aislamiento real es de datos
+  (prefijos de tablas), rutas (`/api/modules/<id>/`) y activación.
+
 ## Notas
 
 - Sirve por HTTP en tu red local/VPN. Detrás de un reverse proxy con

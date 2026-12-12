@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Smoke test del ERP: copia el arbol a un temporal, levanta el servidor
+en un puerto libre y verifica lo esencial del nucleo y los modulos.
+
+Uso:  python3 tests/smoke.py
+Sale con codigo 0 si todo pasa.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 18099
+BASE = "http://127.0.0.1:%d" % PORT
+cookies = {}
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else " :: " + str(extra)[:300]))
+    if not cond:
+        fails.append(name)
+
+
+def req(method, path, body=None, raw=False, headers=None):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(BASE + path, data=data, method=method)
+    if data:
+        r.add_header("Content-Type", "application/json")
+    if cookies:
+        r.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in cookies.items()))
+    for k, v in (headers or {}).items():
+        r.add_header(k, v)
+    try:
+        with urllib.request.urlopen(r) as resp:
+            txt = resp.read().decode("utf-8", "replace")
+            for h in resp.headers.get_all("Set-Cookie") or []:
+                kv = h.split(";")[0]
+                if "=" in kv:
+                    k, v = kv.split("=", 1)
+                    cookies[k.strip()] = v.strip()
+            return resp.status, resp.headers, (txt if raw else json.loads(txt or "{}"))
+    except urllib.error.HTTPError as e:
+        txt = e.read().decode("utf-8", "replace")
+        try:
+            j = json.loads(txt)
+        except Exception:
+            j = txt
+        return e.code, e.headers, j
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="erp-smoke-")
+    work = os.path.join(tmp, "erp")
+    shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(
+        ".git", "erp.db*", "uploads", "__pycache__", "*.pyc"))
+    env = dict(os.environ, PORT=str(PORT))
+    proc = subprocess.Popen([sys.executable, "server.py"], cwd=work, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        for _ in range(60):
+            try:
+                s, hdrs, j = req("GET", "/api/health")
+                if s == 200:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.15)
+        else:
+            check("arranque", False, "sin respuesta en /api/health")
+            return 1
+        check("health + headers de seguridad", s == 200 and "Content-Security-Policy" in hdrs and hdrs.get("X-Content-Type-Options") == "nosniff", dict(hdrs))
+        check("modulos descubiertos", sorted(j.get("modules") or []) == ["gastos", "nomina"], j)
+
+        s, _, j = req("POST", "/api/login", {"username": "x", "password": "claveincorrecta"}, headers={"Origin": "https://evil.example"})
+        check("anti-CSRF: Origin externo bloqueado", s == 403, (s, j))
+
+        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin", "password": "corta"})
+        check("clave corta rechazada (min 8)", s == 400, (s, j))
+        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin", "password": "admin12345", "company": "Smoke SRL"})
+        check("setup admin", s == 201, (s, j))
+        s, _, j = req("POST", "/api/setup", {"name": "Otro", "username": "otro", "password": "admin12345"})
+        check("setup repetido 409", s == 409, (s, j))
+
+        s, _, j = req("GET", "/api/dashboard")
+        check("dashboard con modulos", sorted(m["id"] for m in j["modules"]) == ["gastos", "nomina"], j)
+
+        # Gastos: flujo minimo + PDF
+        s, _, e = req("POST", "/api/modules/gastos/expenses", {"date": "2026-12-02", "description": "Smoke", "amount": 100})
+        exp = e["expense"]["id"]; check("gastos: crear gasto", s == 201, (s, e))
+        s, _, rep = req("POST", "/api/modules/gastos/reports", {"title": "Smoke", "period_start": "2026-12-01", "period_end": "2026-12-31", "expense_ids": [exp]})
+        rid = rep["report"]["id"]; check("gastos: reporte", s == 201, (s, rep))
+        s, _, pdf = req("GET", "/api/modules/gastos/reports/%s/pdf" % rid, raw=True)
+        check("gastos: pdf", s == 200 and pdf.startswith("%PDF"), s)
+
+        # Nomina: empleado + quincena + calculo base
+        s, _, emp = req("POST", "/api/modules/nomina/employees", {"nombre": "Smoke Emp", "salario": 36000, "banco": "BHD", "cuenta": "111"})
+        emp_id = emp["employee"]["id"]; check("nomina: empleado", s == 201, (s, emp))
+        s, _, per = req("POST", "/api/modules/nomina/periods", {"year": 2026, "month": 12, "half": 1})
+        per_id = per["period"]["id"]; check("nomina: quincena", s == 201, (s, per))
+        s, _, det = req("GET", "/api/modules/nomina/periods/" + per_id)
+        line = [l for l in det["lines"] if l["empleado_id"] == emp_id][0]
+        check("nomina: sueldo fijo quincena", line["fijo_cents"] == 1800000, line)
+
+        # Ciclo de vida de un modulo
+        s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": False})
+        check("desactivar modulo", j["module"]["enabled"] is False, j)
+        s, _, j = req("GET", "/api/modules/nomina/employees")
+        check("modulo desactivado responde 404", s == 404, s)
+        s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": True})
+        check("reactivar modulo", j["module"]["enabled"] is True, j)
+
+        print("\nFALLOS:", fails if fails else "ninguno")
+        return 1 if fails else 0
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -51,7 +51,12 @@ async function api(path, opts) {
     });
     let data = null;
     try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
-    if (!res.ok) { const err = new Error((data && data.error) || ("Error " + res.status)); err.status = res.status; err.data = data; throw err; }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Error " + res.status));
+      err.status = res.status; err.data = data;
+      if (res.status === 401 && me && path !== "/api/me") location.href = "/";
+      throw err;
+    }
     return data;
   } finally {
     loadingEnd();

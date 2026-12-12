@@ -28,6 +28,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -67,6 +68,7 @@ def get_db():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
     if _SCHEMA_READY:
         return conn
     with _SCHEMA_LOCK:
@@ -292,9 +294,41 @@ def module_public(m, conn=None):
 class Handler(BaseHTTPRequestHandler):
     server_version = "ERP/1.0"
     protocol_version = "HTTP/1.1"  # keep-alive: el navegador reusa la conexion entre llamadas API
+    timeout = 30  # segundos por socket (anti slow-loris basico)
 
-    def log_message(self, *args):
-        pass
+    def log_message(self, fmt, *args):
+        if os.environ.get("ERP_LOG") == "1":
+            print("%s %s" % (time.strftime("%Y-%m-%dT%H:%M:%S"), fmt % args), flush=True)
+
+    def _security_headers(self):
+        csp = ("default-src 'self'; "
+               "script-src 'self' https://cdn.jsdelivr.net https://unpkg.com https://cdn.sheetjs.com; "
+               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+               "font-src 'self' https://fonts.gstatic.com data:; "
+               "img-src 'self' data: blob: https:; media-src 'self' blob:; "
+               "frame-src 'self' blob:; worker-src 'self'; connect-src 'self'; "
+               "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+        extra = os.environ.get("ERP_CSP_EXTRA", "")
+        if extra:
+            csp += " " + extra
+        return {
+            "Content-Security-Policy": csp,
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "same-origin",
+            "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
+        }
+
+    def _origin_ok(self):
+        """Anti-CSRF: en mutaciones, si el navegador manda Origin debe ser el nuestro."""
+        origin = self.headers.get("Origin", "")
+        if not origin:
+            return True
+        try:
+            host = urlparse(origin).netloc
+        except Exception:
+            return False
+        return bool(host) and host == (self.headers.get("Host") or "")
 
     # ---- helpers para el nucleo y para los modulos ----
     def db(self):
@@ -305,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        for k, v in (headers or {}).items():
+        for k, v in {**self._security_headers(), **(headers or {})}.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -317,6 +351,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in self._security_headers().items():
+            self.send_header(k, v)
         if fname:
             self.send_header("Content-Disposition", 'attachment; filename="%s"' % fname)
         self.end_headers()
@@ -328,6 +364,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
+        for k, v in self._security_headers().items():
+            self.send_header(k, v)
         self.send_header("Cache-Control", "private, max-age=3600")
         self.end_headers()
         self.wfile.write(raw)
@@ -423,12 +461,18 @@ class Handler(BaseHTTPRequestHandler):
         return token
 
     _login_fails = {}
+    _login_lock = threading.Lock()
 
     def _login_blocked(self, key):
         now = time.time()
-        hits = [t for t in self._login_fails.get(key, []) if now - t < 600]
-        self._login_fails[key] = hits
-        return len(hits) >= 10
+        with self._login_lock:
+            hits = [t for t in self._login_fails.get(key, []) if now - t < 600]
+            self._login_fails[key] = hits
+            return len(hits) >= 10
+
+    def _login_fail(self, key):
+        with self._login_lock:
+            self._login_fails.setdefault(key, []).append(time.time())
 
     # ---- despacho a modulos ----
     def _dispatch_module(self, method, path, query):
@@ -467,6 +511,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
         self.send_header("Content-Length", str(len(raw)))
+        for k, v in self._security_headers().items():
+            self.send_header(k, v)
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(raw)
@@ -484,8 +530,35 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._serve_static_file(os.path.join(m["app_dir"], fname))
 
-    # ---------- GET ----------
+    # ---------- envoltorios: anti-crash + chequeo de Origin en mutaciones ----------
+    def _guarded(self, fn, mutating=False):
+        if mutating and not self._origin_ok():
+            return self.json({"error": "origen no permitido"}, 403)
+        try:
+            fn()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            traceback.print_exc()
+            try:
+                self.json({"error": "error interno"}, 500)
+            except Exception:
+                pass
+
     def do_GET(self):
+        self._guarded(self._do_GET)
+
+    def do_POST(self):
+        self._guarded(self._do_POST, mutating=True)
+
+    def do_PATCH(self):
+        self._guarded(self._do_PATCH, mutating=True)
+
+    def do_DELETE(self):
+        self._guarded(self._do_DELETE, mutating=True)
+
+    # ---------- GET ----------
+    def _do_GET(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
 
@@ -605,7 +678,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"error": "no encontrado"}, 404)
 
     # ---------- POST ----------
-    def do_POST(self):
+    def _do_POST(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
 
@@ -616,11 +689,13 @@ class Handler(BaseHTTPRequestHandler):
             name = clean_str(data.get("name"), 80)
             username = clean_str(data.get("username"), 30).lower()
             password = str(data.get("password") or "")
-            if not name or not USERNAME_RE.match(username) or len(password) < 6:
-                return self.json({"error": "datos invalidos: nombre, usuario (min. 3) y clave (min. 6)"}, 400)
+            if not name or not USERNAME_RE.match(username) or len(password) < 8:
+                return self.json({"error": "datos invalidos: nombre, usuario (min. 3) y clave (min. 8)"}, 400)
             conn = get_db()
             try:
+                conn.execute("BEGIN IMMEDIATE")  # atomico: dos setups simultaneos no crean dos admins
                 if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] > 0:
+                    conn.rollback()
                     return self.json({"error": "la cuenta ya esta configurada"}, 409)
                 uid = new_id("u_")
                 conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at) VALUES (?,?,?,?,?,1,?)",
@@ -648,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
                 if not row or not row["active"] or not check_pw(password, row["pw"]):
-                    self._login_fails.setdefault(key, []).append(time.time())
+                    self._login_fail(key)
                     return self.json({"error": "usuario o clave incorrectos"}, 401)
                 token = self._new_session(row["id"])
                 self.json({"user": public_user(row)}, 200, self._session_cookie(token, SESSION_DAYS * 86400))
@@ -674,8 +749,8 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             new_pw = str(data.get("password") or data.get("new_password") or "")
-            if len(new_pw) < 6:
-                return self.json({"error": "la clave nueva debe tener al menos 6 caracteres"}, 400)
+            if len(new_pw) < 8:
+                return self.json({"error": "la clave nueva debe tener al menos 8 caracteres"}, 400)
             conn = get_db()
             try:
                 row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
@@ -716,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
             username = clean_str(data.get("username"), 30).lower()
             password = str(data.get("password") or "")
             role = data.get("role") if data.get("role") in ("admin", "member") else "member"
-            if not name or not USERNAME_RE.match(username) or len(password) < 6:
+            if not name or not USERNAME_RE.match(username) or len(password) < 8:
                 return self.json({"error": "datos invalidos"}, 400)
             conn = get_db()
             try:
@@ -739,8 +814,8 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             pw = str(data.get("password") or "")
-            if len(pw) < 6:
-                return self.json({"error": "clave minimo 6 caracteres"}, 400)
+            if len(pw) < 8:
+                return self.json({"error": "clave minimo 8 caracteres"}, 400)
             conn = get_db()
             try:
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(pw), m.group(1)))
@@ -807,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"error": "no encontrado"}, 404)
 
     # ---------- PATCH ----------
-    def do_PATCH(self):
+    def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
         m = re.match(r"^/api/users/([A-Za-z0-9_]+)$", path)
@@ -842,7 +917,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"error": "no encontrado"}, 404)
 
     # ---------- DELETE ----------
-    def do_DELETE(self):
+    def _do_DELETE(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
         if path == "/api/company-logo":
