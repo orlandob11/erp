@@ -24,13 +24,15 @@ function fmtDate(iso, withYear) {
    - Barra superior indeterminada en cada llamada a la API.
    - Overlay con spinner si la llamada tarda mas de 350 ms. */
 let _apiInFlight = 0, _loaderTimer = null;
-function loadingStart() {
+function loadingStart(quiet) {
+  if (quiet) return;
   _apiInFlight++;
   const bar = $("#loadingBar"); if (bar) bar.classList.remove("hidden");
   clearTimeout(_loaderTimer);
   _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 350);
 }
-function loadingEnd() {
+function loadingEnd(quiet) {
+  if (quiet) return;
   _apiInFlight = Math.max(0, _apiInFlight - 1);
   if (_apiInFlight > 0) return;
   clearTimeout(_loaderTimer);
@@ -41,7 +43,7 @@ function loadingEnd() {
 /* ---------- api (con indicadores) ---------- */
 async function api(path, opts) {
   opts = opts || {};
-  loadingStart();
+  loadingStart(opts.quiet);
   try {
     const res = await fetch(path, {
       method: opts.method || "GET",
@@ -59,7 +61,7 @@ async function api(path, opts) {
     }
     return data;
   } finally {
-    loadingEnd();
+    loadingEnd(opts.quiet);
   }
 }
 
@@ -1174,6 +1176,48 @@ $("#btnRefresh").addEventListener("click", () => {
 /* ===== Chat IA global (sheet flotante; este mismo bloque va en el nucleo y en cada modulo) =====
    Requiere en el HTML: #btnAIChatFloat, sheet #aiChatSheet con
    #chatMessages, chips [data-suggest], form #chatForm con #chatInput. */
+/* Render Markdown seguro (subconjunto) para mensajes del asistente: escapa primero. */
+function renderMarkdown(md) {
+  let s = esc(md || "");
+  const codes = [];
+  s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => {
+    codes.push(code);
+    return "\u0001CODE" + (codes.length - 1) + "\u0001";
+  });
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/^#{1,4}\s+(.+)$/gm, "<h4>$1</h4>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  s = s.replace(/(^|[^_\w])_([^_\n]+)_/g, "$1<em>$2</em>");
+  const lines = s.split("\n");
+  let out = "", inUl = false, inOl = false;
+  const closeLists = () => {
+    if (inUl) { out += "</ul>"; inUl = false; }
+    if (inOl) { out += "</ol>"; inOl = false; }
+  };
+  for (const line of lines) {
+    const ul = line.match(/^\s*(?:[-*•])\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ul) {
+      if (inOl) { out += "</ol>"; inOl = false; }
+      if (!inUl) { out += "<ul>"; inUl = true; }
+      out += "<li>" + ul[1] + "</li>";
+    } else if (ol) {
+      if (inUl) { out += "</ul>"; inUl = false; }
+      if (!inOl) { out += "<ol>"; inOl = true; }
+      out += "<li>" + ol[1] + "</li>";
+    } else {
+      closeLists();
+      if (line.trim() === "") out += "";
+      else if (line.indexOf("<h4>") === 0 || line.indexOf("\u0001CODE") >= 0) out += line;
+      else out += "<p>" + line + "</p>";
+    }
+  }
+  closeLists();
+  s = out.replace(/\u0001CODE(\d+)\u0001/g, (m, i) => "<pre><code>" + codes[+i] + "</code></pre>");
+  return s;
+}
 let chatHistory = [];
 try {
   const saved = JSON.parse(localStorage.getItem("erp-ai-chat") || "[]");
@@ -1185,7 +1229,7 @@ function addChatMsg(role, text) {
   const box = $("#chatMessages");
   const div = document.createElement("div");
   div.className = "chat-msg " + role;
-  div.textContent = text;
+  if (role.indexOf("assistant") === 0 && role.indexOf("typing") < 0) div.innerHTML = renderMarkdown(text); else div.textContent = text;
   box.appendChild(div);
   chatScroll();
   return div;
@@ -1217,9 +1261,9 @@ async function sendChat(text) {
   addChatMsg("user", text);
   chatHistory.push({role: "user", content: text});
   saveChat();
-  const typing = addChatMsg("assistant typing", "Pensando…");
+  const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   try {
-    const r = await api("/api/ai/chat", {method: "POST", body: {messages: chatHistory}});
+    const r = await api("/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
     typing.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
@@ -1254,7 +1298,7 @@ function initAIChat() {
       const card = confirmBtn.closest(".chat-pending");
       confirmBtn.disabled = true;
       try {
-        const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}});
+        const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
         const summary = JSON.stringify(r.result).slice(0, 400);
         card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
         chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
@@ -1265,7 +1309,7 @@ function initAIChat() {
       return;
     }
     if (cancelBtn) {
-      try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}}); } catch (err) {}
+      try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}, quiet: true}); } catch (err) {}
       const card = cancelBtn.closest(".chat-pending");
       if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
       chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
