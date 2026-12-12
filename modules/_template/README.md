@@ -11,7 +11,7 @@ Home. Esta carpeta (`_template`) se ignora al descubrir módulos.
 | Pieza | Qué es |
 |---|---|
 | `module.json` | Manifiesto: `id`, `name`, `version`, `description`, `entry` (backend), `app_dir`, `icon` (tu PWA 512), `order`. |
-| `module.py` | Backend: `register(ctx)` → `{"init_db", "routes", "dashboard"}`. Rutas bajo `/api/modules/<id>/`, tablas con tu prefijo en el mismo `erp.db`, archivos propios en tu carpeta (`uploads/`). Ver el docstring de `module.py`. |
+| `module.py` | Backend: `register(ctx)` → `{"init_db", "routes", "dashboard"}`. Rutas bajo `/api/modules/<id>/`, tablas con tu prefijo en la BD de cada empresa (`tenants/<empresa>.db`, creada al activar la empresa; `init_db` corre en cada una), archivos propios en tu carpeta por empresa (`uploads/<empresa>/`, usa `ctx.tenant_id(conn)`). Ver el docstring de `module.py`. |
 | `app/` | Tu página en `/modules/<id>/`, con la sesión del núcleo compartida. |
 
 ## Kit UI reutilizable (`app/style.css` + `app/script.js`)

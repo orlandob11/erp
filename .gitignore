@@ -1,6 +1,7 @@
 erp.db
 erp.db-wal
 erp.db-shm
+tenants/
 uploads/
 __pycache__/
 *.pyc

@@ -6,7 +6,7 @@ del nucleo: recibe un contexto `ctx` (ver register) y usa el handler `h`
 que el nucleo pasa por ruta (h.json, h.body, h.require_auth, h.db...).
 
 Tablas propias: exp_reports, exp_expenses, exp_photos, exp_payments.
-Fotos propias:  modules/gastos/uploads/
+Fotos propias:  modules/gastos/uploads/<empresa>/ (una carpeta por tenant)
 API propia:     /api/modules/gastos/*
 Pagina propia:  /modules/gastos/  (app/)
 """
@@ -117,7 +117,32 @@ def detect_photo(raw):
     return None, None
 
 
-def save_photo(data_url):
+def _tenant_id(conn):
+    try:
+        for r in conn.execute("PRAGMA database_list").fetchall():
+            f = r["file"] or ""
+            if f.endswith(".db") and os.path.basename(os.path.dirname(f)) == "tenants":
+                return os.path.splitext(os.path.basename(f))[0]
+    except Exception:
+        pass
+    return ""
+
+
+def _upload_dir(conn=None):
+    cid = _tenant_id(conn) if conn is not None else ""
+    return os.path.join(UPLOAD_DIR, cid) if cid else UPLOAD_DIR
+
+
+def _photo_path(fname, conn=None):
+    p = os.path.join(_upload_dir(conn), fname)
+    if not os.path.isfile(p) and _tenant_id(conn) == "co_default":
+        legacy = os.path.join(UPLOAD_DIR, fname)
+        if os.path.isfile(legacy):
+            return legacy
+    return p
+
+
+def save_photo(data_url, conn=None):
     m = re.match(r"^data:([^;,]+);base64,(.*)$", str(data_url or ""), re.S)
     if not m:
         raise ValueError("foto invalida")
@@ -131,22 +156,24 @@ def save_photo(data_url):
     ext, mime = detect_photo(raw)
     if not ext or mime != mime_declared:
         raise ValueError("formato de foto no soportado (usa JPG, PNG, WebP o PDF)")
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    updir = _upload_dir(conn)
+    os.makedirs(updir, exist_ok=True)
     fname = secrets.token_hex(16) + ext
-    with open(os.path.join(UPLOAD_DIR, fname), "wb") as f:
+    with open(os.path.join(updir, fname), "wb") as f:
         f.write(raw)
     return fname
 
 
-def delete_photo_file(fname):
+def delete_photo_file(fname, conn=None):
     if fname and PHOTO_FILE_RE.match(fname):
-        try:
-            os.unlink(os.path.join(UPLOAD_DIR, fname))
-        except OSError:
-            pass
+        for p in (_photo_path(fname, conn), os.path.join(_upload_dir(conn), fname)):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
 
 
-def resolve_photos(items, existing):
+def resolve_photos(items, existing, conn=None):
     if not isinstance(items, list):
         raise ValueError("fotos invalidas")
     if len(items) > MAX_PHOTOS_PER_EXPENSE:
@@ -160,12 +187,12 @@ def resolve_photos(items, existing):
                     raise ValueError("una foto indicada no pertenece a este gasto")
                 final.append(fn)
             else:
-                fn = save_photo(it.get("data") if isinstance(it, dict) else it)
+                fn = save_photo(it.get("data") if isinstance(it, dict) else it, conn)
                 written.append(fn)
                 final.append(fn)
     except ValueError:
         for fn in written:
-            delete_photo_file(fn)
+            delete_photo_file(fn, conn)
         raise
     seen, uniq = set(), []
     for fn in final:
@@ -575,11 +602,20 @@ def get_photo(h, m, q):
     if not PHOTO_FILE_RE.match(fname):
         h.json({"error": "foto no encontrada"}, 404)
         return
-    fpath = os.path.join(UPLOAD_DIR, fname)
-    if not os.path.isfile(fpath):
-        h.json({"error": "foto no encontrada"}, 404)
-        return
-    h.serve_photo(fpath, PHOTO_MIME.get(os.path.splitext(fname)[1], "application/octet-stream"))
+    conn = h.db()
+    try:
+        owned = conn.execute("SELECT 1 FROM exp_photos WHERE filename=? UNION SELECT 1 FROM exp_expenses WHERE photo=? LIMIT 1",
+                             (fname, fname)).fetchone()
+        if not owned:
+            h.json({"error": "foto no encontrada"}, 404)
+            return
+        fpath = _photo_path(fname, conn)
+        if not os.path.isfile(fpath):
+            h.json({"error": "foto no encontrada"}, 404)
+            return
+        h.serve_photo(fpath, PHOTO_MIME.get(os.path.splitext(fname)[1], "application/octet-stream"))
+    finally:
+        conn.close()
 
 
 def get_expenses(h, m, q):
@@ -632,7 +668,7 @@ def post_expense(h, m, q):
                 return h.json({"expense": expenses_public(conn, [dup])[0], "deduped": True})
         items = data.get("photos") or data.get("photos_data") or ([data["photo_data"]] if data.get("photo_data") else [])
         try:
-            names = resolve_photos(items, [])
+            names = resolve_photos(items, [], conn)
         except ValueError as e:
             return h.json({"error": str(e)}, 400)
         eid, ts = new_id("e_"), now_iso()
@@ -671,12 +707,12 @@ def patch_expense(h, m, q):
         if "photos" in data or data.get("photos_data") is not None or data.get("photo_data"):
             items = data.get("photos") if "photos" in data else (data.get("photos_data") or [data.get("photo_data")])
             try:
-                names = resolve_photos(items, old)
+                names = resolve_photos(items, old, conn)
             except ValueError as e:
                 return h.json({"error": str(e)}, 400)
             for fn in old:
                 if fn not in names:
-                    delete_photo_file(fn)
+                    delete_photo_file(fn, conn)
             conn.execute("DELETE FROM exp_photos WHERE expense_id=?", (row["id"],))
             conn.executemany("INSERT INTO exp_photos (expense_id,filename,ord) VALUES (?,?,?)",
                              [(row["id"], fn, i) for i, fn in enumerate(names)])
@@ -705,7 +741,7 @@ def delete_expense(h, m, q):
             if rep and rep["status"] == "paid":
                 return h.json({"error": "gasto en reporte pagado"}, 400)
         for fn in expense_photos(conn, row["id"]):
-            delete_photo_file(fn)
+            delete_photo_file(fn, conn)
         rid = row["report_id"]
         conn.execute("DELETE FROM exp_expenses WHERE id=?", (row["id"],))
         if rid:
@@ -847,7 +883,7 @@ def get_report_zip(h, m, q):
                 for fn in expense_photos(conn, e["id"]):
                     if not PHOTO_FILE_RE.match(fn):
                         continue
-                    fpath = os.path.join(UPLOAD_DIR, fn)
+                    fpath = _photo_path(fn, conn)
                     if os.path.isfile(fpath):
                         n += 1
                         z.write(fpath, "fotos/foto_%03d%s" % (n, os.path.splitext(fn)[1].lower()))

@@ -276,10 +276,11 @@ function enterApp(r) {
   $("#mainView").classList.remove("hidden");
   const inicial = (me.name || me.username || "?").trim().charAt(0).toUpperCase();
   $("#btnAvatar").textContent = inicial;
-  $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + "</div><div class='user-meta'>@" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + "</div></div></div>";
+  $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + (me.is_super ? ' <span class="badge badge-paid">plataforma</span>' : "") + "</div><div class='user-meta'>@" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + (company ? " · " + esc(company) : "") + "</div></div></div>";
   $("#companyInput").value = company; $("#currencyInput").value = currency;
   refreshLogoPreview();
   loadUsers().catch(() => {});
+  loadCompanies().catch(() => {});
   loadModulesAdmin().catch(() => {});
   loadAISettings().catch(() => {});
   renderChatHistory();
@@ -496,7 +497,49 @@ async function loadModulesAdmin() {
   }));
 }
 
-/* ================= USUARIOS (solo admin los ve) ================= */
+/* ================= EMPRESAS (solo super-admin de la plataforma) ================= */
+let companiesById = {};
+async function loadCompanies() {
+  if (!me || !me.is_super) return;
+  const r = await api("/api/companies");
+  $("#platformCard").classList.remove("hidden");
+  companiesById = {};
+  (r.companies || []).forEach((c) => { companiesById[c.id] = c; });
+  const box = $("#companyList");
+  box.innerHTML = (r.companies || []).length ? r.companies.map((c) =>
+    '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(c.name) +
+    (c.active ? '<span class="badge badge-paid">activa</span>' : '<span class="badge badge-draft">desactivada</span>') +
+    '</div><div class="user-meta"><code>' + esc(c.slug || c.id) + "</code> · " + (c.users || 0) + " usuario(s) · creada " + esc((c.created_at || "").slice(0, 10)) + "</div></div>" +
+    '<button type="button" class="btn-mini" data-company-toggle="' + esc(c.id) + '">' + (c.active ? "Desactivar" : "Activar") + "</button>" +
+    "</div>").join("")
+    : '<p class="hint">Sin empresas todavía.</p>';
+  box.querySelectorAll("[data-company-toggle]").forEach((b) => b.addEventListener("click", async () => {
+    const c = companiesById[b.dataset.companyToggle];
+    if (!c) return;
+    try {
+      await api("/api/companies/" + c.id, {method: "PATCH", body: {active: !c.active}});
+      toast(c.active ? "Empresa desactivada: sus usuarios ya no pueden entrar." : "Empresa activada.");
+      loadCompanies(); loadUsers().catch(() => {});
+    } catch (err) { toast(err.message, true); }
+  }));
+  const sel = $("#nuCompany");
+  if (sel) {
+    sel.innerHTML = (r.companies || []).map((c) => '<option value="' + esc(c.id) + '">' + esc(c.name) + "</option>").join("");
+    $("#nuCompanyRow").classList.toggle("hidden", !(r.companies || []).length);
+    if (me.company_id && companiesById[me.company_id]) sel.value = me.company_id;
+  }
+}
+$("#createCompanyForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/companies", {method: "POST", body: {name: $("#ncName").value.trim()}});
+    e.target.reset();
+    toast("Empresa creada: " + ((r.company && r.company.name) || ""));
+    loadCompanies();
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ================= USUARIOS (solo admin los ve; acotados a su empresa) ================= */
 async function loadUsers() {
   const r = await api("/api/users");
   $("#usersCard").classList.remove("hidden");
@@ -505,7 +548,7 @@ async function loadUsers() {
   box.innerHTML = users.map((u) => {
     const self = u.id === me.id;
     return '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(u.name) + (self ? ' <span class="badge badge-paid">tú</span>' : "") +
-      '</div><div class="user-meta">@' + esc(u.username) + " · " + (u.role === "admin" ? "Administrador" : "Miembro") + (u.active ? "" : " · desactivado") + "</div></div>" +
+      '</div><div class="user-meta">@' + esc(u.username) + " · " + (u.role === "admin" ? "Administrador" : "Miembro") + (me.is_super && companiesById[u.company_id] ? " · " + esc(companiesById[u.company_id].name) : "") + (u.active ? "" : " · desactivado") + "</div></div>" +
       (self ? "" : '<button type="button" class="btn-mini" data-user-role="' + u.id + '">' + (u.role === "admin" ? "Hacer miembro" : "Hacer admin") + "</button>") +
       (self ? "" : '<button type="button" class="btn-mini" data-user-active="' + u.id + '">' + (u.active ? "Desactivar" : "Activar") + "</button>") +
       (self ? "" : '<button type="button" class="btn-mini danger" data-user-pass="' + u.id + '">Clave</button>') +
@@ -546,7 +589,9 @@ async function loadUsers() {
 $("#createUserForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await api("/api/users", {method: "POST", body: {name: $("#nuName").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value}});
+    const body = {name: $("#nuName").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value};
+    if (me.is_super && $("#nuCompany").value) body.company_id = $("#nuCompany").value;
+    await api("/api/users", {method: "POST", body});
     e.target.reset(); toast("Usuario creado."); loadUsers();
   } catch (err) { toast(err.message, true); }
 });

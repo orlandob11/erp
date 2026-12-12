@@ -85,6 +85,9 @@ def main():
         check("clave corta rechazada (min 8)", s == 400, (s, j))
         s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin", "password": "admin12345", "company": "Smoke SRL"})
         check("setup admin", s == 201, (s, j))
+        check("setup: super de plataforma con empresa", j["user"]["is_super"] is True and bool(j["user"]["company_id"]), j)
+        co1 = j["user"]["company_id"]
+        check("setup: base del tenant creada", os.path.isfile(os.path.join(work, "tenants", co1 + ".db")))
         s, _, j = req("POST", "/api/setup", {"name": "Otro", "username": "otro", "password": "admin12345"})
         check("setup repetido 409", s == 409, (s, j))
 
@@ -123,6 +126,65 @@ def main():
         check("modulo desactivado responde 404", s == 404, s)
         s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": True})
         check("reactivar modulo", j["module"]["enabled"] is True, j)
+
+        # Multitenencia: segunda empresa aislada (BD propia, usuarios y modulos propios)
+        def switch_to(username, password):
+            cookies.clear()
+            s2, _, j2 = req("POST", "/api/login", {"username": username, "password": password})
+            assert s2 == 200, (username, s2, j2)
+            return dict(cookies)
+
+        admin_cookies = dict(cookies)
+        s, _, j = req("POST", "/api/companies", {"name": "Empresa Dos"})
+        check("super crea empresa 2", s == 201 and j["company"]["slug"] == "empresa-dos", (s, j))
+        co2 = j["company"]["id"]
+        check("empresa 2: base del tenant creada", os.path.isfile(os.path.join(work, "tenants", co2 + ".db")))
+        s, _, j = req("POST", "/api/users", {"name": "Admin Dos", "username": "admindos", "password": "admin12345", "role": "admin", "company_id": co2})
+        check("super crea admin en empresa 2", s == 201 and j["user"]["company_id"] == co2, (s, j))
+        s, _, j = req("POST", "/api/users", {"name": "Miembro Uno", "username": "miembro1", "password": "miembro123", "role": "member"})
+        check("admin crea miembro en su empresa", s == 201 and j["user"]["company_id"] == co1, (s, j))
+
+        # Un miembro no toca la plataforma ni la gestion de usuarios
+        switch_to("miembro1", "miembro123")
+        s, _, j = req("GET", "/api/companies")
+        check("miembro: /api/companies 403", s == 403, (s, j))
+        s, _, j = req("GET", "/api/users")
+        check("miembro: /api/users 403", s == 403, (s, j))
+        cookies.clear(); cookies.update(admin_cookies)
+
+        # Aislamiento: la empresa 2 no ve gastos/nomina/empresas de la 1
+        switch_to("admindos", "admin12345")
+        s, _, j = req("GET", "/api/dashboard")
+        check("empresa 2: modulos por defecto activos", sorted(m["id"] for m in j["modules"]) == ["gastos", "nomina"], j)
+        s, _, j = req("GET", "/api/modules/gastos/expenses?scope=all")
+        check("empresa 2: sin gastos de la 1", j["count"] == 0, j)
+        s, _, j = req("GET", "/api/modules/nomina/employees")
+        check("empresa 2: sin empleados de la 1", j["employees"] == [], j)
+        s, _, j = req("POST", "/api/modules/gastos/expenses", {"date": "2026-12-03", "description": "SmokeDos", "amount": 50})
+        check("empresa 2: crea su gasto", s == 201, (s, j))
+        s, _, j = req("GET", "/api/users")
+        check("empresa 2: usuarios solo de su empresa", [u["username"] for u in j["users"]] == ["admindos"], j)
+        cookies.clear(); cookies.update(admin_cookies)
+
+        # Y la empresa 1 no ve lo de la 2; su admin no lista usuarios de la 2
+        s, _, j = req("GET", "/api/users")
+        check("empresa 1 (super): ve todas las empresas", sorted(u["username"] for u in j["users"]) == ["admin", "admindos", "miembro1"], j)
+        s, _, j = req("GET", "/api/search?q=SmokeDos")
+        check("empresa 1: no encuentra el gasto de la 2", not any("SmokeDos" in i["title"] for i in j["items"]), j)
+        s, _, j = req("GET", "/api/search?q=Smoke")
+        check("empresa 1: sigue viendo su gasto", any("Smoke" in i["title"] for i in j["items"]), j)
+
+        # Activacion de modulos por empresa: apagar nomina en la 1 no afecta a la 2
+        s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": False})
+        check("empresa 1: nomina desactivada", j["module"]["enabled"] is False, j)
+        switch_to("admindos", "admin12345")
+        s, _, j = req("GET", "/api/dashboard")
+        check("empresa 2: nomina sigue activa", "nomina" in [m["id"] for m in j["modules"]], j)
+        cookies.clear(); cookies.update(admin_cookies)
+        s, _, j = req("GET", "/api/dashboard")
+        check("empresa 1: nomina fuera del home", "nomina" not in [m["id"] for m in j["modules"]], j)
+        s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": True})
+        check("empresa 1: nomina reactivada", j["module"]["enabled"] is True, j)
 
         print("\nFALLOS:", fails if fails else "ninguno")
         return 1 if fails else 0

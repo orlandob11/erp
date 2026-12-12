@@ -143,6 +143,16 @@
           <button class="btn-ghost" type="submit">Cambiar clave</button>
         </form>
       </div>
+      <div class="card hidden" id="platformCard">
+        <h3>Empresas (plataforma)</h3>
+        <p class="hint">Solo el administrador de la plataforma lo ve. Cada empresa tiene su propia base de datos (ajustes, módulos y datos) y sus usuarios no ven los de otras empresas. Desactivar una empresa bloquea el acceso de sus usuarios.</p>
+        <div id="companyList"></div>
+        <form id="createCompanyForm">
+          <h4>Nueva empresa</h4>
+          <label>Nombre de la empresa<input id="ncName" required maxlength="80" placeholder="Ej.: Comercial Pérez SRL" autocomplete="off"></label>
+          <button class="btn-primary" type="submit">Crear empresa</button>
+        </form>
+      </div>
       <div class="card hidden" id="usersCard">
         <h3>Usuarios con acceso</h3>
         <p class="hint">Quien tenga cuenta entra al ERP y a sus módulos instalados con el mismo login.</p>
@@ -152,6 +162,7 @@
           <label>Nombre<input id="nuName" required maxlength="80" autocomplete="off"></label>
           <label>Usuario<input id="nuUser" required maxlength="30" placeholder="mín. 3 caracteres" autocomplete="off"></label>
           <label>Clave temporal<input id="nuPass" type="password" required minlength="8" autocomplete="new-password"></label>
+          <label id="nuCompanyRow" class="hidden">Empresa<select id="nuCompany"></select></label>
           <label>Rol<select id="nuRole">
             <option value="member">Miembro — usa los módulos instalados</option>
             <option value="admin">Administrador — además gestiona usuarios y módulos</option>
@@ -196,6 +207,6 @@
 </div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app/script.js?v=23"></script>
+<script src="/app/script.js?v=24"></script>
 </body>
 </html>

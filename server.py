@@ -80,13 +80,36 @@ def get_db():
 
 
 def _create_core_schema(conn):
+    # Base central: empresas y cuentas (lo de cada empresa vive en su propia DB)
+    conn.execute("""CREATE TABLE IF NOT EXISTS companies (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL UNIQUE DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
         pw TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member',
-        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)""")
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+        company_id TEXT NOT NULL DEFAULT '', is_super INTEGER NOT NULL DEFAULT 0)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
         created_at TEXT NOT NULL, expires_at REAL NOT NULL)""")
+    # Migracion de bases viejas (una sola empresa): columnas nuevas si faltan
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+    if "company_id" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
+    if "is_super" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN is_super INTEGER NOT NULL DEFAULT 0")
+    conn.commit()
+    return conn
+
+
+TENANTS_DIR = os.path.join(BASE, "tenants")
+_LOCAL = threading.local()
+_TENANT_LOCK = threading.Lock()
+_TENANT_READY = set()
+
+
+def _create_tenant_schema(conn):
+    """Esquema propio de cada empresa: ajustes, modulos instalados e IA."""
     conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute("""CREATE TABLE IF NOT EXISTS installed_modules (
         id TEXT PRIMARY KEY, version TEXT NOT NULL DEFAULT '',
@@ -96,17 +119,140 @@ def _create_core_schema(conn):
         token TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool TEXT NOT NULL,
         args_json TEXT NOT NULL DEFAULT '{}', expires_at REAL NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_chats (
-        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-        messages_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)""")
+        user_id TEXT PRIMARY KEY, messages_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_conversations (
-        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
         title TEXT NOT NULL DEFAULT '', messages_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     for k, v in SETTING_DEFS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)", (k, v))
     conn.commit()
+
+
+def tenant_path(cid):
+    return os.path.join(TENANTS_DIR, cid + ".db")
+
+
+def tenant_db(cid=None):
+    cid = cid or getattr(_LOCAL, "company_id", None)
+    if not cid or not re.match(r"^[A-Za-z0-9_-]+$", str(cid)):
+        raise RuntimeError("sin empresa en contexto")
+    os.makedirs(TENANTS_DIR, exist_ok=True)
+    path = tenant_path(cid)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    if path not in _TENANT_READY:
+        with _TENANT_LOCK:
+            if path not in _TENANT_READY:
+                _create_tenant_schema(conn)
+                _ts = now_iso()
+                for m in REGISTRY.values():
+                    conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
+                        VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at""",
+                                 (m["id"], m.get("version", ""), 1, _ts, _ts))
+                conn.commit()
+                for m in REGISTRY.values():
+                    fn = m.get("init_db")
+                    if callable(fn):
+                        try:
+                            fn(conn)
+                        except Exception as e:
+                            print("ERP: init_db del modulo %s fallo en tenant %s: %s" % (m["id"], cid, e), flush=True)
+                _TENANT_READY.add(path)
     return conn
 
+
+def create_company(core_conn, name, slug_hint=""):
+    import unicodedata
+    base_slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", name or "empresa").encode("ascii", "ignore").decode().lower()).strip("-") or "empresa"
+    slug = (slug_hint or base_slug)[:40]
+    cid = new_id("co_")
+    n = 0
+    while core_conn.execute("SELECT id FROM companies WHERE slug=?", (slug,)).fetchone():
+        n += 1
+        slug = ("%s-%d" % (base_slug, n))[:40]
+    ts = now_iso()
+    core_conn.execute("INSERT INTO companies (id, name, slug, active, created_at) VALUES (?,?,?,?,?)", (cid, clean_str(name, 80), slug, 1, ts))
+    core_conn.commit()
+    tenant_db(cid).close()
+    return cid
+
+
+def migrate_legacy_tenant(core_conn):
+    """Una sola vez: lleva la base monolito anterior a formato multi-empresa.
+
+    Copia cada tabla del tenant (settings, IA y las de cada modulo ya
+    registradas) a tenants/co_default.db, VERIFICA los conteos y solo
+    entonces inserta la empresa, asigna los usuarios y borra las tablas
+    viejas de la base central. Si algo falla no se borra nada y se
+    puede reintentar en el siguiente arranque."""
+    if core_conn.execute("SELECT COUNT(*) c FROM companies").fetchone()["c"] > 0:
+        return
+    if core_conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] == 0:
+        return
+    legacy_company, logo_fname = "", ""
+    main_tables = {r[0] for r in core_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "settings" in main_tables:
+        legacy_company = get_setting(core_conn, "company", "")
+        logo_fname = get_setting(core_conn, "company_logo", "")
+    cid = "co_default"
+    tconn = tenant_db(cid)  # crea el esquema del tenant + tablas de modulos (vacias)
+    tenant_tables = {r[0] for r in tconn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tconn.close()
+    tpath = tenant_path(cid)
+    copy_tables = sorted(t for t in tenant_tables if t in main_tables)
+    core_conn.commit()
+    core_conn.execute("PRAGMA foreign_keys=OFF")  # la copia es completa: el orden alfabetico no debe importar
+    core_conn.execute("ATTACH DATABASE ? AS tenant", (tpath,))
+    try:
+        for t in copy_tables:
+            if t in ("settings", "installed_modules"):
+                core_conn.execute('DELETE FROM tenant."%s"' % t)  # defaults recien creados: manda lo legacy
+            main_cols = [r[1] for r in core_conn.execute('PRAGMA main.table_info("%s")' % t)]
+            tenant_cols = {r[1] for r in core_conn.execute('PRAGMA tenant.table_info("%s")' % t)}
+            cols = [c for c in main_cols if c in tenant_cols]
+            if not cols:
+                continue
+            collist = ",".join('"%s"' % c for c in cols)
+            core_conn.execute('INSERT OR IGNORE INTO tenant."%s" (%s) SELECT %s FROM main."%s"' % (t, collist, collist, t))
+        core_conn.commit()
+        for t in copy_tables:
+            n_main = core_conn.execute('SELECT COUNT(*) FROM main."%s"' % t).fetchone()[0]
+            n_ten = core_conn.execute('SELECT COUNT(*) FROM tenant."%s"' % t).fetchone()[0]
+            if n_main != n_ten:
+                raise RuntimeError("migracion: conteo distinto en %s (origen %d, tenant %d); no se borro nada" % (t, n_main, n_ten))
+    except Exception:
+        core_conn.rollback()
+        raise
+    finally:
+        try:
+            core_conn.rollback()
+        except Exception:
+            pass
+        core_conn.execute("DETACH DATABASE tenant")
+        core_conn.execute("PRAGMA foreign_keys=ON")
+    ts = now_iso()
+    core_conn.execute("INSERT INTO companies (id, name, slug, active, created_at) VALUES (?,?,?,?,?)",
+                      (cid, legacy_company or "Mi empresa", "default", 1, ts))
+    core_conn.execute("UPDATE users SET company_id=? WHERE company_id=''", (cid,))
+    first_admin = core_conn.execute("SELECT id FROM users WHERE role='admin' ORDER BY created_at LIMIT 1").fetchone()
+    if first_admin:
+        core_conn.execute("UPDATE users SET is_super=1 WHERE id=?", (first_admin["id"],))
+    core_conn.commit()
+    if logo_fname and logo_fname == os.path.basename(logo_fname):
+        src = os.path.join(BASE, "uploads", logo_fname)
+        if os.path.isfile(src):
+            import shutil as _sh
+            dst_dir = os.path.join(BASE, "uploads", cid)
+            os.makedirs(dst_dir, exist_ok=True)
+            _sh.copyfile(src, os.path.join(dst_dir, logo_fname))
+    for t in copy_tables:
+        core_conn.execute('DROP TABLE IF EXISTS "%s"' % t)
+    core_conn.commit()
+    print("ERP: migracion multitenant completa (empresa co_default, datos en %s)" % tpath, flush=True)
 
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
@@ -145,8 +291,11 @@ def check_pw(password, stored):
 
 
 def public_user(row):
+    keys = row.keys() if hasattr(row, "keys") else []
     return {"id": row["id"], "name": row["name"], "username": row["username"],
-            "role": row["role"], "active": bool(row["active"])}
+            "role": row["role"], "active": bool(row["active"]),
+            "company_id": row["company_id"] if "company_id" in keys else "",
+            "is_super": bool(row["is_super"]) if "is_super" in keys else False}
 
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.\-]{3,30}$")
@@ -164,12 +313,28 @@ class Ctx:
     def now(self):
         return now_iso()
 
+    def tenant_id(self, conn):
+        """Id de la empresa dueña de esta conexion (del archivo tenants/<id>.db) o ''."""
+        try:
+            for r in conn.execute("PRAGMA database_list").fetchall():
+                f = r["file"] or ""
+                if f.endswith(".db") and os.path.basename(os.path.dirname(f)) == "tenants":
+                    return os.path.splitext(os.path.basename(f))[0]
+        except Exception:
+            pass
+        return ""
+
     def logo_bytes(self, conn):
-        """Bytes JPEG del logo de la empresa (subido en Cuenta) o None."""
+        """Bytes JPEG del logo de ESTA empresa (subido en Cuenta) o None."""
         fname = get_setting(conn, "company_logo", "")
         if not fname or fname != os.path.basename(fname):
             return None
-        path = os.path.join(BASE, "uploads", fname)
+        cid = self.tenant_id(conn)
+        path = os.path.join(BASE, "uploads", cid, fname) if cid else os.path.join(BASE, "uploads", fname)
+        if cid == "co_default" and not os.path.isfile(path):
+            legacy = os.path.join(BASE, "uploads", fname)
+            if os.path.isfile(legacy):
+                path = legacy
         try:
             with open(path, "rb") as fh:
                 return fh.read()
@@ -184,13 +349,24 @@ class Ctx:
         return "data:image/jpeg;base64," + _b64.b64encode(raw).decode("ascii")
 
 
-def module_enabled(module_id):
-    conn = get_db()
+def module_enabled(module_id, conn=None):
+    own = False
+    if conn is None:
+        if not getattr(_LOCAL, "company_id", None):
+            return True  # sin empresa en contexto (health, paginas): cargado = visible
+        try:
+            conn = tenant_db()
+            own = True
+        except Exception:
+            return False
     try:
         row = conn.execute("SELECT enabled FROM installed_modules WHERE id=?", (module_id,)).fetchone()
         return bool(row and row["enabled"])
+    except Exception:
+        return False
     finally:
-        conn.close()
+        if own:
+            conn.close()
 
 
 def discover_modules(conn):
@@ -222,13 +398,6 @@ def discover_modules(conn):
         if not os.path.isfile(entry_path) or not os.path.isdir(app_dir):
             print("ERP: modulo %s sin entry/app_dir valido; se omite" % mid, flush=True)
             continue
-        ts = now_iso()
-        # Instalacion: fila nueva -> activado por defecto. Si ya existia, se
-        # respeta su estado (activado/desactivado por el administrador).
-        conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
-            VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at""",
-                     (mid, clean_str(manifest.get("version"), 20), 1, ts, ts))
-        conn.commit()
         entry_rec = {
             "manifest": manifest, "id": mid, "dir": mdir, "app_dir": app_dir,
             "name": clean_str(manifest.get("name"), 60) or mid,
@@ -245,7 +414,7 @@ def discover_modules(conn):
             spec.loader.exec_module(mod)
             reg = mod.register(Ctx()) or {}
             if callable(reg.get("init_db")):
-                reg["init_db"](conn)
+                entry_rec["init_db"] = reg["init_db"]  # se ejecuta por tenant en tenant_db()
             for method, pattern, func in reg.get("routes") or []:
                 entry_rec["routes"].append((str(method).upper(), re.compile(pattern), func))
             if callable(reg.get("dashboard")):
@@ -274,8 +443,8 @@ def discover_modules(conn):
     conn.commit()
 
 
-def enabled_modules():
-    out = [m for m in REGISTRY.values() if m["loaded"] and module_enabled(m["id"])]
+def enabled_modules(conn=None):
+    out = [m for m in REGISTRY.values() if m["loaded"] and module_enabled(m["id"], conn)]
     return sorted(out, key=lambda m: (m["order"], m["id"]))
 
 
@@ -515,17 +684,28 @@ def _provider_call(cfg, history, tools):
 
 # ---- herramientas (core + las que registra cada modulo) ----
 def _core_tool_resumen(ctx, conn, user, args):
-    tiles = []
-    for m in enabled_modules():
-        tile = {"id": m["id"], "nombre": m["name"]}
-        tiles.append(tile)
-    return {"empresa": get_setting(conn, "company", ""), "modulos_activos": [t["id"] for t in tiles],
-            "usuarios_activos": conn.execute("SELECT COUNT(*) c FROM users WHERE active=1").fetchone()["c"]}
+    mods = [m["id"] for m in enabled_modules(conn)]
+    cdb = get_db()
+    try:
+        if user.get("is_super"):
+            n = cdb.execute("SELECT COUNT(*) c FROM users WHERE active=1").fetchone()["c"]
+        else:
+            n = cdb.execute("SELECT COUNT(*) c FROM users WHERE active=1 AND company_id=?", (user.get("company_id") or "",)).fetchone()["c"]
+    finally:
+        cdb.close()
+    return {"empresa": get_setting(conn, "company", ""), "modulos_activos": mods, "usuarios_activos": n}
 
 
 def _core_tool_usuarios(ctx, conn, user, args):
-    rows = conn.execute("SELECT name, username, role, active FROM users ORDER BY username").fetchall()
-    return {"usuarios": [{"nombre": r["name"], "usuario": r["username"], "rol": r["role"], "activo": bool(r["active"])} for r in rows]}
+    cdb = get_db()
+    try:
+        if user.get("is_super"):
+            rows = cdb.execute("SELECT name, username, role, active, company_id FROM users ORDER BY username").fetchall()
+            return {"usuarios": [{"nombre": r["name"], "usuario": r["username"], "rol": r["role"], "activo": bool(r["active"]), "empresa_id": r["company_id"]} for r in rows]}
+        rows = cdb.execute("SELECT name, username, role, active FROM users WHERE company_id=? ORDER BY username", (user.get("company_id") or "",)).fetchall()
+        return {"usuarios": [{"nombre": r["name"], "usuario": r["username"], "rol": r["role"], "activo": bool(r["active"])} for r in rows]}
+    finally:
+        cdb.close()
 
 
 def _core_tool_modulo(ctx, conn, user, args, enabled):
@@ -557,9 +737,9 @@ CORE_TOOLS = [
 ]
 
 
-def all_tools():
+def all_tools(conn=None):
     out = list(CORE_TOOLS)
-    for m in enabled_modules():
+    for m in enabled_modules(conn):
         out.extend(m.get("tools") or [])
     return out
 
@@ -602,7 +782,7 @@ def _search_items(conn, user, q):
     def wanted(title, sub=""):
         return not ql or ql in str(title).lower() or ql in str(sub).lower()
 
-    for m in enabled_modules():
+    for m in enabled_modules(conn):
         pub = module_public(m, conn)
         if wanted(m["name"], m["description"]):
             items.append({"title": m["name"], "subtitle": "Módulo", "kind": "module", "icon": pub["icon"], "url": m["page"]})
@@ -628,7 +808,7 @@ def _search_items(conn, user, q):
         {"title": "Asistente IA", "subtitle": "Pregúntale al ERP", "kind": "Núcleo", "icon": "sparkles", "action": "open-chat"},
         {"title": "Cuenta", "subtitle": "Usuarios y ajustes", "kind": "Núcleo", "icon": "users", "action": "view-cuenta"},
     ]
-    if user.get("role") == "admin":
+    if user.get("role") == "admin" or user.get("is_super"):
         core_items.append({"title": "Configuración de IA", "subtitle": "Proveedor y API key", "kind": "Núcleo", "icon": "sparkles", "action": "view-cuenta"})
         core_items.append({"title": "Módulos instalados", "subtitle": "Activar o desactivar", "kind": "Núcleo", "icon": "grid", "action": "view-cuenta"})
     for it in core_items:
@@ -638,7 +818,7 @@ def _search_items(conn, user, q):
 
 
 def _exec_tool(tool, user, args):
-    conn = get_db()
+    conn = tenant_db(user.get("company_id") or None)
     try:
         return tool["handler"](Ctx(), conn, user, args or {})
     finally:
@@ -686,7 +866,27 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- helpers para el nucleo y para los modulos ----
     def db(self):
+        """Conexion a la BD de la empresa en contexto (modulos)."""
+        if not getattr(_LOCAL, "company_id", None):
+            self.session_user()
+        return tenant_db()
+
+    def core_db(self):
         return get_db()
+
+    def tenant_conn(self, user=None):
+        """Conexion a la BD de la empresa del usuario en sesion (o de `user`)."""
+        if user is not None:
+            return tenant_db(user.get("company_id") or None)
+        if not getattr(_LOCAL, "company_id", None):
+            self.session_user()
+        return tenant_db()
+
+    def _visible_user(self, admin, row):
+        """Un admin de empresa solo toca usuarios de SU empresa; el super, todos."""
+        if admin.get("is_super"):
+            return True
+        return (row["company_id"] or "") == (admin.get("company_id") or "")
 
     def json(self, obj, status=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -777,7 +977,15 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE sessions SET expires_at=? WHERE token=?",
                          (time.time() + SESSION_DAYS * 86400, token))
             conn.commit()
-            return public_user(urow)
+            user = public_user(urow)
+            cid = user.get("company_id") or ""
+            if cid and not user.get("is_super"):
+                crow = conn.execute("SELECT active FROM companies WHERE id=?", (cid,)).fetchone()
+                if crow and not crow["active"]:
+                    conn.commit()
+                    return None
+            _LOCAL.company_id = cid or None
+            return user
         finally:
             conn.close()
 
@@ -795,8 +1003,17 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_auth()
         if not user:
             return None
-        if user["role"] != "admin":
+        if user["role"] != "admin" and not user.get("is_super"):
             self.json({"error": "solo administradores"}, 403)
+            return None
+        return user
+
+    def require_super(self):
+        user = self.require_auth()
+        if not user:
+            return None
+        if not user.get("is_super"):
+            self.json({"error": "solo el administrador de la plataforma"}, 403)
             return None
         return user
 
@@ -831,6 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- despacho a modulos ----
     def _dispatch_module(self, method, path, query):
         """True si alguna ruta de modulo coincidio (y ya respondio)."""
+        self.session_user()  # peek: fija la empresa en contexto si hay sesion
         for mid, m in REGISTRY.items():
             for rmethod, regex, func in m["routes"]:
                 if rmethod != method:
@@ -841,7 +1059,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not m["loaded"]:
                     self.json({"error": "modulo no disponible"}, 404)
                     return True
-                if not module_enabled(mid):
+                if getattr(_LOCAL, "company_id", None) and not module_enabled(mid):
                     self.json({"error": "modulo desactivado"}, 404)
                     return True
                 try:
@@ -856,7 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _ai_chat(self, data, user):
-        conn = get_db()
+        conn = self.tenant_conn(user)
         try:
             cfg = _ai_config(conn)
             if not cfg["configured"]:
@@ -872,7 +1090,7 @@ class Handler(BaseHTTPRequestHandler):
                     history.append({"role": role, "content": content})
             if not history or history[-1]["role"] != "user":
                 return self.json({"error": "envía al menos un mensaje"}, 400)
-            tools = all_tools()
+            tools = all_tools(conn)
             by_name = {t["name"]: t for t in tools}
             for _step in range(5):
                 try:
@@ -887,7 +1105,7 @@ class Handler(BaseHTTPRequestHandler):
                     tool = by_name.get(call["name"])
                     if tool is None:
                         result = {"error": "herramienta desconocida: " + call["name"]}
-                    elif tool.get("admin") and user["role"] != "admin":
+                    elif tool.get("admin") and user["role"] != "admin" and not user.get("is_super"):
                         result = {"error": "esta accion requiere ser administrador"}
                     elif tool.get("destructive"):
                         pending = (tool, call)
@@ -934,6 +1152,7 @@ class Handler(BaseHTTPRequestHandler):
         self._serve_static_file(os.path.join(BASE, "app", fname))
 
     def _serve_module_page(self, mid, fname):
+        self.session_user()  # peek: fija la empresa en contexto si hay sesion
         m = REGISTRY.get(mid)
         if not m or not m["loaded"] or not module_enabled(mid):
             self.json({"error": "modulo no encontrado o desactivado"}, 404)
@@ -945,6 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- envoltorios: anti-crash + chequeo de Origin en mutaciones ----------
     def _guarded(self, fn, mutating=False):
+        _LOCAL.company_id = None  # cada peticion empieza sin empresa; la fija la sesion
         if mutating and not self._origin_ok():
             return self.json({"error": "origen no permitido"}, 403)
         try:
@@ -991,18 +1211,21 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self.json({"error": "no autenticado"}, 401)
                 return
-            conn = get_db()
-            try:
-                self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
-                           "company": get_setting(conn, "company", ""),
-                           "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
-            finally:
-                conn.close()
+            if user.get("company_id"):
+                conn = self.tenant_conn(user)
+                try:
+                    self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
+                               "company": get_setting(conn, "company", ""),
+                               "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
+                finally:
+                    conn.close()
+            else:
+                self.json({"user": user, "currency": "RD$", "company": "", "logo_url": ""})
             return
         if path == "/api/settings":
             if not self.require_auth():
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 self.json({"currency": get_setting(conn, "currency", "RD$"),
                            "company": get_setting(conn, "company", ""),
@@ -1013,7 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ai/settings":
             if not self.require_auth():
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 self.json(_ai_public_status(conn))
             finally:
@@ -1023,7 +1246,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_auth()
             if not user:
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 cid = _ai_latest_conversation(conn, user["id"])
                 msgs, title = [], ""
@@ -1044,7 +1267,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_auth()
             if not user:
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 _ai_latest_conversation(conn, user["id"])
                 rows = conn.execute("SELECT id, title, messages_json, updated_at FROM ai_conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 50", (user["id"],)).fetchall()
@@ -1064,7 +1287,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_auth()
             if not user:
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 row = conn.execute("SELECT title, messages_json, updated_at FROM ai_conversations WHERE id=? AND user_id=?", (m.group(1), user["id"])).fetchone()
                 if not row:
@@ -1078,9 +1301,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
             return
         if path == "/api/company-logo":
-            if not self.require_auth():
+            user = self.require_auth()
+            if not user:
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 fname = get_setting(conn, "company_logo", "")
             finally:
@@ -1088,7 +1312,12 @@ class Handler(BaseHTTPRequestHandler):
             if not fname or fname != os.path.basename(fname):
                 self.json({"error": "sin logo"}, 404)
                 return
-            fpath = os.path.join(BASE, "uploads", fname)
+            cid = user.get("company_id") or ""
+            fpath = os.path.join(BASE, "uploads", cid, fname) if cid else os.path.join(BASE, "uploads", fname)
+            if not os.path.isfile(fpath) and cid == "co_default":
+                legacy = os.path.join(BASE, "uploads", fname)
+                if os.path.isfile(legacy):
+                    fpath = legacy
             if not os.path.isfile(fpath):
                 self.json({"error": "sin logo"}, 404)
                 return
@@ -1099,7 +1328,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             q = (q.get("q") or [""])[0]
-            conn = get_db()
+            conn = self.db()
             try:
                 self.json({"items": _search_items(conn, user, q), "ai_configured": _ai_config(conn)["configured"]})
             finally:
@@ -1108,7 +1337,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/modules":
             if not self.require_auth():
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 mods = [module_public(m, conn) for m in sorted(REGISTRY.values(), key=lambda x: (x["order"], x["id"]))]
                 self.json({"modules": mods})
@@ -1118,10 +1347,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dashboard":
             if not self.require_auth():
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 tiles = []
-                for m in enabled_modules():
+                for m in enabled_modules(conn):
                     tile = module_public(m, conn)
                     tile["badge"] = 0
                     tile["sub"] = ""
@@ -1139,12 +1368,32 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
-        if path == "/api/users":
-            if not self.require_admin():
+        if path == "/api/companies":
+            if not self.require_super():
                 return
             conn = get_db()
             try:
-                rows = conn.execute("SELECT * FROM users ORDER BY created_at, username").fetchall()
+                rows = conn.execute("""SELECT co.*, COUNT(u.id) AS n_users,
+                    SUM(CASE WHEN u.active=1 THEN 1 ELSE 0 END) AS n_active
+                    FROM companies co LEFT JOIN users u ON u.company_id=co.id
+                    GROUP BY co.id ORDER BY co.created_at, co.name""").fetchall()
+                self.json({"companies": [{"id": r["id"], "name": r["name"], "slug": r["slug"],
+                                           "active": bool(r["active"]), "created_at": r["created_at"],
+                                           "users": r["n_users"] or 0, "active_users": r["n_active"] or 0} for r in rows]})
+            finally:
+                conn.close()
+            return
+        if path == "/api/users":
+            admin = self.require_admin()
+            if not admin:
+                return
+            conn = get_db()
+            try:
+                if admin.get("is_super"):
+                    rows = conn.execute("SELECT * FROM users ORDER BY created_at, username").fetchall()
+                else:
+                    rows = conn.execute("SELECT * FROM users WHERE company_id=? ORDER BY created_at, username",
+                                        (admin.get("company_id") or "",)).fetchall()
                 self.json({"users": [public_user(r) for r in rows]})
             finally:
                 conn.close()
@@ -1182,22 +1431,32 @@ class Handler(BaseHTTPRequestHandler):
             password = str(data.get("password") or "")
             if not name or not USERNAME_RE.match(username) or len(password) < 8:
                 return self.json({"error": "datos invalidos: nombre, usuario (min. 3) y clave (min. 8)"}, 400)
+            company = clean_str(data.get("company"), 80)
             conn = get_db()
             try:
                 conn.execute("BEGIN IMMEDIATE")  # atomico: dos setups simultaneos no crean dos admins
                 if conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"] > 0:
                     conn.rollback()
                     return self.json({"error": "la cuenta ya esta configurada"}, 409)
+                cid = new_id("co_")
+                ts = now_iso()
+                slug_base = re.sub(r"[^a-z0-9]+", "-", (company or "empresa").lower()).strip("-") or "empresa"
+                conn.execute("INSERT INTO companies (id,name,slug,active,created_at) VALUES (?,?,?,1,?)",
+                             (cid, company or "Mi empresa", slug_base[:40], ts))
                 uid = new_id("u_")
-                conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at) VALUES (?,?,?,?,?,1,?)",
-                             (uid, name, username, hash_pw(password), "admin", now_iso()))
-                company = clean_str(data.get("company"), 80)
-                if company:
-                    set_setting(conn, "company", company)
+                conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,1)",
+                             (uid, name, username, hash_pw(password), "admin", ts, cid))
                 conn.commit()
+                tconn = tenant_db(cid)
+                try:
+                    if company:
+                        set_setting(tconn, "company", company)
+                        tconn.commit()
+                finally:
+                    tconn.close()
                 token = self._new_session(uid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-                self.json({"user": public_user(row)}, 201, self._session_cookie(token, SESSION_DAYS * 86400))
+                self.json({"user": public_user(row), "company": company}, 201, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
                 conn.close()
             return
@@ -1216,6 +1475,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not row or not row["active"] or not check_pw(password, row["pw"]):
                     self._login_fail(key)
                     return self.json({"error": "usuario o clave incorrectos"}, 401)
+                if row["company_id"] and not row["is_super"]:
+                    crow = conn.execute("SELECT active FROM companies WHERE id=?", (row["company_id"],)).fetchone()
+                    if crow and not crow["active"]:
+                        return self.json({"error": "esta empresa esta desactivada; contacta al administrador de la plataforma"}, 403)
                 token = self._new_session(row["id"])
                 self.json({"user": public_user(row)}, 200, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
@@ -1261,7 +1524,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
-            conn = get_db()
+            conn = self.db()
             try:
                 if "currency" in data:
                     set_setting(conn, "currency", clean_str(data.get("currency"), 8) or "RD$")
@@ -1272,8 +1535,37 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+        if path == "/api/companies":
+            if not self.require_super():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            cname = clean_str(data.get("name"), 80)
+            slug_hint = clean_str(data.get("slug"), 40).lower()
+            if slug_hint and not re.match(r"^[a-z0-9][a-z0-9_-]{0,39}$", slug_hint):
+                return self.json({"error": "slug invalido (solo letras minusculas, numeros, - y _)"}, 400)
+            if not cname:
+                return self.json({"error": "indica el nombre de la empresa"}, 400)
+            conn = get_db()
+            try:
+                cid = create_company(conn, cname, slug_hint)
+                tconn = tenant_db(cid)
+                try:
+                    set_setting(tconn, "company", cname)
+                    tconn.commit()
+                finally:
+                    tconn.close()
+                crow = conn.execute("SELECT * FROM companies WHERE id=?", (cid,)).fetchone()
+                self.json({"company": {"id": crow["id"], "name": crow["name"], "slug": crow["slug"],
+                                       "active": bool(crow["active"]), "created_at": crow["created_at"],
+                                       "users": 0, "active_users": 0}}, 201)
+            finally:
+                conn.close()
+            return
         if path == "/api/users":
-            if not self.require_admin():
+            admin = self.require_admin()
+            if not admin:
                 return
             data = self.body()
             if data is None:
@@ -1286,11 +1578,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "datos invalidos"}, 400)
             conn = get_db()
             try:
+                cid = admin.get("company_id") or ""
+                if admin.get("is_super") and data.get("company_id"):
+                    cid = clean_str(data.get("company_id"), 40)
+                    if not conn.execute("SELECT id FROM companies WHERE id=?", (cid,)).fetchone():
+                        return self.json({"error": "empresa no encontrada"}, 400)
+                if not cid:
+                    return self.json({"error": "indica la empresa del usuario"}, 400)
                 if conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
                     return self.json({"error": "ese usuario ya existe"}, 400)
                 uid = new_id("u_")
-                conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at) VALUES (?,?,?,?,?,1,?)",
-                             (uid, name, username, hash_pw(password), role, now_iso()))
+                conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,0)",
+                             (uid, name, username, hash_pw(password), role, now_iso(), cid))
                 conn.commit()
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 self.json({"user": public_user(row)}, 201)
@@ -1299,7 +1598,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         m = re.match(r"^/api/users/([A-Za-z0-9_]+)/password$", path)
         if m:
-            if not self.require_admin():
+            admin = self.require_admin()
+            if not admin:
                 return
             data = self.body()
             if data is None:
@@ -1309,6 +1609,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "clave minimo 8 caracteres"}, 400)
             conn = get_db()
             try:
+                target = conn.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
+                if not target or not self._visible_user(admin, target):
+                    return self.json({"error": "usuario no encontrado"}, 404)
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(pw), m.group(1)))
                 conn.execute("DELETE FROM sessions WHERE user_id=?", (m.group(1),))
                 conn.commit()
@@ -1326,7 +1629,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
             if data is None or "enabled" not in data:
                 return self.json({"error": "datos invalidos"}, 400)
-            conn = get_db()
+            conn = self.db()
             try:
                 conn.execute("UPDATE installed_modules SET enabled=?, updated_at=? WHERE id=?",
                              (1 if data["enabled"] else 0, now_iso(), mid))
@@ -1353,13 +1656,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "logo invalido"}, 400)
             if not raw or len(raw) > 2 * 1024 * 1024 or raw[:3] != b"\xff\xd8\xff":
                 return self.json({"error": "el logo debe ser un JPEG de menos de 2 MB"}, 400)
-            updir = os.path.join(BASE, "uploads")
+            _me = self.session_user() or {}
+            _cid = _me.get("company_id") or ""
+            updir = os.path.join(BASE, "uploads", _cid) if _cid else os.path.join(BASE, "uploads")
             os.makedirs(updir, exist_ok=True)
             tmp = os.path.join(updir, "company-logo.tmp.jpg")
             with open(tmp, "wb") as fh:
                 fh.write(raw)
             os.replace(tmp, os.path.join(updir, "company-logo.jpg"))
-            conn = get_db()
+            conn = self.db()
             try:
                 set_setting(conn, "company_logo", "company-logo.jpg")
                 conn.commit()
@@ -1389,7 +1694,7 @@ class Handler(BaseHTTPRequestHandler):
                         if isinstance(ts, (int, float)) and ts > 0:
                             entry["ts"] = int(ts)
                         clean.append(entry)
-            conn = get_db()
+            conn = self.db()
             try:
                 cid = clean_str(data.get("conversation_id"), 40) or _ai_latest_conversation(conn, user["id"])
                 ts = now_iso()
@@ -1414,7 +1719,7 @@ class Handler(BaseHTTPRequestHandler):
             provider = clean_str(data.get("provider"), 30)
             if provider and provider not in AI_PROVIDERS:
                 return self.json({"error": "proveedor no valido"}, 400)
-            conn = get_db()
+            conn = self.db()
             try:
                 if provider:
                     set_setting(conn, "ai_provider", provider)
@@ -1435,7 +1740,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             data = self.body() or {}
-            conn = get_db()
+            conn = self.db()
             try:
                 cfg = _ai_config(conn, data if isinstance(data, dict) else {})
                 if not cfg["configured"]:
@@ -1464,7 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             token = clean_str(data.get("token"), 80)
-            conn = get_db()
+            conn = self.db()
             try:
                 row = conn.execute("SELECT * FROM ai_pending WHERE token=? AND user_id=?", (token, user["id"])).fetchone()
                 if not row:
@@ -1473,10 +1778,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 if row["expires_at"] < time.time():
                     return self.json({"error": "la confirmacion venció; pide la acción de nuevo en el chat"}, 410)
-                tool = {t["name"]: t for t in all_tools()}.get(row["tool"])
+                tool = {t["name"]: t for t in all_tools(conn)}.get(row["tool"])
                 if tool is None:
                     return self.json({"error": "herramienta no disponible (el modulo esta desactivado?)"}, 404)
-                if tool.get("admin") and user["role"] != "admin":
+                if tool.get("admin") and user["role"] != "admin" and not user.get("is_super"):
                     return self.json({"error": "esta accion requiere ser administrador"}, 403)
                 try:
                     args = json.loads(row["args_json"] or "{}")
@@ -1498,7 +1803,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
-            conn = get_db()
+            conn = self.db()
             try:
                 conn.execute("DELETE FROM ai_pending WHERE token=? AND user_id=?", (clean_str(data.get("token"), 80), user["id"]))
                 conn.commit()
@@ -1515,6 +1820,31 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
+        m = re.match(r"^/api/companies/([A-Za-z0-9_]+)$", path)
+        if m:
+            if not self.require_super():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            conn = get_db()
+            try:
+                crow = conn.execute("SELECT * FROM companies WHERE id=?", (m.group(1),)).fetchone()
+                if not crow:
+                    return self.json({"error": "empresa no encontrada"}, 404)
+                active = int(bool(data.get("active", crow["active"])))
+                conn.execute("UPDATE companies SET active=? WHERE id=?", (active, crow["id"]))
+                if not active:
+                    conn.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id=?)", (crow["id"],))
+                conn.commit()
+                r2 = conn.execute("SELECT * FROM companies WHERE id=?", (crow["id"],)).fetchone()
+                cnt = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND active=1", (crow["id"],)).fetchone()["c"]
+                self.json({"company": {"id": r2["id"], "name": r2["name"], "slug": r2["slug"],
+                                       "active": bool(r2["active"]), "created_at": r2["created_at"],
+                                       "users": cnt, "active_users": cnt}})
+            finally:
+                conn.close()
+            return
         m = re.match(r"^/api/users/([A-Za-z0-9_]+)$", path)
         if m:
             admin = self.require_admin()
@@ -1526,12 +1856,17 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 row = conn.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
-                if not row:
+                if not row or not self._visible_user(admin, row):
                     return self.json({"error": "usuario no encontrado"}, 404)
                 role = data.get("role", row["role"]) if data.get("role") in ("admin", "member") else row["role"]
                 active = int(bool(data.get("active", row["active"])))
                 if row["id"] == admin["id"] and not active:
                     return self.json({"error": "no puedes desactivar tu propia cuenta"}, 400)
+                if row["role"] == "admin" and row["active"] and (not active or role != "admin"):
+                    otros = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND role='admin' AND active=1 AND id<>?",
+                                         (row["company_id"] or "", row["id"])).fetchone()["c"]
+                    if not otros and not row["is_super"]:
+                        return self.json({"error": "esta empresa necesita al menos un administrador activo"}, 400)
                 conn.execute("UPDATE users SET name=?, role=?, active=? WHERE id=?",
                              (clean_str(data.get("name", row["name"]), 80), role, active, row["id"]))
                 if not active:
@@ -1555,7 +1890,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             data = self.body() or {}
-            conn = get_db()
+            conn = self.db()
             try:
                 cid = clean_str(data.get("conversation_id"), 40) or _ai_latest_conversation(conn, user["id"])
                 if cid:
@@ -1573,7 +1908,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require_auth()
             if not user:
                 return
-            conn = get_db()
+            conn = self.db()
             try:
                 conn.execute("DELETE FROM ai_conversations WHERE id=? AND user_id=?", (m.group(1), user["id"]))
                 conn.commit()
@@ -1582,13 +1917,15 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
             return
         if path == "/api/company-logo":
-            if not self.require_admin():
+            _adm = self.require_admin()
+            if not _adm:
                 return
+            _cid = _adm.get("company_id") or ""
             try:
-                os.unlink(os.path.join(BASE, "uploads", "company-logo.jpg"))
+                os.unlink(os.path.join(BASE, "uploads", _cid, "company-logo.jpg") if _cid else os.path.join(BASE, "uploads", "company-logo.jpg"))
             except OSError:
                 pass
-            conn = get_db()
+            conn = self.db()
             try:
                 set_setting(conn, "company_logo", "")
                 conn.commit()
@@ -1605,6 +1942,7 @@ if __name__ == "__main__":
     _conn = get_db()
     try:
         discover_modules(_conn)
+        migrate_legacy_tenant(_conn)
     finally:
         _conn.close()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

@@ -15,7 +15,8 @@ Tool: {"name": "mi_herramienta", "label": "Etiqueta legible",
        "handler": fn(ctx, conn, user, args) -> dict,
        "admin": bool, "destructive": bool}   # destructive = pide confirmacion en el chat
 Handler `h` que pasa el nucleo por ruta:
-  h.db() conn SQLite (mismo erp.db, tablas con tu prefijo)
+  h.db() conn SQLite a la BD de la empresa en sesion (tenants/<empresa>.db;
+         tus tablas viven ahi, aisladas por empresa; init_db se ejecuta en cada tenant)
   h.json(obj, status=200, headers=None)
   h.body(max_bytes) -> dict | None
   h.require_auth() -> usuario | None (ya respondio 401)
@@ -23,7 +24,8 @@ Handler `h` que pasa el nucleo por ruta:
   h.setting(conn, clave, default) / h.set_setting(conn, clave, valor)
   h.send_bytes(bytes, content_type, filename=None)
   h.serve_photo(ruta, content_type)
-  ctx.logo_bytes(conn) / ctx.logo_dataurl(conn)  # logo del nucleo (subido en Cuenta)
+  ctx.logo_bytes(conn) / ctx.logo_dataurl(conn)  # logo de la empresa (subido en Cuenta)
+  ctx.tenant_id(conn)                            # id de la empresa dueña de la conexion
 Pagina propia en app/ (index.html + script.js + style.css), servida en
 /modules/<id>/ con la sesion del nucleo compartida (mismo origen).
 """

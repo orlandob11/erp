@@ -31,8 +31,8 @@ erp/
    `{"init_db": fn(conn), "routes": [(método, regex, fn), ...], "dashboard": fn}`.
    Las rutas viven bajo `/api/modules/<id>/...` y reciben el handler del
    núcleo (`h.json`, `h.body`, `h.require_auth`, `h.db`, `h.setting`,
-   `h.send_bytes`). Las tablas son del módulo (prefijo propio) en el mismo
-   `erp.db`.
+   `h.send_bytes`). Las tablas son del módulo (prefijo propio) y viven en la
+   BD de cada empresa (ver «Multitenencia»).
 3. **Frontend:** la página del módulo (`app/`) se sirve en
    `/modules/<id>/` con la **misma sesión** del núcleo (misma cookie).
    Arriba a la izquierda lleva el botón **Inicio** que vuelve al Home.
@@ -57,11 +57,43 @@ aparecerá en el Home.
 | Módulo | Carpeta | Estado |
 |---|---|---|
 | 🧾 **Gastos** | `modules/gastos/` | ✅ Activo. Gastos reembolsables con foto (hasta 6), búsqueda/filtros, selección múltiple y reportes por periodo (borrador → enviado → pagos parciales/totales), CSV/TXT y copiar texto. |
-| 606 DGII · Nómina | — | ⏸️ Retirados en esta etapa. Sus tablas (`f606_*`, `pay_*`) quedan dormidas en `erp.db` sin código; se reconstruirán como módulos con este contrato. |
+| 606 DGII | — | ⏸️ Retirado en esta etapa. Sus tablas (`f606_*`) quedan dormidas en la base central sin código; se reconstruirá como módulo con este contrato. |
 
 > **No toca las apps que ya tienes.** Gastos (8086), 606 (8087) y
 > Nóminapp (8085) siguen en sus carpetas/puertos, intactos. El ERP tiene
-> su propia base (`erp.db`) y carpeta.
+> su propia carpeta y bases (ver «Multitenencia»).
+
+## Multitenencia (una base por empresa)
+
+El ERP está pensado como SaaS multi-empresa:
+
+- **Base central (`erp.db`):** solo `companies`, `users` y `sessions`.
+  Cada usuario pertenece a una empresa (`company_id`); el usuario creado
+  en el setup es además **súper-admin de la plataforma** (`is_super`),
+  el único que crea/desactiva empresas (Cuenta → Empresas, solo visible
+  para él) y que puede asignar usuarios a cualquier empresa.
+- **Una BD por empresa (`tenants/<company_id>.db`):** ajustes (empresa,
+  moneda, logo, IA), `installed_modules` e IA, y las tablas de cada
+  módulo (`exp_*`, `pay_*`…). Al crear una empresa se crea su BD y se
+  ejecuta el `init_db` de cada módulo; un módulo nuevo se inicializa en
+  todas las empresas existentes al abrirlas. Los módulos no cambian:
+  `h.db()` devuelve la conexión del tenant de la sesión, así el
+  aislamiento es total y respaldar un cliente es copiar un archivo.
+- **Archivos por empresa:** logo en `uploads/<company_id>/` y fotos de
+  módulo en `modules/<modulo>/uploads/<company_id>/` (usa
+  `ctx.tenant_id(conn)` en módulos nuevos).
+- **Alcance:** un admin de empresa solo ve/gestiona usuarios de su
+  empresa; activar/desactivar un módulo o cambiar ajustes/IA afecta solo
+  a su empresa. Desactivar una empresa bloquea el acceso de sus usuarios
+  y borra sus sesiones.
+- **Migración legacy:** la primera vez que arranca esta versión sobre una
+  base antigua de una sola empresa, copia y verifica las tablas a
+  `tenants/co_default.db` (nada se borra si la copia no coincide), asigna
+  los usuarios a esa empresa y deja al primer admin como súper-admin.
+
+> Cuentas: el login es global por `username` (una cuenta = una empresa,
+> salvo el súper-admin). Si el día de mañana se quiere login por subdominio
+> o por email, solo cambia el paso de login: la sesión ya lleva la empresa.
 
 ## Ejecutar con Docker
 
@@ -145,6 +177,8 @@ usuario que ejecutó la acción.
 
 - Sirve por HTTP en tu red local/VPN. Detrás de un reverse proxy con
   HTTPS, pon `COOKIE_SECURE=1` en el entorno del servicio.
-- Todos los usuarios activos comparten los datos de los módulos
-  activados (no hay empresas separadas).
-- Respaldo: copia `erp.db` + `modules/*/uploads/`.
+- Los usuarios de una empresa comparten los datos de su empresa; las
+  empresas no se ven entre sí.
+- Respaldo completo: copia `erp.db` (central) + `tenants/` (una BD por
+  empresa) + `uploads/` (logos por empresa) + `modules/*/uploads/`
+  (archivos por empresa dentro de cada módulo).
