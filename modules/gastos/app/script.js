@@ -950,14 +950,49 @@ try {
   const saved = JSON.parse(localStorage.getItem("erp-ai-chat") || "[]");
   if (Array.isArray(saved)) chatHistory = saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
 } catch (e) { chatHistory = []; }
-function saveChat() { try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {} }
+function saveChat() {
+  try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
+  clearTimeout(saveChat._t);
+  saveChat._t = setTimeout(() => { try { api("/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40)}, quiet: true}).catch(() => {}); } catch (e) {} }, 800);
+}
+async function loadChatHistory() {
+  try {
+    const r = await api("/api/ai/history", {quiet: true});
+    if (r.messages && r.messages.length) {
+      chatHistory = r.messages.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
+      try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory)); } catch (e) {}
+    } else if (chatHistory.length) {
+      saveChat();
+    }
+  } catch (e) {}
+  renderChatHistory();
+}
 function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
-function addChatMsg(role, text) {
+function addChatMsg(role, text, ts) {
   const box = $("#chatMessages");
+  const isUser = role === "user";
+  const row = document.createElement("div");
+  row.className = "chat-row " + (isUser ? "user" : role === "system" ? "system" : "assistant");
+  if (!isUser && role !== "system") {
+    const av = document.createElement("div");
+    av.className = "chat-avatar";
+    av.textContent = "🤖";
+    row.appendChild(av);
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "chat-bubble-wrap";
   const div = document.createElement("div");
   div.className = "chat-msg " + role;
   if (role.indexOf("assistant") === 0 && role.indexOf("typing") < 0) div.innerHTML = renderMarkdown(text); else div.textContent = text;
-  box.appendChild(div);
+  wrap.appendChild(div);
+  if (ts) {
+    const t = document.createElement("div");
+    t.className = "chat-time";
+    t.textContent = new Date(ts).toLocaleTimeString("es", {hour: "2-digit", minute: "2-digit"});
+    wrap.appendChild(t);
+  }
+  row.appendChild(wrap);
+  box.appendChild(row);
   chatScroll();
   return div;
 }
@@ -980,13 +1015,13 @@ function renderChatHistory() {
     box.innerHTML = '<div class="empty" style="align-self:stretch"><p>🤖 Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
     return;
   }
-  chatHistory.forEach((m) => addChatMsg(m.role, m.content));
+  chatHistory.forEach((m) => addChatMsg(m.role, m.content, m.ts));
 }
 async function sendChat(text) {
   text = (text || "").trim();
   if (!text) return;
   addChatMsg("user", text);
-  chatHistory.push({role: "user", content: text});
+  chatHistory.push({role: "user", content: text, ts: Date.now()});
   saveChat();
   const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   try {
@@ -994,7 +1029,7 @@ async function sendChat(text) {
     typing.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
-      chatHistory.push({role: "assistant", content: r.reply});
+      chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()});
     }
     if (r.pending_action) renderChatPending(r.pending_action);
     saveChat();
@@ -1018,6 +1053,7 @@ function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); }
 function initAIChat() {
   if (!$("#chatMessages")) return;
   renderChatHistory();
+  loadChatHistory();
   $("#chatMessages").addEventListener("click", async (e) => {
     const confirmBtn = e.target.closest("[data-ai-confirm]");
     const cancelBtn = e.target.closest("[data-ai-cancel]");
@@ -1053,6 +1089,26 @@ function initAIChat() {
     sendChat(v);
   });
   $$("[data-suggest]").forEach((b) => b.addEventListener("click", () => sendChat(b.dataset.suggest)));
+  const suggPanel = $("#chatSuggests"), suggBtn = $("#btnSuggests");
+  if (suggBtn && suggPanel) suggBtn.addEventListener("click", () => {
+    const nowHidden = suggPanel.classList.toggle("hidden");
+    suggBtn.setAttribute("aria-expanded", String(!nowHidden));
+  });
+  const chatInputEl = $("#chatInput");
+  if (chatInputEl) chatInputEl.addEventListener("input", () => {
+    if (chatInputEl.value && suggPanel && !suggPanel.classList.contains("hidden")) {
+      suggPanel.classList.add("hidden");
+      if (suggBtn) suggBtn.setAttribute("aria-expanded", "false");
+    }
+  });
+  const clearBtn = $("#btnClearChat");
+  if (clearBtn) clearBtn.addEventListener("click", async () => {
+    if (!(await confirmDialog({title: "Nueva conversación", message: "Se borrará el historial del chat en este dispositivo y en tu cuenta.", confirmText: "Borrar historial", danger: true}))) return;
+    chatHistory = [];
+    try { localStorage.removeItem("erp-ai-chat"); } catch (e) {}
+    try { await api("/api/ai/history", {method: "DELETE", quiet: true}); } catch (e) {}
+    renderChatHistory();
+  });
   const open = () => openAIChat();
   const fab = $("#btnAIChatFloat");
   if (fab) fab.addEventListener("click", open);

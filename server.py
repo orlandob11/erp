@@ -95,6 +95,9 @@ def _create_core_schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_pending (
         token TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool TEXT NOT NULL,
         args_json TEXT NOT NULL DEFAULT '{}', expires_at REAL NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_chats (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        messages_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)""")
     for k, v in SETTING_DEFS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)", (k, v))
     conn.commit()
@@ -937,6 +940,25 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+        if path == "/api/ai/history":
+            user = self.require_auth()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                row = conn.execute("SELECT messages_json FROM ai_chats WHERE user_id=?", (user["id"],)).fetchone()
+                msgs = []
+                if row:
+                    try:
+                        parsed = json.loads(row["messages_json"] or "[]")
+                        if isinstance(parsed, list):
+                            msgs = parsed
+                    except Exception:
+                        msgs = []
+                self.json({"messages": msgs})
+            finally:
+                conn.close()
+            return
         if path == "/api/company-logo":
             if not self.require_auth():
                 return
@@ -1217,6 +1239,37 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"ok": True, "logo_url": "/api/company-logo"})
             return
 
+        if path == "/api/ai/history":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body(512 * 1024)
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            raw = data.get("messages") or []
+            clean = []
+            if isinstance(raw, list):
+                for mitem in raw[-40:]:
+                    if not isinstance(mitem, dict):
+                        continue
+                    role = mitem.get("role")
+                    content = clean_str(mitem.get("content"), 8000)
+                    if role in ("user", "assistant") and content:
+                        ts = mitem.get("ts")
+                        entry = {"role": role, "content": content}
+                        if isinstance(ts, (int, float)) and ts > 0:
+                            entry["ts"] = int(ts)
+                        clean.append(entry)
+            conn = get_db()
+            try:
+                conn.execute("""INSERT INTO ai_chats (user_id, messages_json, updated_at) VALUES (?,?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET messages_json=excluded.messages_json, updated_at=excluded.updated_at""",
+                             (user["id"], json.dumps(clean, ensure_ascii=False), now_iso()))
+                conn.commit()
+                self.json({"ok": True, "count": len(clean)})
+            finally:
+                conn.close()
+            return
         if path == "/api/ai/settings":
             if not self.require_admin():
                 return
@@ -1362,6 +1415,18 @@ class Handler(BaseHTTPRequestHandler):
     def _do_DELETE(self):
         parsed = urlparse(self.path)
         path, q = parsed.path, parse_qs(parsed.query)
+        if path == "/api/ai/history":
+            user = self.require_auth()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                conn.execute("DELETE FROM ai_chats WHERE user_id=?", (user["id"],))
+                conn.commit()
+                self.json({"ok": True})
+            finally:
+                conn.close()
+            return
         if path == "/api/company-logo":
             if not self.require_admin():
                 return

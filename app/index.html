@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
-<link rel="stylesheet" href="/app/style.css?v=17">
+<link rel="stylesheet" href="/app/style.css?v=18">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -170,20 +170,22 @@
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
     <h3>🤖 Asistente IA</h3>
+    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="button" class="btn-mini" id="btnClearChat">🧹 Nueva conversación</button></div>
     <div id="chatMessages" class="chat-messages"></div>
-    <div class="chips" style="margin:10px 0 0">
+    <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
       <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
       <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
       <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
     </div>
     <form id="chatForm" class="chat-form">
+      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias">💡</button>
       <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
-      <button type="submit" class="btn-primary" id="btnChatSend">Enviar</button>
+      <button type="submit" class="btn-primary chat-send" id="btnChatSend" aria-label="Enviar">➤</button>
     </form>
   </div>
 </div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app/script.js?v=18"></script>
+<script src="/app/script.js?v=19"></script>
 </body>
 </html>
