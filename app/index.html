@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
-<link rel="stylesheet" href="/app/style.css?v=14">
+<link rel="stylesheet" href="/app/style.css?v=15">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -57,6 +57,7 @@
     <span class="mod-title-text hidden" id="modTitle">Cuenta</span>
     <span class="spacer"></span>
     <button id="btnInstall" class="icon-btn hidden" title="Instalar app" aria-label="Instalar app">⬇</button>
+    <button id="btnAIChat" class="icon-btn" title="Asistente IA" aria-label="Abrir asistente IA">💬</button>
     <button id="btnPalette" class="icon-btn" title="Buscar módulo o acción (Ctrl+K)" aria-label="Buscar (Ctrl+K)">⌘</button>
     <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar">⟳</button>
     <button id="btnAvatar" class="avatar" title="Mi cuenta" aria-label="Mi cuenta">?</button>
@@ -76,6 +77,24 @@
       <div class="card">
         <h3>Cómo funciona</h3>
         <p class="hint">El núcleo descubre los módulos instalados en la carpeta <code>modules/</code> (cada uno con su manifiesto, su código y su página) y los muestra aquí como iconos. Desde cualquier módulo, el botón <strong>Inicio</strong> arriba a la izquierda te devuelve a esta pantalla. Tus apps originales siguen funcionando igual en sus puertos; este ERP es independiente.</p>
+      </div>
+    </section>
+
+    <!-- ===== CHAT IA (del nucleo; herramientas de los modulos) ===== -->
+    <section id="view-chat" class="hidden">
+      <h2>🤖 Asistente IA</h2>
+      <p class="hint">Pregúntale por el negocio y pídele acciones: consulta datos reales de tus módulos y, para crear o cambiar cosas, te pedirá confirmación aquí mismo.</p>
+      <div class="chat-box">
+        <div id="chatMessages" class="chat-messages"></div>
+        <div class="chips" style="margin:10px 0 0">
+          <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
+          <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
+          <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
+        </div>
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
+          <button type="submit" class="btn-primary" id="btnChatSend">Enviar</button>
+        </form>
       </div>
     </section>
 
@@ -101,6 +120,31 @@
           </div>
         </div>
         <p class="form-err hidden" id="logoErr"></p>
+      </div>
+      <div class="card hidden" id="aiCard">
+        <h3>🤖 Inteligencia artificial</h3>
+        <p class="hint">Elige un proveedor y pega tu API key (se guarda solo en el servidor; nunca se muestra completa). Con esto se activa el chat del ERP y sus herramientas sobre los módulos.</p>
+        <label>Proveedor
+          <select id="aiProvider">
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="gemini">Google (Gemini)</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="ollama">Ollama (local, sin key)</option>
+          </select>
+        </label>
+        <label>API key<input id="aiKey" type="password" autocomplete="new-password" placeholder="Déjala vacía para conservar la actual"></label>
+        <p class="hint" id="aiKeyStatus"></p>
+        <label>Modelo<input id="aiModel" list="aiModels" placeholder="Ej.: gpt-4o-mini"></label>
+        <datalist id="aiModels"></datalist>
+        <label class="switch"><input type="checkbox" id="aiEnabled"><span class="track"></span><span>Activar el asistente IA</span></label>
+        <p class="hint" id="aiStatus"></p>
+        <div class="sheet-actions">
+          <button type="button" class="btn-ghost btn-sm" id="btnTestAI">Probar conexión</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn-primary btn-sm" id="btnSaveAI">Guardar</button>
+        </div>
+        <p class="form-err hidden" id="aiErr"></p>
       </div>
       <div class="card">
         <h3>Módulos instalados</h3>
@@ -141,6 +185,6 @@
 <div id="shortcutMenu" class="shortcut-menu hidden" role="menu" aria-label="Atajos del módulo"></div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app/script.js?v=15"></script>
+<script src="/app/script.js?v=16"></script>
 </body>
 </html>

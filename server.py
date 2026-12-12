@@ -92,6 +92,9 @@ def _create_core_schema(conn):
         id TEXT PRIMARY KEY, version TEXT NOT NULL DEFAULT '',
         enabled INTEGER NOT NULL DEFAULT 1,
         discovered_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_pending (
+        token TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool TEXT NOT NULL,
+        args_json TEXT NOT NULL DEFAULT '{}', expires_at REAL NOT NULL)""")
     for k, v in SETTING_DEFS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)", (k, v))
     conn.commit()
@@ -227,7 +230,7 @@ def discover_modules(conn):
             "order": manifest.get("order") if isinstance(manifest.get("order"), (int, float)) else 100,
             "icon": clean_str(manifest.get("icon", "icon-512.png"), 80),
             "page": "/modules/%s/" % mid,
-            "loaded": False, "error": "", "routes": [], "dashboard": None,
+            "loaded": False, "error": "", "routes": [], "dashboard": None, "tools": [],
         }
         try:
             spec = importlib.util.spec_from_file_location("erp_module_" + mid.replace("-", "_"), entry_path)
@@ -240,6 +243,19 @@ def discover_modules(conn):
                 entry_rec["routes"].append((str(method).upper(), re.compile(pattern), func))
             if callable(reg.get("dashboard")):
                 entry_rec["dashboard"] = reg["dashboard"]
+            for t in reg.get("tools") or []:
+                if not isinstance(t, dict) or not callable(t.get("handler")):
+                    continue
+                tname = clean_str(t.get("name"), 64)
+                if not re.match(r"^[a-z0-9_]+$", tname):
+                    continue
+                entry_rec["tools"].append({
+                    "name": tname, "label": clean_str(t.get("label"), 80) or tname,
+                    "description": clean_str(t.get("description"), 500),
+                    "parameters": t.get("parameters") or {"type": "object", "properties": {}},
+                    "handler": t["handler"], "admin": bool(t.get("admin")),
+                    "destructive": bool(t.get("destructive")), "module": mid,
+                })
             entry_rec["loaded"] = True
             print("ERP: modulo %s v%s cargado (%d ruta(s))" % (mid, entry_rec["version"], len(entry_rec["routes"])), flush=True)
         except Exception as e:
@@ -289,6 +305,262 @@ def module_public(m, conn=None):
         "routes": len(m["routes"]),
         "shortcuts": module_shortcuts(m),
     }
+
+
+# ================= IA del nucleo (proveedores + herramientas de modulos) =================
+AI_PROVIDERS = {
+    "openai": {"label": "OpenAI", "base": "https://api.openai.com/v1", "kind": "openai", "key_required": True,
+               "models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"]},
+    "openrouter": {"label": "OpenRouter", "base": "https://openrouter.ai/api/v1", "kind": "openai", "key_required": True,
+                   "models": ["openai/gpt-4o-mini", "anthropic/claude-sonnet-4", "google/gemini-2.0-flash-001"]},
+    "ollama": {"label": "Ollama (local)", "base": "http://localhost:11434/v1", "kind": "openai", "key_required": False,
+               "models": ["llama3.1", "qwen2.5", "llama3.2"]},
+    "anthropic": {"label": "Anthropic (Claude)", "base": "https://api.anthropic.com/v1", "kind": "anthropic", "key_required": True,
+                  "models": ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"]},
+    "gemini": {"label": "Google (Gemini)", "base": "https://generativelanguage.googleapis.com/v1beta", "kind": "gemini", "key_required": True,
+               "models": ["gemini-2.0-flash", "gemini-1.5-flash"]},
+}
+AI_SYSTEM = ("Eres el asistente IA del ERP. Respondes en español, breve y claro. "
+             "Para datos reales del negocio USA las herramientas disponibles, no inventes montos, nombres ni estados. "
+             "Las herramientas de escritura o destructivas se detienen para que el usuario confirme en el chat.")
+
+
+class AIError(Exception):
+    pass
+
+
+def _ai_config(conn, override=None):
+    override = override or {}
+    provider = str(override.get("provider") or get_setting(conn, "ai_provider", "openai"))
+    if provider not in AI_PROVIDERS:
+        provider = "openai"
+    info = AI_PROVIDERS[provider]
+    env_key = os.environ.get("ERP_AI_API_KEY", "")
+    key = str(override.get("api_key") or "") or env_key or get_setting(conn, "ai_key_" + provider, "")
+    model = str(override.get("model") or "") or get_setting(conn, "ai_model_" + provider, "") or info["models"][0]
+    if "enabled" in override:
+        enabled = bool(override.get("enabled"))
+    else:
+        enabled = get_setting(conn, "ai_enabled", "0") == "1"
+    base = os.environ.get("ERP_AI_%s_BASE" % provider.upper(), info["base"]).rstrip("/")
+    return {"provider": provider, "kind": info["kind"], "base": base, "key": key, "model": model,
+            "enabled": enabled, "key_required": info["key_required"],
+            "configured": bool(enabled and model and (key or not info["key_required"]))}
+
+
+def _ai_public_status(conn):
+    cfg = _ai_config(conn)
+    prov = cfg["provider"]
+    return {
+        "enabled": cfg["enabled"], "provider": prov, "model": cfg["model"],
+        "configured": cfg["configured"], "key_required": cfg["key_required"],
+        "key_masked": ("••••" + cfg["key"][-4:]) if cfg["key"] else "",
+        "env_key": bool(os.environ.get("ERP_AI_API_KEY")),
+        "providers": {pid: {"label": p["label"], "models": p["models"], "key_required": p["key_required"]}
+                      for pid, p in AI_PROVIDERS.items()},
+    }
+
+
+def _http_json(url, payload, headers, timeout=60):
+    import urllib.error as _ue
+    import urllib.request as _ur
+    req = _ur.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST")
+    req.add_header("Content-Type", "application/json")
+    for k, v in headers.items():
+        req.add_header(k, v)
+    try:
+        with _ur.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    except _ue.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            pass
+        msg = body
+        try:
+            parsed = json.loads(body)
+            msg = ((parsed.get("error") or {}).get("message") if isinstance(parsed.get("error"), dict) else parsed.get("error")) or body
+        except Exception:
+            pass
+        raise AIError("El proveedor devolvió HTTP %d: %s" % (e.code, str(msg)[:300]))
+    except Exception as e:
+        raise AIError("No se pudo contactar al proveedor de IA (%s). Revisa la conexión, el modelo y que el servicio esté activo." % type(e).__name__)
+
+
+def _tools_for_provider(kind, tools):
+    if kind == "openai":
+        return [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["parameters"]}} for t in tools]
+    if kind == "anthropic":
+        return [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools]
+    return [{"functionDeclarations": [{"name": t["name"], "description": t["description"], "parameters": t["parameters"]} for t in tools]}]
+
+
+def _provider_call(cfg, history, tools):
+    """history interna: items user/assistant(texto) | assistant_tool{ calls } | tool{ id,name,content }.
+    Devuelve (texto, [{id,name,args}])."""
+    kind = cfg["kind"]
+    if kind == "openai":
+        msgs = [{"role": "system", "content": AI_SYSTEM}]
+        for it in history:
+            if it["role"] == "assistant_tool":
+                msgs.append({"role": "assistant", "content": None, "tool_calls": [
+                    {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["args"] or {})}} for c in it["calls"]]})
+            elif it["role"] == "tool":
+                msgs.append({"role": "tool", "tool_call_id": it["id"], "content": it["content"]})
+            else:
+                msgs.append({"role": it["role"], "content": it["content"]})
+        headers = {}
+        if cfg["key"]:
+            headers["Authorization"] = "Bearer " + cfg["key"]
+        if cfg["provider"] == "openrouter":
+            headers["HTTP-Referer"] = "http://localhost"
+            headers["X-Title"] = "ERP"
+        data = _http_json(cfg["base"] + "/chat/completions",
+                          {"model": cfg["model"], "messages": msgs, "tools": _tools_for_provider(kind, tools) if tools else None},
+                          headers)
+        try:
+            msg = data["choices"][0]["message"]
+        except Exception:
+            raise AIError("Respuesta inesperada del proveedor de IA.")
+        calls = []
+        for tc in msg.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except Exception:
+                args = {}
+            calls.append({"id": tc.get("id") or ("call_" + fn.get("name", "x")), "name": fn.get("name", ""), "args": args if isinstance(args, dict) else {}})
+        return (msg.get("content") or ""), calls
+    if kind == "anthropic":
+        msgs = []
+        i = 0
+        while i < len(history):
+            it = history[i]
+            if it["role"] == "assistant_tool":
+                blocks = [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["args"] or {}} for c in it["calls"]]
+                msgs.append({"role": "assistant", "content": blocks})
+                i += 1
+            elif it["role"] == "tool":
+                blocks = []
+                while i < len(history) and history[i]["role"] == "tool":
+                    blocks.append({"type": "tool_result", "tool_use_id": history[i]["id"], "content": history[i]["content"]})
+                    i += 1
+                msgs.append({"role": "user", "content": blocks})
+            else:
+                msgs.append({"role": it["role"], "content": it["content"]})
+                i += 1
+        headers = {"anthropic-version": "2023-06-01"}
+        if cfg["key"]:
+            headers["x-api-key"] = cfg["key"]
+        data = _http_json(cfg["base"] + "/messages",
+                          {"model": cfg["model"], "max_tokens": 1024, "system": AI_SYSTEM, "messages": msgs,
+                           "tools": _tools_for_provider(kind, tools) if tools else None}, headers)
+        text, calls = "", []
+        for block in data.get("content") or []:
+            if block.get("type") == "text":
+                text += block.get("text") or ""
+            elif block.get("type") == "tool_use":
+                calls.append({"id": block.get("id") or ("call_" + block.get("name", "x")), "name": block.get("name", ""), "args": block.get("input") or {}})
+        return text, calls
+    # gemini
+    contents = []
+    i = 0
+    while i < len(history):
+        it = history[i]
+        if it["role"] == "assistant_tool":
+            contents.append({"role": "model", "parts": [{"functionCall": {"name": c["name"], "args": c["args"] or {}}} for c in it["calls"]]})
+            i += 1
+        elif it["role"] == "tool":
+            parts = []
+            while i < len(history) and history[i]["role"] == "tool":
+                try:
+                    resp_obj = json.loads(history[i]["content"])
+                except Exception:
+                    resp_obj = {"content": history[i]["content"]}
+                parts.append({"functionResponse": {"name": history[i]["name"], "response": resp_obj if isinstance(resp_obj, dict) else {"result": resp_obj}}})
+                i += 1
+            contents.append({"role": "user", "parts": parts})
+        else:
+            contents.append({"role": "user" if it["role"] == "user" else "model", "parts": [{"text": it["content"]}]})
+            i += 1
+    headers = {}
+    if cfg["key"]:
+        headers["x-goog-api-key"] = cfg["key"]
+    data = _http_json("%s/models/%s:generateContent" % (cfg["base"], cfg["model"]),
+                      {"systemInstruction": {"parts": [{"text": AI_SYSTEM}]}, "contents": contents,
+                       "tools": _tools_for_provider(kind, tools) if tools else None}, headers)
+    text, calls = "", []
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+    except Exception:
+        raise AIError("Respuesta inesperada del proveedor de IA.")
+    for part in parts:
+        if "text" in part:
+            text += part.get("text") or ""
+        elif "functionCall" in part:
+            fc = part["functionCall"]
+            calls.append({"id": "call_" + fc.get("name", "x"), "name": fc.get("name", ""), "args": fc.get("args") or {}})
+    return text, calls
+
+
+# ---- herramientas (core + las que registra cada modulo) ----
+def _core_tool_resumen(ctx, conn, user, args):
+    tiles = []
+    for m in enabled_modules():
+        tile = {"id": m["id"], "nombre": m["name"]}
+        tiles.append(tile)
+    return {"empresa": get_setting(conn, "company", ""), "modulos_activos": [t["id"] for t in tiles],
+            "usuarios_activos": conn.execute("SELECT COUNT(*) c FROM users WHERE active=1").fetchone()["c"]}
+
+
+def _core_tool_usuarios(ctx, conn, user, args):
+    rows = conn.execute("SELECT name, username, role, active FROM users ORDER BY username").fetchall()
+    return {"usuarios": [{"nombre": r["name"], "usuario": r["username"], "rol": r["role"], "activo": bool(r["active"])} for r in rows]}
+
+
+def _core_tool_modulo(ctx, conn, user, args, enabled):
+    mid = clean_str(args.get("modulo_id"), 40)
+    if mid not in REGISTRY:
+        return {"error": "modulo no encontrado: " + mid}
+    conn.execute("UPDATE installed_modules SET enabled=?, updated_at=? WHERE id=?", (1 if enabled else 0, now_iso(), mid))
+    conn.commit()
+    return {"ok": True, "modulo": mid, "enabled": enabled}
+
+
+CORE_TOOLS = [
+    {"name": "erp_resumen", "label": "Resumen del ERP", "module": "core", "admin": False, "destructive": False,
+     "description": "Resumen general: empresa, modulos activos y usuarios activos. Sin parametros.",
+     "parameters": {"type": "object", "properties": {}},
+     "handler": lambda ctx, conn, user, args: _core_tool_resumen(ctx, conn, user, args or {})},
+    {"name": "erp_usuarios", "label": "Listar usuarios", "module": "core", "admin": True, "destructive": False,
+     "description": "Lista los usuarios del ERP con rol y estado. Solo administradores.",
+     "parameters": {"type": "object", "properties": {}},
+     "handler": lambda ctx, conn, user, args: _core_tool_usuarios(ctx, conn, user, args or {})},
+    {"name": "erp_desactivar_modulo", "label": "Desactivar modulo", "module": "core", "admin": True, "destructive": True,
+     "description": "Desactiva un modulo del ERP por su id (desaparece del Home y su API/pagina dejan de responder).",
+     "parameters": {"type": "object", "properties": {"modulo_id": {"type": "string", "description": "id del modulo, ej. gastos"}}, "required": ["modulo_id"]},
+     "handler": lambda ctx, conn, user, args: _core_tool_modulo(ctx, conn, user, args or {}, False)},
+    {"name": "erp_activar_modulo", "label": "Activar modulo", "module": "core", "admin": True, "destructive": True,
+     "description": "Activa un modulo del ERP por su id (vuelve a aparecer en el Home).",
+     "parameters": {"type": "object", "properties": {"modulo_id": {"type": "string", "description": "id del modulo, ej. nomina"}}, "required": ["modulo_id"]},
+     "handler": lambda ctx, conn, user, args: _core_tool_modulo(ctx, conn, user, args or {}, True)},
+]
+
+
+def all_tools():
+    out = list(CORE_TOOLS)
+    for m in enabled_modules():
+        out.extend(m.get("tools") or [])
+    return out
+
+
+def _exec_tool(tool, user, args):
+    conn = get_db()
+    try:
+        return tool["handler"](Ctx(), conn, user, args or {})
+    finally:
+        conn.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -501,6 +773,65 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def _ai_chat(self, data, user):
+        conn = get_db()
+        try:
+            cfg = _ai_config(conn)
+            if not cfg["configured"]:
+                return self.json({"error": "La IA no está configurada. Un administrador debe elegir proveedor, modelo y API key en Cuenta → Inteligencia artificial.", "code": "ai_not_configured"}, 400)
+            raw_msgs = data.get("messages") or []
+            history = []
+            for mitem in raw_msgs[-50:]:
+                if not isinstance(mitem, dict):
+                    continue
+                role = mitem.get("role")
+                content = clean_str(mitem.get("content"), 8000)
+                if role in ("user", "assistant") and content:
+                    history.append({"role": role, "content": content})
+            if not history or history[-1]["role"] != "user":
+                return self.json({"error": "envía al menos un mensaje"}, 400)
+            tools = all_tools()
+            by_name = {t["name"]: t for t in tools}
+            for _step in range(5):
+                try:
+                    text, calls = _provider_call(cfg, history, tools)
+                except AIError as e:
+                    return self.json({"error": str(e)}, 502)
+                if not calls:
+                    return self.json({"reply": text or "(sin respuesta del modelo)"})
+                history.append({"role": "assistant_tool", "calls": calls})
+                pending = None
+                for call in calls:
+                    tool = by_name.get(call["name"])
+                    if tool is None:
+                        result = {"error": "herramienta desconocida: " + call["name"]}
+                    elif tool.get("admin") and user["role"] != "admin":
+                        result = {"error": "esta accion requiere ser administrador"}
+                    elif tool.get("destructive"):
+                        pending = (tool, call)
+                        break
+                    else:
+                        try:
+                            result = _exec_tool(tool, user, call["args"])
+                        except Exception as e:
+                            result = {"error": "la herramienta fallo: %s" % str(e)[:200]}
+                    history.append({"role": "tool", "id": call["id"], "name": call["name"],
+                                    "content": json.dumps(result, ensure_ascii=False)[:8000]})
+                    print("ERP-IA: herramienta %s ejecutada por %s" % (call["name"], user["username"]), flush=True)
+                if pending:
+                    tool, call = pending
+                    token = secrets.token_hex(16)
+                    conn.execute("INSERT INTO ai_pending (token, user_id, tool, args_json, expires_at) VALUES (?,?,?,?,?)",
+                                 (token, user["id"], tool["name"], json.dumps(call["args"] or {}, ensure_ascii=False), time.time() + 600))
+                    conn.commit()
+                    return self.json({
+                        "reply": text or ("Necesito tu confirmación para: " + tool["label"] + "."),
+                        "pending_action": {"token": token, "tool": tool["name"], "label": tool["label"], "args": call["args"]},
+                    })
+            return self.json({"reply": text or "No pude completar la acción en varios pasos. Intenta reformular la petición."})
+        finally:
+            conn.close()
+
     def _serve_static_file(self, fpath):
         if not os.path.isfile(fpath):
             self.json({"error": "no encontrado"}, 404)
@@ -594,6 +925,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"currency": get_setting(conn, "currency", "RD$"),
                            "company": get_setting(conn, "company", ""),
                            "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
+            finally:
+                conn.close()
+            return
+        if path == "/api/ai/settings":
+            if not self.require_auth():
+                return
+            conn = get_db()
+            try:
+                self.json(_ai_public_status(conn))
             finally:
                 conn.close()
             return
@@ -875,6 +1215,108 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self.json({"ok": True, "logo_url": "/api/company-logo"})
+            return
+
+        if path == "/api/ai/settings":
+            if not self.require_admin():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            provider = clean_str(data.get("provider"), 30)
+            if provider and provider not in AI_PROVIDERS:
+                return self.json({"error": "proveedor no valido"}, 400)
+            conn = get_db()
+            try:
+                if provider:
+                    set_setting(conn, "ai_provider", provider)
+                if "enabled" in data:
+                    set_setting(conn, "ai_enabled", "1" if data.get("enabled") else "0")
+                use_prov = provider or get_setting(conn, "ai_provider", "openai")
+                if data.get("api_key"):
+                    set_setting(conn, "ai_key_" + use_prov, clean_str(data.get("api_key"), 500))
+                if data.get("model") is not None:
+                    set_setting(conn, "ai_model_" + use_prov, clean_str(data.get("model"), 80))
+                conn.commit()
+                self.json(_ai_public_status(conn))
+            finally:
+                conn.close()
+            return
+        if path == "/api/ai/test":
+            user = self.require_admin()
+            if not user:
+                return
+            data = self.body() or {}
+            conn = get_db()
+            try:
+                cfg = _ai_config(conn, data if isinstance(data, dict) else {})
+                if not cfg["configured"]:
+                    return self.json({"error": "configura proveedor, modelo y API key antes de probar"}, 400)
+                try:
+                    text, _calls = _provider_call(cfg, [{"role": "user", "content": "Responde solo: OK"}], [])
+                except AIError as e:
+                    return self.json({"error": str(e)}, 502)
+                self.json({"ok": True, "reply": (text or "").strip()[:200]})
+            finally:
+                conn.close()
+            return
+        if path == "/api/ai/chat":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body(256 * 1024)
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            return self._ai_chat(data, user)
+        if path == "/api/ai/confirm":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            token = clean_str(data.get("token"), 80)
+            conn = get_db()
+            try:
+                row = conn.execute("SELECT * FROM ai_pending WHERE token=? AND user_id=?", (token, user["id"])).fetchone()
+                if not row:
+                    return self.json({"error": "accion no encontrada o ya ejecutada"}, 404)
+                conn.execute("DELETE FROM ai_pending WHERE token=?", (token,))
+                conn.commit()
+                if row["expires_at"] < time.time():
+                    return self.json({"error": "la confirmacion venció; pide la acción de nuevo en el chat"}, 410)
+                tool = {t["name"]: t for t in all_tools()}.get(row["tool"])
+                if tool is None:
+                    return self.json({"error": "herramienta no disponible (el modulo esta desactivado?)"}, 404)
+                if tool.get("admin") and user["role"] != "admin":
+                    return self.json({"error": "esta accion requiere ser administrador"}, 403)
+                try:
+                    args = json.loads(row["args_json"] or "{}")
+                except Exception:
+                    args = {}
+                try:
+                    result = _exec_tool(tool, user, args)
+                except Exception as e:
+                    return self.json({"error": "la accion fallo: %s" % str(e)[:300]}, 500)
+                print("ERP-IA: accion confirmada %s ejecutada por %s" % (tool["name"], user["username"]), flush=True)
+                self.json({"ok": True, "tool": tool["name"], "label": tool["label"], "result": result})
+            finally:
+                conn.close()
+            return
+        if path == "/api/ai/cancel":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            conn = get_db()
+            try:
+                conn.execute("DELETE FROM ai_pending WHERE token=? AND user_id=?", (clean_str(data.get("token"), 80), user["id"]))
+                conn.commit()
+                self.json({"ok": True})
+            finally:
+                conn.close()
             return
 
         if self._dispatch_module("POST", path, q):

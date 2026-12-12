@@ -239,6 +239,8 @@ function enterApp(r) {
   refreshLogoPreview();
   loadUsers().catch(() => {});
   loadModulesAdmin().catch(() => {});
+  loadAISettings().catch(() => {});
+  renderChatHistory();
   const startView = new URLSearchParams(location.search).get("view") || "inicio";
   showView(startView === "cuenta" ? "cuenta" : "inicio");
   loadDashboard().catch((e) => toast(e.message, true));
@@ -284,16 +286,17 @@ $("#btnSaveSettings").addEventListener("click", async () => {
 
 /* ================= NAVEGACION DEL NUCLEO ================= */
 function showView(v) {
-  currentView = v === "cuenta" ? "cuenta" : "inicio";
+  currentView = ["cuenta", "chat"].includes(v) ? v : "inicio";
   const isHome = currentView === "inicio";
   $("#view-inicio").classList.toggle("hidden", !isHome);
-  $("#view-cuenta").classList.toggle("hidden", isHome);
+  $("#view-cuenta").classList.toggle("hidden", currentView !== "cuenta");
+  $("#view-chat").classList.toggle("hidden", currentView !== "chat");
   $("#btnHome").classList.toggle("hidden", isHome);
   $("#brandHome").classList.toggle("hidden", !isHome);
   $("#modTitle").classList.toggle("hidden", isHome);
-  $("#modTitle").textContent = "Cuenta";
+  $("#modTitle").textContent = currentView === "chat" ? "Asistente IA" : "Cuenta";
   $("#topTitle").textContent = "ERP";
-  if (!isHome) loadModulesAdmin().catch(() => {});
+  if (currentView === "cuenta") loadModulesAdmin().catch(() => {});
   window.scrollTo({top: 0});
 }
 $("#btnHome").addEventListener("click", () => { showView("inicio"); loadDashboard().catch(() => {}); });
@@ -327,6 +330,14 @@ async function loadDashboard() {
   $("#appGrid").innerHTML = tiles + cuenta || '<p class="hint" style="grid-column:1/-1">No hay módulos instalados todavía. Agrega una carpeta en <code>modules/</code> (ver <code>modules/_template</code>) y aparecerá aquí.</p>';
   const tc = $("#tileCuenta");
   if (tc) tc.addEventListener("click", () => showView("cuenta"));
+  const aiTile = document.createElement("button");
+  aiTile.type = "button";
+  aiTile.className = "app-tile";
+  aiTile.setAttribute("aria-label", "Asistente IA");
+  aiTile.innerHTML = '<span class="app-icon" style="background:linear-gradient(145deg,#c084fc,#0f766e)">🤖</span>' +
+    '<span class="app-name">Asistente IA</span><span class="app-sub">Pregúntale al ERP</span>';
+  aiTile.addEventListener("click", () => showView("chat"));
+  $("#appGrid").appendChild(aiTile);
   prefetchModulesIdle(d.modules || []);
 }
 
@@ -507,6 +518,7 @@ function openCommandPalette() {
     items.push({label: m.name, kind: "Módulo", go: () => { location.href = m.url; }});
     (m.shortcuts || []).forEach((s) => items.push({label: m.name + ": " + s.label, kind: "Atajo", go: () => { location.href = s.url; }}));
   });
+  items.push({label: "Asistente IA", kind: "Núcleo", go: () => showView("chat")});
   items.push({label: "Cuenta", kind: "Núcleo", go: () => showView("cuenta")});
   _dialog(
     "<h3>Ir a…</h3><label>Buscar módulo o acción<input data-pal-input placeholder='Escribe para filtrar…' autocomplete='off'></label><div data-pal-list></div>",
@@ -559,6 +571,162 @@ $("#btnInstall").addEventListener("click", async () => {
   try { await deferredInstall.userChoice; } catch (e) {}
   deferredInstall = null;
   $("#btnInstall").classList.add("hidden");
+});
+
+/* ================= CHAT IA (nucleo + herramientas de modulos) ================= */
+let chatHistory = [];
+try {
+  const saved = JSON.parse(localStorage.getItem("erp-ai-chat") || "[]");
+  if (Array.isArray(saved)) chatHistory = saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
+} catch (e) { chatHistory = []; }
+function saveChat() { try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {} }
+function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
+function addChatMsg(role, text) {
+  const box = $("#chatMessages");
+  const div = document.createElement("div");
+  div.className = "chat-msg " + role;
+  div.textContent = text;
+  box.appendChild(div);
+  chatScroll();
+  return div;
+}
+function renderChatPending(pa) {
+  const box = $("#chatMessages");
+  const div = document.createElement("div");
+  div.className = "chat-pending";
+  div.innerHTML = "<strong>⚠️ Confirmar: " + esc(pa.label) + "</strong><pre>" + esc(JSON.stringify(pa.args || {}, null, 2)) + "</pre>" +
+    '<div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn-ghost btn-sm" data-ai-cancel="' + esc(pa.token) + '">Cancelar</button>' +
+    '<button type="button" class="btn-primary btn-sm" data-ai-confirm="' + esc(pa.token) + '">Ejecutar</button></div>';
+  box.appendChild(div);
+  chatScroll();
+  return div;
+}
+function renderChatHistory() {
+  const box = $("#chatMessages");
+  box.innerHTML = "";
+  if (!chatHistory.length) {
+    box.innerHTML = '<div class="empty" style="align-self:stretch"><p>🤖 Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
+    return;
+  }
+  chatHistory.forEach((m) => addChatMsg(m.role, m.content));
+}
+async function sendChat(text) {
+  text = (text || "").trim();
+  if (!text) return;
+  addChatMsg("user", text);
+  chatHistory.push({role: "user", content: text});
+  saveChat();
+  const typing = addChatMsg("assistant typing", "Pensando…");
+  try {
+    const r = await api("/api/ai/chat", {method: "POST", body: {messages: chatHistory}});
+    typing.remove();
+    if (r.reply) {
+      addChatMsg("assistant", r.reply);
+      chatHistory.push({role: "assistant", content: r.reply});
+    }
+    if (r.pending_action) renderChatPending(r.pending_action);
+    saveChat();
+  } catch (e) {
+    typing.remove();
+    if (e.data && e.data.code === "ai_not_configured") {
+      const div = addChatMsg("system", e.message);
+      if (me && me.role === "admin") {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "btn-primary btn-sm"; b.textContent = "Configurar IA";
+        b.style.marginTop = "8px";
+        b.addEventListener("click", () => showView("cuenta"));
+        div.appendChild(document.createElement("br"));
+        div.appendChild(b);
+      }
+    } else {
+      addChatMsg("system", "Error: " + e.message);
+    }
+  }
+  chatScroll();
+}
+$("#chatMessages").addEventListener("click", async (e) => {
+  const confirmBtn = e.target.closest("[data-ai-confirm]");
+  const cancelBtn = e.target.closest("[data-ai-cancel]");
+  if (confirmBtn) {
+    const card = confirmBtn.closest(".chat-pending");
+    confirmBtn.disabled = true;
+    try {
+      const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}});
+      const summary = r.result && (r.result.mensaje || r.result.ok !== undefined) ? JSON.stringify(r.result).slice(0, 400) : JSON.stringify(r.result).slice(0, 400);
+      card.innerHTML = "<strong>✅ " + esc(r.label || "Acción") + " ejecutada.</strong>";
+      chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
+      saveChat();
+      loadDashboard().catch(() => {});
+    } catch (err) {
+      card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
+    }
+    return;
+  }
+  if (cancelBtn) {
+    try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}}); } catch (err) {}
+    const card = cancelBtn.closest(".chat-pending");
+    if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
+    chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
+    saveChat();
+  }
+  const dismiss = e.target.closest("[data-ai-dismiss]");
+  if (dismiss) { const card = dismiss.closest(".chat-pending"); if (card) card.remove(); }
+});
+$("#chatForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("#chatInput").value;
+  $("#chatInput").value = "";
+  sendChat(v);
+});
+$$("[data-suggest]").forEach((b) => b.addEventListener("click", () => sendChat(b.dataset.suggest)));
+$("#btnAIChat").addEventListener("click", () => showView("chat"));
+
+/* ---------- configuracion IA (Cuenta, solo admin guarda) ---------- */
+let aiProvidersInfo = {};
+function aiProviderChanged() {
+  const pid = $("#aiProvider").value;
+  const info = aiProvidersInfo[pid] || {};
+  $("#aiModels").innerHTML = (info.models || []).map((m) => '<option value="' + esc(m) + '">').join("");
+  $("#aiKey").placeholder = info.key_required === false ? "Opcional en este proveedor (Ollama local)" : "Déjala vacía para conservar la actual";
+  if (!$("#aiModel").value && info.models && info.models[0]) $("#aiModel").value = info.models[0];
+}
+async function loadAISettings() {
+  try {
+    const r = await api("/api/ai/settings");
+    aiProvidersInfo = r.providers || {};
+    $("#aiCard").classList.toggle("hidden", !(me && me.role === "admin"));
+    $("#aiProvider").value = r.provider || "openai";
+    $("#aiModel").value = r.model || "";
+    $("#aiEnabled").checked = !!r.enabled;
+    $("#aiKey").value = "";
+    $("#aiKeyStatus").textContent = r.env_key ? "La API key viene de la variable de entorno ERP_AI_API_KEY (esta pantalla no la reemplaza)." :
+      (r.key_masked ? "Key guardada: " + r.key_masked + " (déjala vacía para conservarla)" : "Sin API key guardada para este proveedor.");
+    $("#aiStatus").textContent = r.configured ? "✓ Asistente activo con " + (aiProvidersInfo[r.provider] || {}).label + " · " + r.model :
+      "Todavía no está listo: activa el interruptor y guarda proveedor, modelo y API key.";
+    aiProviderChanged();
+  } catch (e) { /* sin sesion admin en esta vista */ }
+}
+$("#aiProvider").addEventListener("change", aiProviderChanged);
+$("#btnSaveAI").addEventListener("click", async () => {
+  showErr("aiErr", null);
+  const body = {provider: $("#aiProvider").value, model: $("#aiModel").value.trim(), enabled: $("#aiEnabled").checked};
+  const key = $("#aiKey").value.trim();
+  if (key) body.api_key = key;
+  try {
+    await api("/api/ai/settings", {method: "POST", body});
+    toast("Configuración de IA guardada.");
+    loadAISettings();
+  } catch (e) { showErr("aiErr", e); }
+});
+$("#btnTestAI").addEventListener("click", async () => {
+  showErr("aiErr", null);
+  const body = {provider: $("#aiProvider").value, model: $("#aiModel").value.trim()};
+  const key = $("#aiKey").value.trim();
+  if (key) body.api_key = key;
+  try {
+    const r = await api("/api/ai/test", {method: "POST", body});
+    toast("Conexión OK ✓ " + (r.reply ? "· " + r.reply : ""));
+  } catch (e) { showErr("aiErr", e); }
 });
 
 init().catch((e) => { $("#authView").classList.remove("hidden"); console.error(e); });

@@ -7,7 +7,12 @@ Contrato con el nucleo:
     "init_db":   fn(conn),                     # crea tus tablas (prefijo propio)
     "routes":    [(metodo, regex, fn), ...],   # fn(h, match, query)
     "dashboard": fn(conn, ctx) -> {"badge": int, "sub": str}  (opcional)
+    "tools":     [tool, ...]                   # herramientas para la IA del nucleo (opcional)
   }
+Tool: {"name": "mi_herramienta", "label": "Etiqueta legible",
+       "description": "que hace (para el modelo)", "parameters": {JSON schema},
+       "handler": fn(ctx, conn, user, args) -> dict,
+       "admin": bool, "destructive": bool}   # destructive = pide confirmacion en el chat
 Handler `h` que pasa el nucleo por ruta:
   h.db() conn SQLite (mismo erp.db, tablas con tu prefijo)
   h.json(obj, status=200, headers=None)

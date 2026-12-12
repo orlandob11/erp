@@ -124,6 +124,23 @@ Gastos del ERP y reimporta (conserva los usuarios del ERP).
   igual que un plugin de WordPress. El aislamiento real es de datos
   (prefijos de tablas), rutas (`/api/modules/<id>/`) y activación.
 
+## IA del núcleo
+
+En **Cuenta → Inteligencia artificial** (solo administradores) eliges el
+proveedor (OpenAI, Anthropic, Gemini, OpenRouter u Ollama local), pegas tu
+API key — se guarda solo en el servidor y nunca viaja al navegador — y
+activas el asistente. También puedes inyectarla con la variable de entorno
+`ERP_AI_API_KEY` (y bases alternas `ERP_AI_<PROVEEDOR>_BASE`, útil para
+Ollama o pruebas).
+
+El chat (💬 en la barra superior, icono 🤖 en el Home) usa **herramientas**:
+el núcleo expone `erp_resumen`, `erp_usuarios` (admin) y activar/desactivar
+módulos; cada módulo registra las suyas en `register()` devolviendo
+`"tools"` (ver `modules/_template/`). Las de lectura se ejecutan al instante;
+las de escritura/destructivas **se detienen y piden confirmación en el chat**
+(token de un solo uso, 10 min). Todo queda en el log del servidor con el
+usuario que ejecutó la acción.
+
 ## Notas
 
 - Sirve por HTTP en tu red local/VPN. Detrás de un reverse proxy con

@@ -1053,6 +1053,63 @@ def _logo_bytes(conn):
         return None
 
 
+def _fmt_money(ctx, conn, cents):
+    cur = ctx.setting(conn, "currency", "RD$") if ctx else "RD$"
+    return "%s %s" % (cur, format((cents or 0) / 100, ",.2f"))
+
+
+def tool_resumen(ctx, conn, user, args):
+    s = summary_data(conn)
+    return {
+        "por_reportar": _fmt_money(ctx, conn, s["unassigned_cents"]), "gastos_por_reportar": s["unassigned_count"],
+        "por_cobrar": _fmt_money(ctx, conn, s["submitted_cents"]), "reportes_enviados": s["submitted_reports"],
+        "en_borrador": _fmt_money(ctx, conn, s["draft_cents"]), "ya_pagado": _fmt_money(ctx, conn, s["paid_cents"]),
+    }
+
+
+def tool_recientes(ctx, conn, user, args):
+    try:
+        limite = int((args or {}).get("limite") or 5)
+    except (TypeError, ValueError):
+        limite = 5
+    limite = max(1, min(20, limite))
+    rows = conn.execute("SELECT * FROM exp_expenses ORDER BY date DESC, created_at DESC LIMIT ?", (limite,)).fetchall()
+    return {"gastos": [{"fecha": r["date"], "descripcion": r["description"],
+                         "monto": _fmt_money(ctx, conn, r["amount_cents"]), "lugar": r["vendor"],
+                         "en_reporte": bool(r["report_id"])} for r in rows]}
+
+
+def tool_crear(ctx, conn, user, args):
+    args = args or {}
+    parsed, err = parse_expense_fields({
+        "date": args.get("fecha"), "description": args.get("descripcion"),
+        "amount": args.get("monto"), "vendor": args.get("lugar") or "", "notes": args.get("nota") or ""})
+    if err:
+        return {"error": err}
+    date_s, desc, cents, cat, vendor, notes = parsed
+    eid, ts = new_id("e_"), now_iso()
+    conn.execute("""INSERT INTO exp_expenses (id,date,description,amount_cents,category,vendor,notes,photo,report_id,created_by,client_id,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,NULL,?,'',?,?)""",
+                 (eid, date_s, desc, cents, cat, vendor, notes, "", user["id"], ts, ts))
+    conn.commit()
+    return {"ok": True, "id": eid, "descripcion": desc, "monto": _fmt_money(ctx, conn, cents), "fecha": date_s}
+
+
+TOOLS = [
+    {"name": "gastos_resumen", "label": "Resumen de gastos", "description": "Totales de gastos: por reportar, por cobrar, en borrador y pagado. Sin parametros.",
+     "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
+    {"name": "gastos_recientes", "label": "Gastos recientes", "description": "Ultimos gastos registrados (fecha, descripcion, monto, lugar). Parametro opcional limite (1-20).",
+     "parameters": {"type": "object", "properties": {"limite": {"type": "integer", "description": "cantidad, por defecto 5"}}},
+     "handler": tool_recientes},
+    {"name": "gastos_crear", "label": "Crear gasto", "destructive": True,
+     "description": "Crea un gasto reembolsable. Requiere fecha (AAAA-MM-DD), descripcion y monto numerico; lugar y nota opcionales.",
+     "parameters": {"type": "object", "properties": {
+         "fecha": {"type": "string"}, "descripcion": {"type": "string"}, "monto": {"type": "number"},
+         "lugar": {"type": "string"}, "nota": {"type": "string"}}, "required": ["fecha", "descripcion", "monto"]},
+     "handler": tool_crear},
+]
+
+
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS}

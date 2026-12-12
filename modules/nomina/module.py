@@ -1550,6 +1550,62 @@ ROUTES = [
 _CTX = [None]
 
 
+def _fmt_money(ctx, conn, cents):
+    cur = ctx.setting(conn, "currency", "RD$") if ctx else "RD$"
+    return "%s %s" % (cur, format((cents or 0) / 100, ",.2f"))
+
+
+def tool_resumen(ctx, conn, user, args):
+    activos = conn.execute("SELECT COUNT(*) c FROM pay_employees WHERE estado='activo'").fetchone()["c"]
+    pend = conn.execute("SELECT COUNT(*) c FROM pay_periods WHERE pagada=0").fetchone()["c"]
+    last = conn.execute("SELECT * FROM pay_periods ORDER BY year DESC, month DESC, half DESC LIMIT 1").fetchone()
+    ultima = None
+    if last:
+        s = pay_settings(conn, ctx)
+        total = sum(calc_pay(conn, last, e, s)["total_cents"]
+                    for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo'").fetchall())
+        ultima = {"periodo": "%s %02d/%d" % ("1ra Quincena" if last["half"] == 1 else "2da Quincena", last["month"], last["year"]),
+                  "pagada": bool(last["pagada"]), "total": _fmt_money(ctx, conn, total)}
+    return {"empleados_activos": activos, "quincenas_pendientes": pend, "ultima_quincena": ultima}
+
+
+def tool_empleados(ctx, conn, user, args):
+    rows = conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall()
+    return {"empleados": [{"nombre": r["nombre"], "puesto": r["puesto"], "salario_mensual": _fmt_money(ctx, conn, r["salario_cents"]),
+                            "banco": r["banco"]} for r in rows]}
+
+
+def tool_crear_empleado(ctx, conn, user, args):
+    args = args or {}
+    nombre = clean_str(args.get("nombre"), 120)
+    salario = money_cents(args, "salario_cents", "salario")
+    if not nombre or salario is None or salario < 0:
+        return {"error": "nombre y salario mensual requeridos"}
+    eid, ts = new_id("emp_"), now_iso()
+    conn.execute("""INSERT INTO pay_employees (id,nombre,cedula,telefono,puesto,salario_cents,banco,cuenta,fecha_nacimiento,fecha_ingreso,estado,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 (eid, nombre, clean_str(args.get("cedula"), 20), clean_str(args.get("telefono"), 30),
+                  clean_str(args.get("puesto"), 80), salario, clean_str(args.get("banco"), 40),
+                  clean_str(args.get("cuenta"), 40), "", iso_from_any(clean_str(args.get("fecha_ingreso"), 20)), "activo", ts, ts))
+    conn.commit()
+    return {"ok": True, "id": eid, "nombre": nombre, "salario_mensual": _fmt_money(ctx, conn, salario)}
+
+
+TOOLS = [
+    {"name": "nomina_resumen", "label": "Resumen de nómina", "description": "Empleados activos, quincenas pendientes y total de la última quincena. Sin parametros.",
+     "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
+    {"name": "nomina_empleados", "label": "Listar empleados", "description": "Empleados activos con puesto, salario mensual y banco. Sin parametros.",
+     "parameters": {"type": "object", "properties": {}}, "handler": tool_empleados},
+    {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
+     "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
+     "parameters": {"type": "object", "properties": {
+         "nombre": {"type": "string"}, "salario": {"type": "number"}, "puesto": {"type": "string"},
+         "cedula": {"type": "string"}, "banco": {"type": "string"}, "cuenta": {"type": "string"},
+         "fecha_ingreso": {"type": "string"}}, "required": ["nombre", "salario"]},
+     "handler": tool_crear_empleado},
+]
+
+
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS}
