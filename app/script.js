@@ -45,7 +45,7 @@ async function api(path, opts) {
     if (!res.ok) {
       const err = new Error((data && data.error) || ("Error " + res.status));
       err.status = res.status; err.data = data;
-      if (res.status === 401 && me && path !== "/api/me" && path !== "/api/login" && path !== "/api/setup") {
+      if (res.status === 401 && me && path !== "/erp/api/me" && path !== "/erp/api/login" && path !== "/erp/api/setup") {
         toast("Tu sesión expiró. Vuelve a entrar.");
         setTimeout(() => location.reload(), 700);
       }
@@ -197,7 +197,7 @@ function showErr(id, err) {
 
 /* ================= AUTH ================= */
 async function init() {
-  const [sRes, meRes] = await Promise.allSettled([api("/api/setup-needed"), api("/api/me")]);
+  const [sRes, meRes] = await Promise.allSettled([api("/erp/api/setup-needed"), api("/erp/api/me")]);
   const needed = sRes.status === "fulfilled" && sRes.value.needed;
   $("#setupForm").classList.toggle("hidden", !needed);
   $("#loginForm").classList.toggle("hidden", needed);
@@ -255,8 +255,8 @@ $("#logoFile").addEventListener("change", async (e) => {
   showErr("logoErr", null);
   try {
     const data = await processLogo(f);
-    const r = await api("/api/company-logo", {method: "POST", body: {data}});
-    logoUrl = r.logo_url || "/api/company-logo";
+    const r = await api("/erp/api/company-logo", {method: "POST", body: {data}});
+    logoUrl = r.logo_url || "/erp/api/company-logo";
     refreshLogoPreview();
     toast("Logo actualizado. Ya aparece en los PDF de los módulos.");
   } catch (err) { showErr("logoErr", err); }
@@ -264,7 +264,7 @@ $("#logoFile").addEventListener("change", async (e) => {
 $("#btnLogoRemove").addEventListener("click", async () => {
   if (!(await confirmDialog({title: "Quitar logo", message: "Los PDF y volantes dejarán de mostrar el logo de la empresa.", danger: true, confirmText: "Quitar"}))) return;
   try {
-    await api("/api/company-logo", {method: "DELETE"});
+    await api("/erp/api/company-logo", {method: "DELETE"});
     logoUrl = "";
     refreshLogoPreview();
     toast("Logo eliminado.");
@@ -293,7 +293,7 @@ $("#setupForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   showErr("setupErr", null);
   try {
-    const r = await api("/api/setup", {method: "POST", body: {
+    const r = await api("/erp/api/setup", {method: "POST", body: {
       name: $("#setupName").value.trim(), username: $("#setupUser").value.trim(),
       password: $("#setupPass").value, company: $("#setupCompany").value.trim()}});
     enterApp({user: r.user, currency: "RD$"});
@@ -303,12 +303,12 @@ $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   showErr("loginErr", null);
   try {
-    await api("/api/login", {method: "POST", body: {username: $("#loginUser").value.trim(), password: $("#loginPass").value}});
-    enterApp(await api("/api/me"));
+    await api("/erp/api/login", {method: "POST", body: {username: $("#loginUser").value.trim(), password: $("#loginPass").value}});
+    enterApp(await api("/erp/api/me"));
   } catch (err) { showErr("loginErr", err); $("#loginPass").value = ""; }
 });
 $("#btnLogout").addEventListener("click", async () => {
-  try { await api("/api/logout", {method: "POST", body: {}}); } catch (e) {}
+  try { await api("/erp/api/logout", {method: "POST", body: {}}); } catch (e) {}
   location.reload();
 });
 $("#changePassForm").addEventListener("submit", async (e) => {
@@ -316,13 +316,13 @@ $("#changePassForm").addEventListener("submit", async (e) => {
   showErr("cpErr", null);
   if ($("#cpNew").value !== $("#cpConfirm").value) return showErr("cpErr", new Error("La nueva clave no coincide con la confirmación."));
   try {
-    await api("/api/change-password", {method: "POST", body: {current: $("#cpCurrent").value, password: $("#cpNew").value}});
+    await api("/erp/api/change-password", {method: "POST", body: {current: $("#cpCurrent").value, password: $("#cpNew").value}});
     toast("Clave cambiada."); e.target.reset();
   } catch (err) { showErr("cpErr", err); }
 });
 $("#btnSaveSettings").addEventListener("click", async () => {
   try {
-    await api("/api/settings", {method: "POST", body: {company: $("#companyInput").value.trim(), currency: $("#currencyInput").value.trim() || "RD$"}});
+    await api("/erp/api/settings", {method: "POST", body: {company: $("#companyInput").value.trim(), currency: $("#currencyInput").value.trim() || "RD$"}});
     company = $("#companyInput").value.trim(); currency = $("#currencyInput").value.trim() || "RD$";
     toast("Datos guardados."); loadDashboard().catch(() => {});
   } catch (err) { toast(err.message, true); }
@@ -352,7 +352,7 @@ $("#btnRefresh").addEventListener("click", () => {
 /* ================= HOME (apps descubiertas) ================= */
 let homeModulesById = {};
 async function loadDashboard() {
-  const d = await api("/api/dashboard");
+  const d = await api("/erp/api/dashboard");
   company = d.company || company;
   homeModulesById = {};
   (d.modules || []).forEach((m) => { homeModulesById[m.id] = m; });
@@ -368,7 +368,7 @@ async function loadDashboard() {
     (m.sub ? '<span class="app-sub">' + esc(m.sub) + "</span>" : "") +
     "</button>").join("");
   const cuenta = '<button type="button" class="app-tile" id="tileCuenta" aria-label="Cuenta">' +
-    '<span class="app-icon has-img"><img class="app-icon-img" src="/app/icon-512.png" alt="" draggable="false" onerror="this.style.display=\'none\'"></span>' +
+    '<span class="app-icon has-img"><img class="app-icon-img" src="/erp/app/icon-512.png" alt="" draggable="false" onerror="this.style.display=\'none\'"></span>' +
     '<span class="app-name">Cuenta</span><span class="app-sub">Usuarios y ajustes</span></button>';
   $("#appGrid").innerHTML = tiles + cuenta || '<p class="hint" style="grid-column:1/-1">No hay módulos instalados todavía. Agrega una carpeta en <code>modules/</code> (ver <code>modules/_template</code>) y aparecerá aquí.</p>';
   const tc = $("#tileCuenta");
@@ -419,7 +419,7 @@ async function desactivarModulo(m) {
     confirmText: "Desactivar", doneText: "Módulo desactivado.",
     optimistic: () => { pendingModules.add(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
     restore: () => { pendingModules.delete(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
-    execute: async () => { await api("/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: false}}); },
+    execute: async () => { await api("/erp/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: false}}); },
     onDone: () => { pendingModules.delete(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
   });
 }
@@ -472,7 +472,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShort
 
 /* ================= MODULOS INSTALADOS (admin) ================= */
 async function loadModulesAdmin() {
-  const r = await api("/api/modules");
+  const r = await api("/erp/api/modules");
   const box = $("#moduleList");
   const isAdmin = me && me.role === "admin";
   const mods = r.modules.filter((x) => !pendingModules.has(x.id));
@@ -489,7 +489,7 @@ async function loadModulesAdmin() {
   box.querySelectorAll("[data-modtoggle]").forEach((b) => b.addEventListener("click", async () => {
     const m = mods.find((x) => x.id === b.dataset.modtoggle);
     if (!m.enabled) { // activar: inmediato, sin ventana
-      try { await api("/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: true}}); loadModulesAdmin(); loadDashboard().catch(() => {}); toast("Módulo activado."); }
+      try { await api("/erp/api/modules/" + m.id + "/toggle", {method: "POST", body: {enabled: true}}); loadModulesAdmin(); loadDashboard().catch(() => {}); toast("Módulo activado."); }
       catch (err) { toast(err.message, true); }
       return;
     }
@@ -501,7 +501,7 @@ async function loadModulesAdmin() {
 let companiesById = {};
 async function loadCompanies() {
   if (!me || !me.is_super) return;
-  const r = await api("/api/companies");
+  const r = await api("/erp/api/companies");
   $("#platformCard").classList.remove("hidden");
   companiesById = {};
   (r.companies || []).forEach((c) => { companiesById[c.id] = c; });
@@ -517,7 +517,7 @@ async function loadCompanies() {
     const c = companiesById[b.dataset.companyToggle];
     if (!c) return;
     try {
-      await api("/api/companies/" + c.id, {method: "PATCH", body: {active: !c.active}});
+      await api("/erp/api/companies/" + c.id, {method: "PATCH", body: {active: !c.active}});
       toast(c.active ? "Empresa desactivada: sus usuarios ya no pueden entrar." : "Empresa activada.");
       loadCompanies(); loadUsers().catch(() => {});
     } catch (err) { toast(err.message, true); }
@@ -532,7 +532,7 @@ async function loadCompanies() {
 $("#createCompanyForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    const r = await api("/api/companies", {method: "POST", body: {name: $("#ncName").value.trim()}});
+    const r = await api("/erp/api/companies", {method: "POST", body: {name: $("#ncName").value.trim()}});
     e.target.reset();
     toast("Empresa creada: " + ((r.company && r.company.name) || ""));
     loadCompanies();
@@ -541,7 +541,7 @@ $("#createCompanyForm").addEventListener("submit", async (e) => {
 
 /* ================= USUARIOS (solo admin los ve; acotados a su empresa) ================= */
 async function loadUsers() {
-  const r = await api("/api/users");
+  const r = await api("/erp/api/users");
   $("#usersCard").classList.remove("hidden");
   const box = $("#userList");
   const users = r.users.filter((x) => !pendingUsers.has(x.id));
@@ -556,13 +556,13 @@ async function loadUsers() {
   }).join("");
   box.querySelectorAll("[data-user-role]").forEach((b) => b.addEventListener("click", async () => {
     const u = users.find((x) => x.id === b.dataset.userRole);
-    await api("/api/users/" + u.id, {method: "PATCH", body: {role: u.role === "admin" ? "member" : "admin"}});
+    await api("/erp/api/users/" + u.id, {method: "PATCH", body: {role: u.role === "admin" ? "member" : "admin"}});
     loadUsers();
   }));
   box.querySelectorAll("[data-user-active]").forEach((b) => b.addEventListener("click", async () => {
     const u = users.find((x) => x.id === b.dataset.userActive);
     if (!u.active) { // reactivar: inmediato, sin ventana
-      try { await api("/api/users/" + u.id, {method: "PATCH", body: {active: true}}); loadUsers(); toast("Usuario reactivado."); }
+      try { await api("/erp/api/users/" + u.id, {method: "PATCH", body: {active: true}}); loadUsers(); toast("Usuario reactivado."); }
       catch (err) { toast(err.message, true); }
       return;
     }
@@ -575,14 +575,14 @@ async function loadUsers() {
         const row = b.closest(".user-row"); if (row) row.remove(); // fuera al instante
       },
       restore: () => { pendingUsers.delete(u.id); loadUsers(); },
-      execute: async () => { await api("/api/users/" + u.id, {method: "PATCH", body: {active: false}}); },
+      execute: async () => { await api("/erp/api/users/" + u.id, {method: "PATCH", body: {active: false}}); },
       onDone: () => { pendingUsers.delete(u.id); loadUsers(); },
     });
   }));
   box.querySelectorAll("[data-user-pass]").forEach((b) => b.addEventListener("click", async () => {
     const pw = await promptDialog({title: "Restablecer clave", label: "Nueva clave temporal (mínimo 8 caracteres)", password: true, confirmText: "Guardar clave"});
     if (!pw) return;
-    try { await api("/api/users/" + b.dataset.userPass + "/password", {method: "POST", body: {password: pw}}); toast("Clave restablecida."); }
+    try { await api("/erp/api/users/" + b.dataset.userPass + "/password", {method: "POST", body: {password: pw}}); toast("Clave restablecida."); }
     catch (err) { toast(err.message, true); }
   }));
 }
@@ -591,7 +591,7 @@ $("#createUserForm").addEventListener("submit", async (e) => {
   try {
     const body = {name: $("#nuName").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value};
     if (me.is_super && $("#nuCompany").value) body.company_id = $("#nuCompany").value;
-    await api("/api/users", {method: "POST", body});
+    await api("/erp/api/users", {method: "POST", body});
     e.target.reset(); toast("Usuario creado."); loadUsers();
   } catch (err) { toast(err.message, true); }
 });
@@ -705,7 +705,7 @@ function openCommandPalette() {
         sel = 0; render();
         timer = setTimeout(async () => {
           try {
-            const r = await api("/api/search?q=" + encodeURIComponent(q), {quiet: true});
+            const r = await api("/erp/api/search?q=" + encodeURIComponent(q), {quiet: true});
             const serverItems = (r.items || []).map((it) => ({
               label: it.title, sub: it.kind === "Contenido" ? (it.subtitle || "Contenido") : it.kind,
               go: () => {
@@ -812,11 +812,11 @@ try {
 function saveChat() {
   try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
   clearTimeout(saveChat._t);
-  saveChat._t = setTimeout(() => { try { api("/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40), conversation_id: chatConvId}, quiet: true}).then((r) => { if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} } }).catch(() => {}); } catch (e) {} }, 800);
+  saveChat._t = setTimeout(() => { try { api("/erp/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40), conversation_id: chatConvId}, quiet: true}).then((r) => { if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} } }).catch(() => {}); } catch (e) {} }, 800);
 }
 async function loadChatHistory() {
   try {
-    const r = await api("/api/ai/history", {quiet: true});
+    const r = await api("/erp/api/ai/history", {quiet: true});
     if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     if (r.messages && r.messages.length) {
       chatHistory = r.messages.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
@@ -886,7 +886,7 @@ async function sendChat(text) {
   saveChat();
   const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   try {
-    const r = await api("/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
     typing.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
@@ -919,7 +919,7 @@ async function newChatConversation() {
   chatHistory = [];
   chatConvId = null;
   try { localStorage.removeItem("erp-ai-chat"); localStorage.removeItem("erp-ai-chat-id"); } catch (e) {}
-  try { await api("/api/ai/history", {method: "DELETE", body: {conversation_id: oldId}, quiet: true}); } catch (e) {}
+  try { await api("/erp/api/ai/history", {method: "DELETE", body: {conversation_id: oldId}, quiet: true}); } catch (e) {}
   renderChatHistory();
   const hp = $("#chatHistoryPanel");
   if (hp) hp.classList.add("hidden");
@@ -929,7 +929,7 @@ async function renderChatHistoryList() {
   const list = $("#chatHistoryList");
   if (!list) return;
   try {
-    const r = await api("/api/ai/conversations", {quiet: true});
+    const r = await api("/erp/api/ai/conversations", {quiet: true});
     list.innerHTML = (r.conversations || []).length ? r.conversations.map((c) =>
       '<div class="chat-history-item' + (c.id === chatConvId ? " active" : "") + '" data-chat-open="' + esc(c.id) + '" role="button" tabindex="0"><span class="chi-title">' + esc(c.title || "Conversación") + '</span><span class="chi-meta">' + esc(c.count || 0) + ' msgs</span><button type="button" class="btn-mini danger" data-chat-del="' + esc(c.id) + '" aria-label="Borrar conversación">' + icon("trash") + "</button></div>").join("")
       : '<p class="hint">Sin conversaciones anteriores.</p>';
@@ -939,7 +939,7 @@ async function renderChatHistoryList() {
   }
   list.querySelectorAll("[data-chat-del]").forEach((b) => b.addEventListener("click", async (ev) => {
     ev.stopPropagation();
-    try { await api("/api/ai/conversations/" + b.dataset.chatDel, {method: "DELETE", quiet: true}); } catch (e) {}
+    try { await api("/erp/api/ai/conversations/" + b.dataset.chatDel, {method: "DELETE", quiet: true}); } catch (e) {}
     if (b.dataset.chatDel === chatConvId) {
       chatConvId = null;
       chatHistory = [];
@@ -950,7 +950,7 @@ async function renderChatHistoryList() {
   }));
   list.querySelectorAll("[data-chat-open]").forEach((el) => el.addEventListener("click", async () => {
     try {
-      const r = await api("/api/ai/conversations/" + el.dataset.chatOpen, {quiet: true});
+      const r = await api("/erp/api/ai/conversations/" + el.dataset.chatOpen, {quiet: true});
       chatHistory = (r.messages || []).slice(-40);
       chatConvId = r.id;
       try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory)); localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {}
@@ -964,7 +964,7 @@ async function updateAIStatusLine() {
   const el = $("#aiStatusLine");
   if (!el) return;
   try {
-    const r = await api("/api/ai/settings", {quiet: true});
+    const r = await api("/erp/api/ai/settings", {quiet: true});
     const prov = ((r.providers || {})[r.provider] || {}).label || r.provider;
     el.textContent = r.configured ? prov + " · " + r.model : "Sin configurar";
   } catch (e) { el.textContent = "En línea"; }
@@ -980,7 +980,7 @@ function initAIChat() {
       const card = confirmBtn.closest(".chat-pending");
       confirmBtn.disabled = true;
       try {
-        const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
+        const r = await api("/erp/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
         const summary = JSON.stringify(r.result).slice(0, 400);
         card.innerHTML = "<strong>" + icon("check") + " " + esc(r.label || "Acción") + " ejecutada.</strong>";
         chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
@@ -991,7 +991,7 @@ function initAIChat() {
       return;
     }
     if (cancelBtn) {
-      try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}, quiet: true}); } catch (err) {}
+      try { await api("/erp/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}, quiet: true}); } catch (err) {}
       const card = cancelBtn.closest(".chat-pending");
       if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
       chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
@@ -1051,7 +1051,7 @@ function aiProviderChanged() {
 }
 async function loadAISettings() {
   try {
-    const r = await api("/api/ai/settings");
+    const r = await api("/erp/api/ai/settings");
     aiProvidersInfo = r.providers || {};
     $("#aiCard").classList.toggle("hidden", !(me && me.role === "admin"));
     $("#aiProvider").value = r.provider || "openai";
@@ -1072,7 +1072,7 @@ $("#btnSaveAI").addEventListener("click", async () => {
   const key = $("#aiKey").value.trim();
   if (key) body.api_key = key;
   try {
-    await api("/api/ai/settings", {method: "POST", body});
+    await api("/erp/api/ai/settings", {method: "POST", body});
     toast("Configuración de IA guardada.");
     loadAISettings();
   } catch (e) { showErr("aiErr", e); }
@@ -1083,12 +1083,12 @@ $("#btnTestAI").addEventListener("click", async () => {
   const key = $("#aiKey").value.trim();
   if (key) body.api_key = key;
   try {
-    const r = await api("/api/ai/test", {method: "POST", body});
+    const r = await api("/erp/api/ai/test", {method: "POST", body});
     toast("Conexión OK ✓ " + (r.reply ? "· " + r.reply : ""));
   } catch (e) { showErr("aiErr", e); }
 });
 
 init().catch((e) => { $("#authView").classList.remove("hidden"); console.error(e); });
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.register("/erp/sw.js").catch(() => {});
 }

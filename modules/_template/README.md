@@ -2,7 +2,7 @@
 
 Copia esta carpeta a `modules/<tu-modulo>/`, renombra la carpeta, ajusta el
 `id` (debe coincidir con la carpeta) en `module.json`, cambia la constante
-`API` en `app/script.js` y la ruta `/modules/mimodulo/` en `app/index.html`.
+`API` en `app/script.js` y la ruta `/erp/modules/mimodulo/` en `app/index.html`.
 Al reiniciar el núcleo (`docker compose restart`) el módulo aparece en el
 Home. Esta carpeta (`_template`) se ignora al descubrir módulos.
 
@@ -11,8 +11,8 @@ Home. Esta carpeta (`_template`) se ignora al descubrir módulos.
 | Pieza | Qué es |
 |---|---|
 | `module.json` | Manifiesto: `id`, `name`, `version`, `description`, `entry` (backend), `app_dir`, `icon` (tu PWA 512), `order`. |
-| `module.py` | Backend: `register(ctx)` → `{"init_db", "routes", "dashboard"}`. Rutas bajo `/api/modules/<id>/`, tablas con tu prefijo en la BD de cada empresa (`tenants/<empresa>.db`, creada al activar la empresa; `init_db` corre en cada una), archivos propios en tu carpeta por empresa (`uploads/<empresa>/`, usa `ctx.tenant_id(conn)`). Ver el docstring de `module.py`. |
-| `app/` | Tu página en `/modules/<id>/`, con la sesión del núcleo compartida. |
+| `module.py` | Backend: `register(ctx)` → `{"init_db", "routes", "dashboard"}`. Rutas bajo `/erp/api/modules/<id>/` (el nucleo acepta tambien sin prefijo), tablas con tu prefijo en la BD de cada empresa (`tenants/<empresa>.db`, creada al activar la empresa; `init_db` corre en cada una), archivos propios en tu carpeta por empresa (`uploads/<empresa>/`, usa `ctx.tenant_id(conn)`). Ver el docstring de `module.py`. |
+| `app/` | Tu página en `/erp/modules/<id>/`, con la sesión del núcleo compartida. |
 
 ## Kit UI reutilizable (`app/style.css` + `app/script.js`)
 
@@ -32,7 +32,7 @@ todo funcionando:
 - **Logo del núcleo:** el logo de la empresa se sube una sola vez en Cuenta del ERP. En tu backend está disponible con `ctx.logo_bytes(conn)` / `ctx.logo_dataurl(conn)` para incrustarlo en tus PDF/volantes (JPEG).
 - **Chat IA flotante (global):** el botón flotante 💬 abre el sheet del asistente desde cualquier pantalla del módulo (se cierra arrastrando). Copia el bloque `initAIChat()` de `script.js`, el markup `#btnAIChatFloat` + `#aiChatSheet` de `index.html` y los estilos `.ai-fab`/`.chat-*` de `style.css`. El historial se comparte entre el núcleo y los módulos (misma clave de `localStorage`).
 - **Herramientas para la IA:** en `register()` devuelve `"tools": [...]` — cada una con `name`, `label`, `description`, `parameters` (JSON Schema) y `handler(ctx, conn, user, args)`. Las de lectura las usa el chat directamente; marca `"destructive": True` en las de escritura para que el núcleo pida confirmación al usuario antes de ejecutarlas, y `"admin": True` para las que exigen administrador.
-- **Atajos de long-press:** declara `"shortcuts": [{id,label,icon,url}]` en tu `module.json` (URLs dentro de tu página, ej. `/modules/<id>/?accion=...`). El núcleo muestra el menú al mantener presionado tu icono en el Home (o click derecho) y agrega «Desactivar módulo» para administradores. Tu página lee `?accion=` al iniciar y abre lo que corresponda (crear, ir a un tab…).
+- **Atajos de long-press:** declara `"shortcuts": [{id,label,icon,url}]` en tu `module.json` (URLs dentro de tu página, ej. `/erp/modules/<id>/?accion=...`). El núcleo muestra el menú al mantener presionado tu icono en el Home (o click derecho) y agrega «Desactivar módulo» para administradores. Tu página lee `?accion=` al iniciar y abre lo que corresponda (crear, ir a un tab…).
 - **Formularios:** `label` con input/select/textarea, `.row-2`, `.check-row`, `.switch`, `.form-err`, `.hint`, `.inline-form`, `.cal-field`.
 - **Listas/cards:** `.item`, `.card`, `.summary/.sum-card`, `.badge-*`, `.chip`, `.search-box`, `.empty`, botones `.btn-*`, badges de estado.
 - **Animaciones:** entrada de sheets/diálogos/vistas (`.view-in`), press del FAB, barra de progreso del toast, spinner, `prefers-reduced-motion` respetado.

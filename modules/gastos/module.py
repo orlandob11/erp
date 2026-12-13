@@ -210,9 +210,9 @@ def public_expense(row, photos=None):
         "id": row["id"], "date": row["date"], "description": row["description"],
         "amount_cents": row["amount_cents"], "amount": row["amount_cents"] / 100,
         "category": row["category"], "vendor": row["vendor"], "notes": row["notes"],
-        "photo_url": ("/api/modules/gastos/photos/" + first) if first else "",
+        "photo_url": ("/erp/api/modules/gastos/photos/" + first) if first else "",
         "photo_is_pdf": first.endswith(".pdf"),
-        "photos": [{"filename": fn, "url": "/api/modules/gastos/photos/" + fn, "is_pdf": fn.endswith(".pdf")} for fn in photos],
+        "photos": [{"filename": fn, "url": "/erp/api/modules/gastos/photos/" + fn, "is_pdf": fn.endswith(".pdf")} for fn in photos],
         "photo_count": len(photos), "report_id": row["report_id"], "created_by": row["created_by"],
         "created_at": row["created_at"], "updated_at": row["updated_at"],
     }
@@ -1156,10 +1156,10 @@ def search(ctx, conn, user, q):
     for r in conn.execute("SELECT * FROM exp_expenses WHERE description LIKE ? OR vendor LIKE ? ORDER BY date DESC LIMIT 5", (like, like)).fetchall():
         items.append({"title": r["description"],
                       "subtitle": "%s · %s%s" % (dmy(r["date"]), _fmt_money(ctx, conn, r["amount_cents"]), (" · " + r["vendor"]) if r["vendor"] else ""),
-                      "icon": "receipt", "url": "/modules/gastos/?accion=buscar&q=" + _q(q)})
+                      "icon": "receipt", "url": "/erp/modules/gastos/?accion=buscar&q=" + _q(q)})
     for r in conn.execute("SELECT * FROM exp_reports WHERE title LIKE ? ORDER BY created_at DESC LIMIT 3", (like,)).fetchall():
         items.append({"title": r["title"], "subtitle": "Reporte de gastos", "icon": "file",
-                      "url": "/modules/gastos/?accion=reportes"})
+                      "url": "/erp/modules/gastos/?accion=reportes"})
     return items
 
 

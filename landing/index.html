@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ERP — Próximamente</title>
+<meta name="description" content="ERP en la nube para tu negocio: gastos, nómina y más, en un solo lugar. Muy pronto.">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="/erp/app/icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --teal: #0f766e; --teal-dark: #0b5f59; --amber: #f59e0b;
+    --ink: #14201d; --muted: #5f726d; --line: rgba(15,42,38,.1);
+    --bg: #f4f6f5; --card: rgba(255,255,255,.82);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink); background: var(--bg);
+    background-image:
+      radial-gradient(640px 420px at 12% -6%, rgba(20,184,166,.20), transparent 62%),
+      radial-gradient(560px 380px at 96% 108%, rgba(245,158,11,.14), transparent 62%);
+    display: flex; flex-direction: column; min-height: 100dvh;
+  }
+  header.top {
+    display: flex; align-items: center; gap: 10px;
+    padding: 18px clamp(18px, 4vw, 40px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; letter-spacing: -.02em; }
+  .brand svg { display: block; }
+  .top .spacer { flex: 1; }
+  .top nav a {
+    color: var(--teal-dark); text-decoration: none; font-weight: 700; font-size: 15px;
+    padding: 9px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  .top nav a:active { transform: scale(.97); }
+  main { flex: 1; display: grid; place-items: center; padding: 12px 18px 40px; }
+  .card {
+    width: min(560px, 100%); text-align: center;
+    background: var(--card); border: 1px solid var(--line); border-radius: 26px;
+    padding: clamp(28px, 6vw, 48px) clamp(20px, 5vw, 44px);
+    box-shadow: 0 18px 50px rgba(15,42,38,.10);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--teal-dark); background: rgba(20,184,166,.14);
+    border: 1px solid rgba(15,118,110,.25); border-radius: 999px; padding: 6px 13px;
+  }
+  .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+  h1 { font-size: clamp(30px, 6vw, 44px); line-height: 1.08; letter-spacing: -.03em; margin: 20px 0 12px; }
+  h1 .soon { color: var(--teal); }
+  p.lead { color: var(--muted); font-size: clamp(15px, 2.4vw, 17px); line-height: 1.55; max-width: 430px; margin: 0 auto; }
+  .mods { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 26px 0 30px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 13.5px; font-weight: 700; color: var(--ink);
+    background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
+  }
+  .chip svg { color: var(--teal); }
+  .cta {
+    display: inline-flex; align-items: center; gap: 9px;
+    background: var(--teal); color: #fff; text-decoration: none;
+    font-weight: 800; font-size: 16px; border-radius: 999px; padding: 14px 26px;
+    box-shadow: 0 10px 24px rgba(15,118,110,.32);
+  }
+  .cta:active { transform: scale(.97); }
+  .cta svg { color: #fff; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 18px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 48 48" width="30" height="30" aria-hidden="true"><rect x="4" y="4" width="19" height="19" rx="5" fill="#0f766e"/><rect x="25" y="4" width="19" height="19" rx="5" fill="#14b8a6"/><rect x="4" y="25" width="19" height="19" rx="5" fill="#f59e0b"/><rect x="25" y="25" width="19" height="19" rx="5" fill="#0b5f59"/></svg>
+    <span>ERP</span>
+  </div>
+  <span class="spacer"></span>
+  <nav><a href="/erp/">Entrar</a></nav>
+</header>
+<main>
+  <section class="card">
+    <span class="badge"><span class="dot" aria-hidden="true"></span>Próximamente</span>
+    <h1>Tu negocio, <span class="soon">en un solo lugar</span></h1>
+    <p class="lead">Estamos preparando nuestro ERP en la nube: gastos reembolsables, nómina y más módulos para llevar tu empresa al día, con una sola cuenta.</p>
+    <div class="mods">
+      <span class="chip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>Gastos</span>
+      <span class="chip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Nómina</span>
+      <span class="chip"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>Asistente IA</span>
+    </div>
+    <a class="cta" href="/erp/">Acceder al ERP<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+  </section>
+</main>
+<footer>ERP — Muy pronto para todas las empresas.</footer>
+</body>
+</html>

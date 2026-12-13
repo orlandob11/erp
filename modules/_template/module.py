@@ -27,7 +27,7 @@ Handler `h` que pasa el nucleo por ruta:
   ctx.logo_bytes(conn) / ctx.logo_dataurl(conn)  # logo de la empresa (subido en Cuenta)
   ctx.tenant_id(conn)                            # id de la empresa dueña de la conexion
 Pagina propia en app/ (index.html + script.js + style.css), servida en
-/modules/<id>/ con la sesion del nucleo compartida (mismo origen).
+/erp/modules/<id>/ con la sesion del nucleo compartida (mismo origen).
 """
 import os
 

@@ -5,16 +5,16 @@
      revalidacion en segundo plano (stale-while-revalidate) para abrir
      modulos al instante; el cambio de ?v= pide la version nueva.
    Sube CACHE_NAME cuando cambies los assets para invalidar a los clientes. */
-const CACHE_NAME = "erp-v30";
+const CACHE_NAME = "erp-v31";
 const SHELL = [
-  "/",
-  "/app/style.css",
-  "/app/script.js",
-  "/app/sw.js",
-  "/app/icon.svg",
-  "/app/apple-touch-icon.png",
-  "/app/icon-192.png",
-  "/app/manifest.webmanifest",
+  "/erp/",
+  "/erp/app/style.css",
+  "/erp/app/script.js",
+  "/erp/app/sw.js",
+  "/erp/app/icon.svg",
+  "/erp/app/apple-touch-icon.png",
+  "/erp/app/icon-192.png",
+  "/erp/app/manifest.webmanifest",
 ];
 
 self.addEventListener("install", (event) => {
@@ -35,7 +35,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.indexOf("/api/") === 0) return;
+  if (event.request.method !== "GET" || url.pathname.indexOf("/erp/api/") === 0) return;
   const isNavigate = event.request.mode === "navigate";
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
@@ -55,7 +55,7 @@ self.addEventListener("fetch", (event) => {
       if (hit) return hit;
       const loose = await cache.match(event.request, {ignoreSearch: true});
       if (loose) return loose;
-      if (isNavigate) return cache.match("/");
+      if (isNavigate) return cache.match("/erp/");
       throw err;
     }
   })());

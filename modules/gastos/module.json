@@ -12,19 +12,19 @@
       "id": "nuevo-gasto",
       "label": "Nuevo gasto",
       "icon": "receipt",
-      "url": "/modules/gastos/?accion=nuevo-gasto"
+      "url": "/erp/modules/gastos/?accion=nuevo-gasto"
     },
     {
       "id": "nuevo-reporte",
       "label": "Nuevo reporte",
       "icon": "file",
-      "url": "/modules/gastos/?accion=nuevo-reporte"
+      "url": "/erp/modules/gastos/?accion=nuevo-reporte"
     },
     {
       "id": "reportes",
       "label": "Ver reportes",
       "icon": "list",
-      "url": "/modules/gastos/?accion=reportes"
+      "url": "/erp/modules/gastos/?accion=reportes"
     }
   ]
 }

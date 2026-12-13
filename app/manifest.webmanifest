@@ -1,28 +1,28 @@
 {
   "name": "ERP — Gastos, 606 y Nómina",
   "short_name": "ERP",
-  "start_url": "/",
+  "start_url": "/erp/",
   "display": "standalone",
   "background_color": "#f4f6f5",
   "theme_color": "#0f766e",
   "icons": [
-    { "src": "/app/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/erp/app/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/erp/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/erp/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/erp/app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
     {
       "name": "Nuevo gasto",
       "short_name": "Gasto",
-      "url": "/?accion=nuevo-gasto",
-      "icons": [{ "src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "/erp/?accion=nuevo-gasto",
+      "icons": [{ "src": "/erp/app/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Nómina",
       "short_name": "Nómina",
-      "url": "/?view=nomina",
-      "icons": [{ "src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "/erp/?view=nomina",
+      "icons": [{ "src": "/erp/app/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

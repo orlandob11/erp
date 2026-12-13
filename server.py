@@ -35,6 +35,8 @@ from urllib.parse import urlparse, parse_qs
 PORT = int(os.environ.get("PORT", "80"))
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE, "erp.db")
+APP_PREFIX = "/erp"  # el ERP vive bajo /erp/; la raiz (/) es la landing del SaaS
+LANDING_DIR = os.path.join(BASE, "landing")
 MODULES_DIR = os.path.join(BASE, "modules")
 SESSION_DAYS = 30
 PBKDF2_ITER = 200_000
@@ -254,6 +256,16 @@ def migrate_legacy_tenant(core_conn):
     core_conn.commit()
     print("ERP: migracion multitenant completa (empresa co_default, datos en %s)" % tpath, flush=True)
 
+def _strip_prefix(path):
+    """Quita el prefijo /erp si viene; las rutas conocidas siguen sin prefijo.
+    Las URLs viejas sin prefijo (/api/..., /modules/...) siguen funcionando."""
+    if path == APP_PREFIX:
+        return "/"
+    if path.startswith(APP_PREFIX + "/"):
+        return path[len(APP_PREFIX):]
+    return path
+
+
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
@@ -405,7 +417,7 @@ def discover_modules(conn):
             "version": clean_str(manifest.get("version"), 20),
             "order": manifest.get("order") if isinstance(manifest.get("order"), (int, float)) else 100,
             "icon": clean_str(manifest.get("icon", "icon-512.png"), 80),
-            "page": "/modules/%s/" % mid,
+            "page": APP_PREFIX + "/modules/%s/" % mid,
             "loaded": False, "error": "", "routes": [], "dashboard": None, "tools": [], "search": None,
         }
         try:
@@ -477,7 +489,7 @@ def module_public(m, conn=None):
     return {
         "id": m["id"], "name": m["name"], "version": m["version"],
         "description": m["description"], "order": m["order"],
-        "icon": "/modules/%s/%s" % (m["id"], m["icon"].lstrip("/")),
+        "icon": APP_PREFIX + "/modules/%s/%s" % (m["id"], m["icon"].lstrip("/")),
         "url": m["page"], "loaded": m["loaded"], "error": m["error"],
         "enabled": bool(row["enabled"]) if row else module_enabled(m["id"]),
         "routes": len(m["routes"]),
@@ -1193,7 +1205,10 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- GET ----------
     def _do_GET(self):
         parsed = urlparse(self.path)
-        path, q = parsed.path, parse_qs(parsed.query)
+        raw_path = parsed.path
+        if raw_path in ("/", "/index.html", "/landing", "/landing/"):
+            return self._serve_static_file(os.path.join(LANDING_DIR, "index.html"))
+        path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
 
         if path == "/api/health":
             self.json({"ok": True, "app": "erp", "modules": [m["id"] for m in enabled_modules()]})
@@ -1216,7 +1231,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
                                "company": get_setting(conn, "company", ""),
-                               "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
+                               "logo_url": APP_PREFIX + "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
                 finally:
                     conn.close()
             else:
@@ -1229,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.json({"currency": get_setting(conn, "currency", "RD$"),
                            "company": get_setting(conn, "company", ""),
-                           "logo_url": "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
+                           "logo_url": APP_PREFIX + "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
             finally:
                 conn.close()
             return
@@ -1420,7 +1435,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def _do_POST(self):
         parsed = urlparse(self.path)
-        path, q = parsed.path, parse_qs(parsed.query)
+        path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
 
         if path == "/api/setup":
             data = self.body()
@@ -1670,7 +1685,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
-            self.json({"ok": True, "logo_url": "/api/company-logo"})
+            self.json({"ok": True, "logo_url": APP_PREFIX + "/api/company-logo"})
             return
 
         if path == "/api/ai/history":
@@ -1819,7 +1834,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- PATCH ----------
     def _do_PATCH(self):
         parsed = urlparse(self.path)
-        path, q = parsed.path, parse_qs(parsed.query)
+        path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
         m = re.match(r"^/api/companies/([A-Za-z0-9_]+)$", path)
         if m:
             if not self.require_super():
@@ -1884,7 +1899,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- DELETE ----------
     def _do_DELETE(self):
         parsed = urlparse(self.path)
-        path, q = parsed.path, parse_qs(parsed.query)
+        path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
         if path == "/api/ai/history":
             user = self.require_auth()
             if not user:

@@ -17,7 +17,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 18099
-BASE = "http://127.0.0.1:%d" % PORT
+BASE = "http://127.0.0.1:%d/erp" % PORT  # el ERP vive bajo /erp/; la raiz es la landing
 cookies = {}
 fails = []
 
@@ -76,6 +76,16 @@ def main():
             check("arranque", False, "sin respuesta en /api/health")
             return 1
         check("health + headers de seguridad", s == 200 and "Content-Security-Policy" in hdrs and hdrs.get("X-Content-Type-Options") == "nosniff", dict(hdrs))
+
+        # URL publica: landing en la raiz, ERP bajo /erp/, compat sin prefijo
+        with urllib.request.urlopen("http://127.0.0.1:%d/" % PORT) as resp:
+            landing = resp.read().decode("utf-8", "replace")
+        check("landing en la raiz (proximamente)", "Próximamente" in landing and 'href="/erp/"' in landing, landing[:200])
+        with urllib.request.urlopen("http://127.0.0.1:%d/erp/" % PORT) as resp:
+            erp_home = resp.read().decode("utf-8", "replace")
+        check("erp bajo /erp/", 'id="authView"' in erp_home, erp_home[:200])
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/health" % PORT) as resp:
+            check("compat: /api/health sin prefijo sigue 200", resp.status == 200)
         check("modulos descubiertos", sorted(j.get("modules") or []) == ["gastos", "nomina"], j)
 
         s, _, j = req("POST", "/api/login", {"username": "x", "password": "claveincorrecta"}, headers={"Origin": "https://evil.example"})

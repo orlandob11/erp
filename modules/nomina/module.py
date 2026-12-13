@@ -1616,14 +1616,14 @@ def search(ctx, conn, user, q):
     for r in conn.execute("SELECT * FROM pay_employees WHERE nombre LIKE ? OR cedula LIKE ? ORDER BY nombre LIMIT 5", (like, like)).fetchall():
         items.append({"title": r["nombre"],
                       "subtitle": "%s%s · %s" % (r["puesto"] or "Sin puesto", ((" · " + _fmt_money(ctx, conn, r["salario_cents"]) + "/mes") if r["salario_cents"] else ""), r["estado"]),
-                      "icon": "users", "url": "/modules/nomina/?accion=empleados&q=" + _q(q)})
+                      "icon": "users", "url": "/erp/modules/nomina/?accion=empleados&q=" + _q(q)})
     meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
     ql = q.lower()
     for r in conn.execute("SELECT * FROM pay_periods ORDER BY year DESC, month DESC, half DESC LIMIT 24").fetchall():
         label = "%s %02d/%d" % ("1ra Quincena" if r["half"] == 1 else "2da Quincena", r["month"], r["year"])
         if ql in label.lower() or meses[r["month"] - 1] in ql or ql in str(r["year"]):
             items.append({"title": label, "subtitle": "Pagada" if r["pagada"] else "Pendiente",
-                          "icon": "calendar", "url": "/modules/nomina/?accion=quincenas"})
+                          "icon": "calendar", "url": "/erp/modules/nomina/?accion=quincenas"})
             if len(items) >= 8:
                 break
     return items

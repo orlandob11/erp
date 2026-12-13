@@ -8,7 +8,7 @@
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const API = "/api/modules/mimodulo"; // <-- la de tu modulo
+const API = "/erp/api/modules/mimodulo"; // <-- la de tu modulo
 
 /* ---------- fechas ---------- */
 function todayISO() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -448,11 +448,11 @@ try {
 function saveChat() {
   try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
   clearTimeout(saveChat._t);
-  saveChat._t = setTimeout(() => { try { api("/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40), conversation_id: chatConvId}, quiet: true}).then((r) => { if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} } }).catch(() => {}); } catch (e) {} }, 800);
+  saveChat._t = setTimeout(() => { try { api("/erp/api/ai/history", {method: "POST", body: {messages: chatHistory.slice(-40), conversation_id: chatConvId}, quiet: true}).then((r) => { if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} } }).catch(() => {}); } catch (e) {} }, 800);
 }
 async function loadChatHistory() {
   try {
-    const r = await api("/api/ai/history", {quiet: true});
+    const r = await api("/erp/api/ai/history", {quiet: true});
     if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     if (r.messages && r.messages.length) {
       chatHistory = r.messages.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
@@ -522,7 +522,7 @@ async function sendChat(text) {
   saveChat();
   const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   try {
-    const r = await api("/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
     typing.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
@@ -555,7 +555,7 @@ async function newChatConversation() {
   chatHistory = [];
   chatConvId = null;
   try { localStorage.removeItem("erp-ai-chat"); localStorage.removeItem("erp-ai-chat-id"); } catch (e) {}
-  try { await api("/api/ai/history", {method: "DELETE", body: {conversation_id: oldId}, quiet: true}); } catch (e) {}
+  try { await api("/erp/api/ai/history", {method: "DELETE", body: {conversation_id: oldId}, quiet: true}); } catch (e) {}
   renderChatHistory();
   const hp = $("#chatHistoryPanel");
   if (hp) hp.classList.add("hidden");
@@ -565,7 +565,7 @@ async function renderChatHistoryList() {
   const list = $("#chatHistoryList");
   if (!list) return;
   try {
-    const r = await api("/api/ai/conversations", {quiet: true});
+    const r = await api("/erp/api/ai/conversations", {quiet: true});
     list.innerHTML = (r.conversations || []).length ? r.conversations.map((c) =>
       '<div class="chat-history-item' + (c.id === chatConvId ? " active" : "") + '" data-chat-open="' + esc(c.id) + '" role="button" tabindex="0"><span class="chi-title">' + esc(c.title || "Conversación") + '</span><span class="chi-meta">' + esc(c.count || 0) + ' msgs</span><button type="button" class="btn-mini danger" data-chat-del="' + esc(c.id) + '" aria-label="Borrar conversación">' + icon("trash") + "</button></div>").join("")
       : '<p class="hint">Sin conversaciones anteriores.</p>';
@@ -575,7 +575,7 @@ async function renderChatHistoryList() {
   }
   list.querySelectorAll("[data-chat-del]").forEach((b) => b.addEventListener("click", async (ev) => {
     ev.stopPropagation();
-    try { await api("/api/ai/conversations/" + b.dataset.chatDel, {method: "DELETE", quiet: true}); } catch (e) {}
+    try { await api("/erp/api/ai/conversations/" + b.dataset.chatDel, {method: "DELETE", quiet: true}); } catch (e) {}
     if (b.dataset.chatDel === chatConvId) {
       chatConvId = null;
       chatHistory = [];
@@ -586,7 +586,7 @@ async function renderChatHistoryList() {
   }));
   list.querySelectorAll("[data-chat-open]").forEach((el) => el.addEventListener("click", async () => {
     try {
-      const r = await api("/api/ai/conversations/" + el.dataset.chatOpen, {quiet: true});
+      const r = await api("/erp/api/ai/conversations/" + el.dataset.chatOpen, {quiet: true});
       chatHistory = (r.messages || []).slice(-40);
       chatConvId = r.id;
       try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory)); localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {}
@@ -600,7 +600,7 @@ async function updateAIStatusLine() {
   const el = $("#aiStatusLine");
   if (!el) return;
   try {
-    const r = await api("/api/ai/settings", {quiet: true});
+    const r = await api("/erp/api/ai/settings", {quiet: true});
     const prov = ((r.providers || {})[r.provider] || {}).label || r.provider;
     el.textContent = r.configured ? prov + " · " + r.model : "Sin configurar";
   } catch (e) { el.textContent = "En línea"; }
@@ -616,7 +616,7 @@ function initAIChat() {
       const card = confirmBtn.closest(".chat-pending");
       confirmBtn.disabled = true;
       try {
-        const r = await api("/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
+        const r = await api("/erp/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
         const summary = JSON.stringify(r.result).slice(0, 400);
         card.innerHTML = "<strong>" + icon("check") + " " + esc(r.label || "Acción") + " ejecutada.</strong>";
         chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
@@ -627,7 +627,7 @@ function initAIChat() {
       return;
     }
     if (cancelBtn) {
-      try { await api("/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}, quiet: true}); } catch (err) {}
+      try { await api("/erp/api/ai/cancel", {method: "POST", body: {token: cancelBtn.dataset.aiCancel}, quiet: true}); } catch (err) {}
       const card = cancelBtn.closest(".chat-pending");
       if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
       chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
@@ -677,8 +677,8 @@ function initAIChat() {
 
 /* ---------- demo de la plantilla (borra al copiar) ---------- */
 async function init() {
-  try { await api("/api/me"); }
-  catch (e) { location.href = "/"; return; }
+  try { await api("/erp/api/me"); }
+  catch (e) { location.href = "/erp/"; return; }
   setupSheetDrag();
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
   document.addEventListener("click", (e) => { if (e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
@@ -704,7 +704,7 @@ document.addEventListener("click", (e) => { const b = e.target.closest("[data-sh
   on("#demoConfirm", async () => { if (await confirmDialog({title: "¿Eliminar?", message: "Esta acción no se puede deshacer.", danger: true, confirmText: "Eliminar"})) toast("Confirmado"); });
   on("#demoPrompt", async () => { const v = await promptDialog({title: "Nueva clave", label: "Clave temporal", password: true, required: false}); if (v !== null) toast("Valor: " + v); });
   on("#demoCalBtn", (e) => openCalendar(e.currentTarget, {value: $("#demoCal").value, onPick: (iso) => { $("#demoCal").value = iso; }}));
-  on("#demoLoad", async () => { try { await api("/api/modules"); } catch (e) { toast(e.message, true); } });
+  on("#demoLoad", async () => { try { await api("/erp/api/modules"); } catch (e) { toast(e.message, true); } });
   $$("#demoList [data-demo-del]").forEach((b) => b.addEventListener("click", async () => {
     const item = b.closest(".item");
     await undoableDelete({

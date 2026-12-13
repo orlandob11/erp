@@ -12,13 +12,13 @@
       "id": "uno",
       "label": "Ir a Uno",
       "icon": "file",
-      "url": "/modules/mimodulo/?accion=uno"
+      "url": "/erp/modules/mimodulo/?accion=uno"
     },
     {
       "id": "dos",
       "label": "Ir a Dos",
       "icon": "list",
-      "url": "/modules/mimodulo/?accion=dos"
+      "url": "/erp/modules/mimodulo/?accion=dos"
     }
   ]
 }

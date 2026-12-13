@@ -8,7 +8,8 @@ muestra en el Home como un icono más. **Login único** para todo.
 ```
 erp/
 ├── server.py              # NÚCLEO: sesiones, usuarios, ajustes, descubrimiento
-├── app/                   # Frontend del núcleo: login, Home (launcher), Cuenta
+├── landing/               # Landing pública del SaaS en la raíz (/) — «Próximamente»
+├── app/                   # Frontend del núcleo (bajo /erp/): login, Home (launcher), Cuenta
 ├── modules/               # ← cada aplicación instalada vive aquí
 │   ├── _template/         # plantilla para crear un módulo (se ignora al descubrir)
 │   └── gastos/            # ← primer módulo (ejemplo completo)
@@ -29,12 +30,12 @@ erp/
    tocar el núcleo.
 2. **Backend:** `module.py` exporta `register(ctx)` que devuelve
    `{"init_db": fn(conn), "routes": [(método, regex, fn), ...], "dashboard": fn}`.
-   Las rutas viven bajo `/api/modules/<id>/...` y reciben el handler del
+   Las rutas viven bajo `/erp/api/modules/<id>/...` y reciben el handler del
    núcleo (`h.json`, `h.body`, `h.require_auth`, `h.db`, `h.setting`,
    `h.send_bytes`). Las tablas son del módulo (prefijo propio) y viven en la
    BD de cada empresa (ver «Multitenencia»).
 3. **Frontend:** la página del módulo (`app/`) se sirve en
-   `/modules/<id>/` con la **misma sesión** del núcleo (misma cookie).
+   `/erp/modules/<id>/` con la **misma sesión** del núcleo (misma cookie).
    Arriba a la izquierda lleva el botón **Inicio** que vuelve al Home.
    Dentro del módulo, en móvil, un tab-bar inferior cambia de sección
    (en escritorio, el control segmentado).
@@ -62,6 +63,17 @@ aparecerá en el Home.
 > **No toca las apps que ya tienes.** Gastos (8086), 606 (8087) y
 > Nóminapp (8085) siguen en sus carpetas/puertos, intactos. El ERP tiene
 > su propia carpeta y bases (ver «Multitenencia»).
+
+## URL públicas
+
+- `/` — **landing del SaaS** (`landing/index.html`): página sencilla de
+  «Próximamente» con acceso al ERP. Es lo que se ve en la raíz; aquí
+  vivirá el sitio público cuando se lance.
+- `/erp/` — el ERP completo (login, Home, Cuenta) y todo su API
+  (`/erp/api/...`) y páginas de módulos (`/erp/modules/<id>/`). El
+  servidor acepta también las rutas sin prefijo (`/api/...`) por
+  compatibilidad con enlaces/marcadores viejos, pero la UI siempre
+  genera URLs con `/erp/`.
 
 ## Multitenencia (una base por empresa)
 
@@ -103,7 +115,7 @@ docker compose up -d
 docker compose logs -f   # opcional
 ```
 
-Queda en `http://<ip-del-servidor>:8088/`. La primera vez creas tu cuenta
+La landing pública queda en `http://<ip-del-servidor>:8088/` y el ERP en `http://<ip-del-servidor>:8088/erp/`. La primera vez creas tu cuenta
 (administrador). Si importas los datos de Gastos (abajo), entras con tu
 usuario y clave de siempre.
 
@@ -130,8 +142,8 @@ Gastos del ERP y reimporta (conserva los usuarios del ERP).
 | GET | `/api/me` · `/api/settings` · `/api/dashboard` (Home: módulos + insignias) |
 | GET | `/api/modules` (instalados, con estado) · POST `/api/modules/<id>/toggle` (admin) |
 | GET/POST/PATCH | `/api/users` (solo admin) |
-| * | `/api/modules/gastos/*` — rutas del módulo Gastos (ver su `module.py`) |
-| GET | `/` (Home) · `/modules/<id>/` (página de cada módulo) |
+| * | `/erp/api/modules/gastos/*` — rutas del módulo Gastos (ver su `module.py`) |
+| GET | `/` (landing pública) · `/erp/` (ERP: login/Home) · `/erp/modules/<id>/` (página de cada módulo) |
 
 ## Core: seguridad y operación
 
@@ -145,7 +157,7 @@ Gastos del ERP y reimporta (conserva los usuarios del ERP).
 - **Robustez:** keep-alive HTTP/1.1, timeout de socket 30 s, `busy_timeout`
   SQLite, envoltorio anti-crash por ruta (un error devuelve 500 JSON, no
   corta la conexión), setup atómico y healthcheck de Docker
-  (`/api/health` cada 30 s). Log de acceso con `ERP_LOG=1`.
+  (`/erp/api/health` cada 30 s). Log de acceso con `ERP_LOG=1`.
 - **UX:** palette `Ctrl/Cmd+K` (módulos y atajos), banner sin conexión,
   skeleton en el Home, foco visible global, botón de instalación PWA
   cuando el navegador lo ofrece, y retorno al login si la sesión expira.
@@ -154,7 +166,7 @@ Gastos del ERP y reimporta (conserva los usuarios del ERP).
 - **Modelo de confianza:** los módulos son código del propio servidor
   (se cargan con `importlib`): instalar un módulo = confiar en su código,
   igual que un plugin de WordPress. El aislamiento real es de datos
-  (prefijos de tablas), rutas (`/api/modules/<id>/`) y activación.
+  (prefijos de tablas), rutas (`/erp/api/modules/<id>/`) y activación.
 
 ## IA del núcleo
 
