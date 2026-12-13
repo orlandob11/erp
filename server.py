@@ -100,6 +100,37 @@ def _create_core_schema(conn):
         conn.execute("ALTER TABLE users ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
     if "is_super" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN is_super INTEGER NOT NULL DEFAULT 0")
+    # Plataforma SaaS (panel /super/): planes, suscripciones y eventos de la landing
+    conn.execute("""CREATE TABLE IF NOT EXISTS plans (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
+        price_cents INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'RD$',
+        max_users INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS subscriptions (
+        id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id),
+        plan_id TEXT NOT NULL REFERENCES plans(id), status TEXT NOT NULL DEFAULT 'trial',
+        trial_end TEXT NOT NULL DEFAULT '', period_end TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL DEFAULT '',
+        referrer TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
+        company_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
+        meta TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_subs_company ON subscriptions(company_id)")
+    _ts = now_iso()
+    for pid, pname, pslug, price, maxu, desc in [
+        ("pl_basico", "Básico", "basico", 0, 3, "Para empezar: hasta 3 usuarios."),
+        ("pl_pro", "Pro", "pro", 200000, 25, "Para negocios en crecimiento: hasta 25 usuarios."),
+        ("pl_empresa", "Empresa", "empresa", 500000, 0, "Sin limite de usuarios y soporte prioritario."),
+    ]:
+        conn.execute("INSERT OR IGNORE INTO plans (id,name,slug,price_cents,currency,max_users,description,active,created_at) VALUES (?,?,?,?,'RD$',?,?,1,?)",
+                     (pid, pname, pslug, price, maxu, desc, _ts))
+    # Empresas existentes sin suscripcion (legado): plan Empresa activo, sin vencimiento
+    for crow in conn.execute("SELECT id FROM companies").fetchall():
+        if not conn.execute("SELECT 1 FROM subscriptions WHERE company_id=? LIMIT 1", (crow["id"],)).fetchone():
+            conn.execute("INSERT INTO subscriptions (id,company_id,plan_id,status,trial_end,period_end,created_at,updated_at) VALUES (?,?,?,'active','','',?,?)",
+                         (new_id("sb_"), crow["id"], "pl_empresa", _ts, _ts))
     conn.commit()
     return conn
 
@@ -167,7 +198,7 @@ def tenant_db(cid=None):
     return conn
 
 
-def create_company(core_conn, name, slug_hint=""):
+def create_company(core_conn, name, slug_hint="", plan_id="", trial_days=14):
     import unicodedata
     base_slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", name or "empresa").encode("ascii", "ignore").decode().lower()).strip("-") or "empresa"
     slug = (slug_hint or base_slug)[:40]
@@ -180,7 +211,170 @@ def create_company(core_conn, name, slug_hint=""):
     core_conn.execute("INSERT INTO companies (id, name, slug, active, created_at) VALUES (?,?,?,?,?)", (cid, clean_str(name, 80), slug, 1, ts))
     core_conn.commit()
     tenant_db(cid).close()
+    plan = None
+    if plan_id:
+        plan = core_conn.execute("SELECT * FROM plans WHERE id=? AND active=1", (plan_id,)).fetchone()
+    if not plan:
+        plan = core_conn.execute("SELECT * FROM plans WHERE slug='pro'").fetchone() or core_conn.execute("SELECT * FROM plans WHERE active=1 ORDER BY price_cents LIMIT 1").fetchone()
+    if plan:
+        _create_subscription(core_conn, cid, plan["id"], "trial", trial_days=int(trial_days or 0))
+    _record_event(core_conn, "company_created", meta=clean_str(name, 80), company_id=cid)
+    core_conn.commit()
     return cid
+
+
+def _iso_plus_days(days):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + int(days) * 86400))
+
+
+def _iso_add_days(iso, days):
+    import calendar as _cal
+    try:
+        t = time.strptime(iso, "%Y-%m-%dT%H:%M:%S")
+    except Exception:
+        return _iso_plus_days(days)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(_cal.timegm(t) + int(days) * 86400))
+
+
+def _record_event(conn, kind, path="", referrer="", ip="", company_id="", user_id="", meta=""):
+    conn.execute("INSERT INTO events (id,kind,path,referrer,ip,company_id,user_id,meta,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (new_id("ev_"), kind, clean_str(path, 120), clean_str(referrer, 300), clean_str(ip, 45),
+                  clean_str(company_id, 40), clean_str(user_id, 40), clean_str(meta, 200), now_iso()))
+
+
+def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
+    """Inserta una suscripcion (la mas reciente manda). No hace commit."""
+    ts = now_iso()
+    sid = new_id("sb_")
+    trial_end = _iso_plus_days(trial_days) if status == "trial" else ""
+    period_end = _iso_plus_days(period_days) if period_days else ""
+    conn.execute("INSERT INTO subscriptions (id,company_id,plan_id,status,trial_end,period_end,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                 (sid, cid, plan_id, status, trial_end, period_end, ts, ts))
+    return sid
+
+
+def _latest_subscription(conn, cid):
+    return conn.execute("""SELECT s.*, p.name AS plan_name, p.slug AS plan_slug,
+        p.price_cents AS plan_price_cents, p.max_users AS plan_max_users
+        FROM subscriptions s LEFT JOIN plans p ON p.id=s.plan_id
+        WHERE s.company_id=? ORDER BY s.rowid DESC LIMIT 1""", (cid,)).fetchone()
+
+
+def _access_block(conn, urow):
+    """'' si el usuario puede operar; mensaje (403) si su empresa/suscripcion no."""
+    keys = urow.keys() if hasattr(urow, "keys") else []
+    if "is_super" in keys and urow["is_super"]:
+        return ""
+    cid = urow["company_id"] if "company_id" in keys else ""
+    if not cid:
+        return ""
+    crow = conn.execute("SELECT active FROM companies WHERE id=?", (cid,)).fetchone()
+    if crow and not crow["active"]:
+        return "esta empresa esta desactivada; contacta al administrador de la plataforma"
+    sub = _latest_subscription(conn, cid)
+    if not sub:
+        return ""  # sin suscripcion registrada no se bloquea (fail-open legado)
+    st, now = sub["status"], now_iso()
+    if st == "trial" and sub["trial_end"] and now > sub["trial_end"]:
+        return "el periodo de prueba de esta empresa vencio; contacta al administrador de la plataforma para renovarlo"
+    if st == "active" and sub["period_end"] and now > sub["period_end"]:
+        return "la suscripcion de esta empresa vencio; contacta al administrador de la plataforma para renovarla"
+    if st == "past_due":
+        return "la suscripcion de esta empresa tiene un pago pendiente; contacta al administrador de la plataforma"
+    if st in ("canceled", "expired"):
+        return "la suscripcion de esta empresa esta cancelada; contacta al administrador de la plataforma"
+    return ""
+
+
+SUB_STATUSES = ("trial", "active", "past_due", "canceled", "expired")
+
+
+def _plan_public(row):
+    return {"id": row["id"], "name": row["name"], "slug": row["slug"],
+            "price_cents": row["price_cents"], "price": (row["price_cents"] or 0) / 100,
+            "currency": row["currency"], "max_users": row["max_users"],
+            "description": row["description"], "active": bool(row["active"])}
+
+
+def _subscription_public(row):
+    if not row:
+        return None
+    keys = row.keys()
+    return {"id": row["id"], "company_id": row["company_id"], "plan_id": row["plan_id"],
+            "plan_name": row["plan_name"] if "plan_name" in keys else "",
+            "status": row["status"], "trial_end": row["trial_end"], "period_end": row["period_end"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+
+def _company_public(conn, crow):
+    sub = _latest_subscription(conn, crow["id"]) if crow["id"] else None
+    return {"id": crow["id"], "name": crow["name"], "slug": crow["slug"],
+            "active": bool(crow["active"]), "created_at": crow["created_at"],
+            "users": conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=?", (crow["id"],)).fetchone()["c"],
+            "active_users": conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND active=1", (crow["id"],)).fetchone()["c"],
+            "subscription": _subscription_public(sub)}
+
+
+def _super_stats(conn):
+    """Metricas de la plataforma para el panel /super/: empresas, suscripciones,
+    visitas a la landing y conversion (visita -> clic -> empresa creada)."""
+    companies = conn.execute("SELECT * FROM companies ORDER BY created_at DESC").fetchall()
+    latest = {}
+    for r in conn.execute("SELECT * FROM subscriptions ORDER BY rowid DESC").fetchall():
+        latest.setdefault(r["company_id"], r)
+    plans = {r["id"]: r for r in conn.execute("SELECT * FROM plans").fetchall()}
+    by_status, by_plan, mrr = {}, {}, 0
+    for cid, sub in latest.items():
+        by_status[sub["status"]] = by_status.get(sub["status"], 0) + 1
+        pr = plans.get(sub["plan_id"])
+        if pr:
+            by_plan[pr["name"]] = by_plan.get(pr["name"], 0) + 1
+            if sub["status"] == "active":
+                mrr += pr["price_cents"] or 0
+    def ev_count(kind, since=""):
+        sql = "SELECT COUNT(*) c FROM events WHERE kind=?"
+        args = [kind]
+        if since:
+            sql += " AND created_at>=?"
+            args.append(since)
+        return conn.execute(sql, args).fetchone()["c"]
+    since30 = _iso_plus_days(-30)
+    visits = ev_count("visit")
+    visits30 = ev_count("visit", since30)
+    ctas = ev_count("cta")
+    created = ev_count("company_created")
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    visits_today = ev_count("visit", today)
+    uniq30 = conn.execute("SELECT COUNT(DISTINCT ip) c FROM events WHERE kind='visit' AND ip<>'' AND created_at>=?", (since30,)).fetchone()["c"]
+    # visitas por dia (ultimos 14 dias, con ceros)
+    since14 = _iso_plus_days(-13)[:10]
+    per_day = {r["day"]: r["c"] for r in conn.execute(
+        "SELECT substr(created_at,1,10) AS day, COUNT(*) c FROM events WHERE kind='visit' AND created_at>=? GROUP BY day", (since14,)).fetchall()}
+    days = []
+    for i in range(13, -1, -1):
+        d = time.strftime("%Y-%m-%d", time.gmtime(time.time() - i * 86400))
+        days.append({"day": d, "count": per_day.get(d, 0)})
+    recent_events = [{"kind": r["kind"], "path": r["path"], "ip": r["ip"],
+                      "company_id": r["company_id"], "created_at": r["created_at"]}
+                     for r in conn.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 15").fetchall()]
+    return {
+        "totals": {
+            "companies": len(companies),
+            "active_companies": sum(1 for c in companies if c["active"]),
+            "users": conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"],
+            "active_users": conn.execute("SELECT COUNT(*) c FROM users WHERE active=1").fetchone()["c"],
+            "visits": visits, "visits_30d": visits30, "visits_today": visits_today,
+            "unique_ips_30d": uniq30, "cta_clicks": ctas, "companies_created": created,
+            "ctr_pct": round(100.0 * ctas / visits, 1) if visits else 0,
+            "trial_conv_pct": round(100.0 * created / visits, 1) if visits else 0,
+            "mrr_cents": mrr,
+        },
+        "by_status": by_status,
+        "by_plan": [{"plan": k, "count": v} for k, v in sorted(by_plan.items())],
+        "visits_by_day": days,
+        "recent_events": recent_events,
+        "recent_companies": [_company_public(conn, c) for c in companies[:10]],
+    }
 
 
 def migrate_legacy_tenant(core_conn):
@@ -991,11 +1185,9 @@ class Handler(BaseHTTPRequestHandler):
             conn.commit()
             user = public_user(urow)
             cid = user.get("company_id") or ""
-            if cid and not user.get("is_super"):
-                crow = conn.execute("SELECT active FROM companies WHERE id=?", (cid,)).fetchone()
-                if crow and not crow["active"]:
-                    conn.commit()
-                    return None
+            if _access_block(conn, urow):
+                conn.commit()
+                return None
             _LOCAL.company_id = cid or None
             return user
         finally:
@@ -1207,8 +1399,32 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         raw_path = parsed.path
         if raw_path in ("/", "/index.html", "/landing", "/landing/"):
+            try:
+                _ec = get_db()
+                try:
+                    _record_event(_ec, "visit", path="/", referrer=self.headers.get("Referer", ""),
+                                  ip=self.client_address[0] if self.client_address else "")
+                    _ec.commit()
+                finally:
+                    _ec.close()
+            except Exception:
+                pass
             return self._serve_static_file(os.path.join(LANDING_DIR, "index.html"))
+        if raw_path == "/super" or raw_path.startswith("/super/"):
+            _fname = raw_path[len("/super/"):].strip("/") or "index.html"
+            if "/" in _fname or os.path.splitext(_fname)[1] not in STATIC_EXTS:
+                return self.json({"error": "no encontrado"}, 404)
+            return self._serve_static_file(os.path.join(BASE, "super", _fname))
+        if raw_path.startswith("/landing/"):
+            _fname = os.path.basename(raw_path)
+            if _fname and os.path.splitext(_fname)[1] in STATIC_EXTS:
+                return self._serve_static_file(os.path.join(LANDING_DIR, _fname))
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
+        if path == "/super" or path.startswith("/super/"):
+            _fname = path[len("/super/"):].strip("/") or "index.html"
+            if "/" in _fname or os.path.splitext(_fname)[1] not in STATIC_EXTS:
+                return self.json({"error": "no encontrado"}, 404)
+            return self._serve_static_file(os.path.join(BASE, "super", _fname))
 
         if path == "/api/health":
             self.json({"ok": True, "app": "erp", "modules": [m["id"] for m in enabled_modules()]})
@@ -1383,18 +1599,49 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+        if path == "/api/super/stats":
+            if not self.require_super():
+                return
+            conn = get_db()
+            try:
+                self.json(_super_stats(conn))
+            finally:
+                conn.close()
+            return
+        if path == "/api/super/plans":
+            if not self.require_super():
+                return
+            conn = get_db()
+            try:
+                rows = conn.execute("SELECT * FROM plans ORDER BY price_cents, name").fetchall()
+                self.json({"plans": [_plan_public(r) for r in rows]})
+            finally:
+                conn.close()
+            return
+        if path == "/api/super/subscriptions":
+            if not self.require_super():
+                return
+            conn = get_db()
+            try:
+                rows = conn.execute("""SELECT s.*, co.name AS company_name, p.name AS plan_name
+                    FROM subscriptions s JOIN companies co ON co.id=s.company_id
+                    LEFT JOIN plans p ON p.id=s.plan_id ORDER BY s.rowid DESC LIMIT 100""").fetchall()
+                out = []
+                for r in rows:
+                    d = _subscription_public(r)
+                    d["company_name"] = r["company_name"]
+                    out.append(d)
+                self.json({"subscriptions": out})
+            finally:
+                conn.close()
+            return
         if path == "/api/companies":
             if not self.require_super():
                 return
             conn = get_db()
             try:
-                rows = conn.execute("""SELECT co.*, COUNT(u.id) AS n_users,
-                    SUM(CASE WHEN u.active=1 THEN 1 ELSE 0 END) AS n_active
-                    FROM companies co LEFT JOIN users u ON u.company_id=co.id
-                    GROUP BY co.id ORDER BY co.created_at, co.name""").fetchall()
-                self.json({"companies": [{"id": r["id"], "name": r["name"], "slug": r["slug"],
-                                           "active": bool(r["active"]), "created_at": r["created_at"],
-                                           "users": r["n_users"] or 0, "active_users": r["n_active"] or 0} for r in rows]})
+                rows = conn.execute("SELECT * FROM companies ORDER BY created_at, name").fetchall()
+                self.json({"companies": [_company_public(conn, r) for r in rows]})
             finally:
                 conn.close()
             return
@@ -1437,6 +1684,83 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
 
+        if path == "/api/track":
+            data = self.body() or {}
+            kind = clean_str(data.get("kind"), 30)
+            if kind not in ("cta",):
+                return self.json({"error": "evento no valido"}, 400)
+            conn = get_db()
+            try:
+                _record_event(conn, kind, path="/", referrer=self.headers.get("Referer", ""),
+                              ip=self.client_address[0] if self.client_address else "", meta=clean_str(data.get("meta"), 200))
+                conn.commit()
+                self.json({"ok": True})
+            finally:
+                conn.close()
+            return
+        if path == "/api/super/plans":
+            if not self.require_super():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            pname = clean_str(data.get("name"), 60)
+            if not pname:
+                return self.json({"error": "indica el nombre del plan"}, 400)
+            conn = get_db()
+            try:
+                import unicodedata as _ud
+                pslug = re.sub(r"[^a-z0-9]+", "-", _ud.normalize("NFKD", clean_str(data.get("slug"), 40) or pname).encode("ascii", "ignore").decode().lower()).strip("-") or "plan"
+                base = pslug
+                n = 0
+                while conn.execute("SELECT 1 FROM plans WHERE slug=?", (pslug,)).fetchone():
+                    n += 1
+                    pslug = ("%s-%d" % (base, n))[:40]
+                try:
+                    cents = int(round(float(data.get("price", 0) or 0) * 100)) if data.get("price_cents") is None else int(data.get("price_cents") or 0)
+                    maxu = max(0, int(data.get("max_users") or 0))
+                except (TypeError, ValueError):
+                    return self.json({"error": "precio o maximo de usuarios invalido"}, 400)
+                pid = new_id("pl_")
+                conn.execute("INSERT INTO plans (id,name,slug,price_cents,currency,max_users,description,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
+                             (pid, pname, pslug, cents, clean_str(data.get("currency"), 8) or "RD$", maxu, clean_str(data.get("description"), 200), now_iso()))
+                conn.commit()
+                self.json({"plan": _plan_public(conn.execute("SELECT * FROM plans WHERE id=?", (pid,)).fetchone())}, 201)
+            finally:
+                conn.close()
+            return
+        if path == "/api/super/subscriptions":
+            if not self.require_super():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            cid = clean_str(data.get("company_id"), 40)
+            plan_id = clean_str(data.get("plan_id"), 40)
+            status = clean_str(data.get("status"), 20) or "active"
+            if status not in SUB_STATUSES:
+                return self.json({"error": "estado de suscripcion invalido"}, 400)
+            conn = get_db()
+            try:
+                if not conn.execute("SELECT 1 FROM companies WHERE id=?", (cid,)).fetchone():
+                    return self.json({"error": "empresa no encontrada"}, 404)
+                if not conn.execute("SELECT 1 FROM plans WHERE id=?", (plan_id,)).fetchone():
+                    return self.json({"error": "plan no encontrado"}, 404)
+                try:
+                    td = int(data.get("trial_days", 0) or 0)
+                    pd_ = int(data.get("period_days", 0) or 0)
+                except (TypeError, ValueError):
+                    return self.json({"error": "dias invalidos"}, 400)
+                sid = _create_subscription(conn, cid, plan_id, status, trial_days=td, period_days=pd_)
+                conn.commit()
+                row = conn.execute("""SELECT s.*, p.name AS plan_name FROM subscriptions s
+                    LEFT JOIN plans p ON p.id=s.plan_id WHERE s.id=?""", (sid,)).fetchone()
+                d = _subscription_public(row)
+                d["company_name"] = conn.execute("SELECT name FROM companies WHERE id=?", (cid,)).fetchone()["name"]
+                self.json({"subscription": d}, 201)
+            finally:
+                conn.close()
+            return
         if path == "/api/setup":
             data = self.body()
             if data is None:
@@ -1469,6 +1793,11 @@ class Handler(BaseHTTPRequestHandler):
                         tconn.commit()
                 finally:
                     tconn.close()
+                _pro = conn.execute("SELECT id FROM plans WHERE slug='pro'").fetchone()
+                if _pro:
+                    _create_subscription(conn, cid, _pro["id"], "trial", trial_days=14)
+                    _record_event(conn, "company_created", meta=company, company_id=cid)
+                    conn.commit()
                 token = self._new_session(uid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 self.json({"user": public_user(row), "company": company}, 201, self._session_cookie(token, SESSION_DAYS * 86400))
@@ -1490,10 +1819,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not row or not row["active"] or not check_pw(password, row["pw"]):
                     self._login_fail(key)
                     return self.json({"error": "usuario o clave incorrectos"}, 401)
-                if row["company_id"] and not row["is_super"]:
-                    crow = conn.execute("SELECT active FROM companies WHERE id=?", (row["company_id"],)).fetchone()
-                    if crow and not crow["active"]:
-                        return self.json({"error": "esta empresa esta desactivada; contacta al administrador de la plataforma"}, 403)
+                _block = _access_block(conn, row)
+                if _block:
+                    return self.json({"error": _block}, 403)
                 token = self._new_session(row["id"])
                 self.json({"user": public_user(row)}, 200, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
@@ -1564,7 +1892,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "indica el nombre de la empresa"}, 400)
             conn = get_db()
             try:
-                cid = create_company(conn, cname, slug_hint)
+                try:
+                    _tdays = int(data.get("trial_days", 14))
+                except (TypeError, ValueError):
+                    _tdays = 14
+                cid = create_company(conn, cname, slug_hint, clean_str(data.get("plan_id"), 40), _tdays)
                 tconn = tenant_db(cid)
                 try:
                     set_setting(tconn, "company", cname)
@@ -1572,9 +1904,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     tconn.close()
                 crow = conn.execute("SELECT * FROM companies WHERE id=?", (cid,)).fetchone()
-                self.json({"company": {"id": crow["id"], "name": crow["name"], "slug": crow["slug"],
-                                       "active": bool(crow["active"]), "created_at": crow["created_at"],
-                                       "users": 0, "active_users": 0}}, 201)
+                self.json({"company": _company_public(conn, crow)}, 201)
             finally:
                 conn.close()
             return
@@ -1600,6 +1930,11 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json({"error": "empresa no encontrada"}, 400)
                 if not cid:
                     return self.json({"error": "indica la empresa del usuario"}, 400)
+                _sub = _latest_subscription(conn, cid)
+                if _sub and _sub["plan_max_users"]:
+                    _nact = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND active=1", (cid,)).fetchone()["c"]
+                    if _nact >= _sub["plan_max_users"]:
+                        return self.json({"error": "el plan %s permite hasta %d usuarios activos; sube de plan en el panel de la plataforma" % (_sub["plan_name"] or "", _sub["plan_max_users"])}, 400)
                 if conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
                     return self.json({"error": "ese usuario ya existe"}, 400)
                 uid = new_id("u_")
@@ -1835,6 +2170,70 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        m = re.match(r"^/api/super/plans/([A-Za-z0-9_]+)$", path)
+        if m:
+            if not self.require_super():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            conn = get_db()
+            try:
+                prow = conn.execute("SELECT * FROM plans WHERE id=?", (m.group(1),)).fetchone()
+                if not prow:
+                    return self.json({"error": "plan no encontrado"}, 404)
+                name = clean_str(data.get("name", prow["name"]), 60) or prow["name"]
+                try:
+                    cents = int(round(float(data["price"]) * 100)) if "price" in data else (int(data["price_cents"]) if "price_cents" in data else prow["price_cents"])
+                    maxu = max(0, int(data["max_users"])) if "max_users" in data else prow["max_users"]
+                except (TypeError, ValueError):
+                    return self.json({"error": "precio o maximo de usuarios invalido"}, 400)
+                active = int(bool(data["active"])) if "active" in data else prow["active"]
+                conn.execute("UPDATE plans SET name=?, price_cents=?, max_users=?, description=?, active=? WHERE id=?",
+                             (name, cents, maxu, clean_str(data.get("description", prow["description"]), 200), active, prow["id"]))
+                conn.commit()
+                self.json({"plan": _plan_public(conn.execute("SELECT * FROM plans WHERE id=?", (prow["id"],)).fetchone())})
+            finally:
+                conn.close()
+            return
+        m = re.match(r"^/api/super/subscriptions/([A-Za-z0-9_]+)$", path)
+        if m:
+            if not self.require_super():
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            conn = get_db()
+            try:
+                srow = conn.execute("SELECT * FROM subscriptions WHERE id=?", (m.group(1),)).fetchone()
+                if not srow:
+                    return self.json({"error": "suscripcion no encontrada"}, 404)
+                status = clean_str(data.get("status", srow["status"]), 20)
+                if status not in SUB_STATUSES:
+                    return self.json({"error": "estado invalido"}, 400)
+                plan_id = clean_str(data.get("plan_id", srow["plan_id"]), 40)
+                if not conn.execute("SELECT 1 FROM plans WHERE id=?", (plan_id,)).fetchone():
+                    return self.json({"error": "plan no encontrado"}, 404)
+                trial_end = clean_str(data.get("trial_end", srow["trial_end"]), 30)
+                period_end = clean_str(data.get("period_end", srow["period_end"]), 30)
+                if "extend_days" in data:
+                    try:
+                        ext = int(data.get("extend_days") or 0)
+                    except (TypeError, ValueError):
+                        ext = 0
+                    if status == "trial" or trial_end:
+                        trial_end = _iso_add_days(trial_end or now_iso(), ext)
+                    else:
+                        period_end = _iso_add_days(period_end or now_iso(), ext)
+                conn.execute("UPDATE subscriptions SET status=?, plan_id=?, trial_end=?, period_end=?, updated_at=? WHERE id=?",
+                             (status, plan_id, trial_end, period_end, now_iso(), srow["id"]))
+                conn.commit()
+                row = conn.execute("""SELECT s.*, p.name AS plan_name FROM subscriptions s
+                    LEFT JOIN plans p ON p.id=s.plan_id WHERE s.id=?""", (srow["id"],)).fetchone()
+                self.json({"subscription": _subscription_public(row)})
+            finally:
+                conn.close()
+            return
         m = re.match(r"^/api/companies/([A-Za-z0-9_]+)$", path)
         if m:
             if not self.require_super():
@@ -1853,10 +2252,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id=?)", (crow["id"],))
                 conn.commit()
                 r2 = conn.execute("SELECT * FROM companies WHERE id=?", (crow["id"],)).fetchone()
-                cnt = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND active=1", (crow["id"],)).fetchone()["c"]
-                self.json({"company": {"id": r2["id"], "name": r2["name"], "slug": r2["slug"],
-                                       "active": bool(r2["active"]), "created_at": r2["created_at"],
-                                       "users": cnt, "active_users": cnt}})
+                self.json({"company": _company_public(conn, r2)})
             finally:
                 conn.close()
             return

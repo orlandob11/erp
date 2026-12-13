@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Panel de la plataforma — ERP SaaS</title>
+<link rel="icon" href="/erp/app/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/super/style.css?v=1">
+</head>
+<body>
+<div id="loadingBar" class="loading-bar hidden"><span></span></div>
+
+<div id="denyView" class="deny hidden">
+  <div class="card deny-card">
+    <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><rect x="4" y="4" width="19" height="19" rx="5" fill="#0f766e"/><rect x="25" y="4" width="19" height="19" rx="5" fill="#14b8a6"/><rect x="4" y="25" width="19" height="19" rx="5" fill="#f59e0b"/><rect x="25" y="25" width="19" height="19" rx="5" fill="#0b5f59"/></svg>
+    <h1>Panel de la plataforma</h1>
+    <p class="hint" id="denyMsg">Esta sección es solo para el administrador de la plataforma (SaaS). Inicia sesión en el ERP con una cuenta súper-admin.</p>
+    <div class="row-btns">
+      <a class="btn-primary" href="/erp/">Ir al ERP</a>
+      <a class="btn-ghost" href="/">Landing</a>
+    </div>
+  </div>
+</div>
+
+<div id="mainView" class="hidden">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" width="26" height="26" aria-hidden="true"><rect x="4" y="4" width="19" height="19" rx="5" fill="#0f766e"/><rect x="25" y="4" width="19" height="19" rx="5" fill="#14b8a6"/><rect x="4" y="25" width="19" height="19" rx="5" fill="#f59e0b"/><rect x="25" y="25" width="19" height="19" rx="5" fill="#0b5f59"/></svg>
+      <span>Plataforma</span><span class="badge badge-super">SaaS</span>
+    </div>
+    <span class="spacer"></span>
+    <a class="btn-ghost btn-sm" href="/erp/">Volver al ERP</a>
+    <button type="button" class="btn-ghost btn-sm" id="btnRefresh">Actualizar</button>
+  </header>
+
+  <main class="wrap">
+    <div class="page-head">
+      <h1>Panel de la plataforma</h1>
+      <p class="hint">Empresas, planes, suscripciones y métricas del SaaS — separado de la configuración de cada ERP-empresa.</p>
+    </div>
+
+    <section class="kpis" id="kpis"></section>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Visitas a la landing (14 días)</h2>
+        <div class="bars" id="visitBars"></div>
+        <p class="hint" id="convLine"></p>
+      </section>
+      <section class="card">
+        <h2>Suscripciones por estado y plan</h2>
+        <div id="statusList"></div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Empresas</h2>
+        <div id="companyList"></div>
+        <form id="createCompanyForm" class="mini-form">
+          <h3>Nueva empresa</h3>
+          <label>Nombre<input id="ncName" required maxlength="80" placeholder="Ej.: Comercial Pérez SRL"></label>
+          <label>Plan inicial<select id="ncPlan"></select></label>
+          <label> Días de prueba<input id="ncTrialDays" type="number" min="-30" max="365" value="14"></label>
+          <button class="btn-primary btn-sm" type="submit">Crear empresa</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Suscripción de una empresa</h2>
+        <label>Empresa<select id="subCompany"></select></label>
+        <p class="hint" id="subCurrent"></p>
+        <form id="subForm" class="mini-form">
+          <label>Plan<select id="subPlan"></select></label>
+          <label>Estado<select id="subStatus">
+            <option value="trial">Prueba</option>
+            <option value="active">Activo</option>
+            <option value="past_due">Pago pendiente</option>
+            <option value="expired">Vencida</option>
+            <option value="canceled">Cancelada</option>
+          </select></label>
+          <label>Días (prueba o periodo)<input id="subDays" type="number" min="0" max="3650" value="30"></label>
+          <button class="btn-primary btn-sm" type="submit">Asignar suscripción</button>
+        </form>
+        <h3>Historial reciente</h3>
+        <div id="subList"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Planes</h2>
+      <div id="planList"></div>
+      <form id="createPlanForm" class="mini-form inline">
+        <label>Nombre<input id="npName" required maxlength="60" placeholder="Ej.: Negocio Plus"></label>
+        <label>Precio mensual (RD$)<input id="npPrice" type="number" min="0" step="0.01" value="0"></label>
+        <label>Usuarios máx. (0 = ilimitado)<input id="npMax" type="number" min="0" value="10"></label>
+        <button class="btn-primary btn-sm" type="submit">Crear plan</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Actividad reciente</h2>
+      <p class="hint">Visitas a la landing, clics al botón de acceso y empresas creadas.</p>
+      <div id="eventList"></div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/super/script.js?v=1"></script>
+</body>
+</html>

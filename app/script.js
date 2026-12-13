@@ -279,6 +279,7 @@ function enterApp(r) {
   $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + (me.is_super ? ' <span class="badge badge-paid">plataforma</span>' : "") + "</div><div class='user-meta'>@" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + (company ? " · " + esc(company) : "") + "</div></div></div>";
   $("#companyInput").value = company; $("#currencyInput").value = currency;
   refreshLogoPreview();
+  $("#superCard").classList.toggle("hidden", !me.is_super);
   loadUsers().catch(() => {});
   loadCompanies().catch(() => {});
   loadModulesAdmin().catch(() => {});

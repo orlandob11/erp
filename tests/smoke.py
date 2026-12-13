@@ -160,6 +160,8 @@ def main():
         check("miembro: /api/companies 403", s == 403, (s, j))
         s, _, j = req("GET", "/api/users")
         check("miembro: /api/users 403", s == 403, (s, j))
+        s, _, j = req("GET", "/api/super/stats")
+        check("miembro: /api/super/stats 403", s == 403, (s, j))
         cookies.clear(); cookies.update(admin_cookies)
 
         # Aislamiento: la empresa 2 no ve gastos/nomina/empresas de la 1
@@ -195,6 +197,31 @@ def main():
         check("empresa 1: nomina fuera del home", "nomina" not in [m["id"] for m in j["modules"]], j)
         s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": True})
         check("empresa 1: nomina reactivada", j["module"]["enabled"] is True, j)
+
+        # Panel de plataforma (SaaS): planes, stats, tracking y bloqueo por trial vencido
+        s, _, j = req("GET", "/api/super/plans")
+        check("super: planes sembrados", s == 200 and {p["slug"] for p in j["plans"]} >= {"basico", "pro", "empresa"}, j)
+        s, _, j = req("POST", "/api/super/plans", {"name": "Smoke Plan", "price": 10, "max_users": 2})
+        check("super: crear plan", s == 201 and j["plan"]["price_cents"] == 1000, (s, j))
+        s, _, j = req("POST", "/api/track", {"kind": "cta"})
+        check("track landing (cta) sin sesion", s == 200, (s, j))
+        s, _, j = req("GET", "/api/super/stats")
+        check("super: stats con visitas y empresas", s == 200 and j["totals"]["companies"] >= 2 and j["totals"]["visits"] >= 1 and "mrr_cents" in j["totals"], j)
+        s, _, j = req("GET", "/api/super/subscriptions")
+        check("super: suscripciones listadas", s == 200 and len(j["subscriptions"]) >= 1 and "company_name" in j["subscriptions"][0], j)
+        s, _, j = req("POST", "/api/companies", {"name": "Vencida SRL", "trial_days": -1})
+        vencida = j["company"]["id"]
+        check("super: empresa con trial vencido", s == 201 and j["company"]["subscription"]["status"] == "trial", (s, j))
+        s, _, j = req("POST", "/api/users", {"name": "Admin Vencida", "username": "vencidaadmin", "password": "admin12345", "role": "admin", "company_id": vencida})
+        check("super: usuario en empresa vencida", s == 201, (s, j))
+        saved2 = dict(cookies)
+        cookies.clear()
+        s, _, j = req("POST", "/api/login", {"username": "vencidaadmin", "password": "admin12345"})
+        check("trial vencido: login bloqueado 403", s == 403 and "prueba" in (j.get("error") or ""), (s, j))
+        cookies.clear(); cookies.update(saved2)
+        with urllib.request.urlopen("http://127.0.0.1:%d/super/" % PORT) as resp:
+            super_html = resp.read().decode("utf-8", "replace")
+        check("pagina /super/ servida", "Panel de la plataforma" in super_html, super_html[:120])
 
         print("\nFALLOS:", fails if fails else "ninguno")
         return 1 if fails else 0

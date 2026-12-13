@@ -75,6 +75,28 @@ aparecerá en el Home.
   compatibilidad con enlaces/marcadores viejos, pero la UI siempre
   genera URLs con `/erp/`.
 
+## Panel de la plataforma (`/super/`)
+
+Separado del ERP y solo para el **súper-admin**: se entra desde
+**Cuenta → Plataforma (SaaS)** en `/erp/` o directo en `/super/`.
+Ahí se administran las empresas clientes sin mezclar con la
+configuración de cada ERP-empresa:
+
+- **Planes** (`plans`): precio mensual, usuarios máximos y estado.
+  Sembrados: Básico (RD$0, 3 usuarios), Pro (RD$2,000, 25) y Empresa
+  (RD$5,000, ilimitado) — editables/creables desde el panel. El límite
+  de usuarios se aplica al crear usuarios.
+- **Suscripciones** (`subscriptions`): una empresa nueva nace en
+  **prueba** (14 días en Pro por defecto). Estados: `trial`, `active`,
+  `past_due`, `canceled`, `expired`. Si la prueba o el periodo vence,
+  o la suscripción se cancela, los usuarios de esa empresa no pueden
+  entrar (el súper-admin nunca se bloquea). La empresa migrada
+  (ADVIBOARD) quedó con plan Empresa activo sin vencimiento.
+- **Estadísticas**: MRR, empresas/usuarios, suscripciones por estado
+  y plan, y embudo de la landing — visitas (`GET /`), clics en
+  «Acceder» (`POST /api/track`) y empresas creadas — con gráfica de
+  visitas por día y actividad reciente (`events`).
+
 ## Multitenencia (una base por empresa)
 
 El ERP está pensado como SaaS multi-empresa:
