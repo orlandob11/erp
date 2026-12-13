@@ -465,6 +465,12 @@ async function loadChatHistory() {
   updateAIStatusLine();
 }
 function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
+function chatScrollBottom() {
+  const go = () => chatScroll();
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+  setTimeout(go, 60);
+  setTimeout(go, 250);
+}
 function addChatMsg(role, text, ts) {
   const box = $("#chatMessages");
   const isUser = role === "user";
@@ -579,7 +585,7 @@ async function sendChat(text) {
   }
   chatScroll();
 }
-function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); }
+function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); chatScrollBottom(); }
 
 async function newChatConversation() {
   if (!chatHistory.length && !chatConvId) { toast("Ya estás en un chat nuevo."); return; }
@@ -626,6 +632,7 @@ async function renderChatHistoryList() {
       renderChatHistory();
       const hp = $("#chatHistoryPanel");
       if (hp) hp.classList.add("hidden");
+      chatScrollBottom();
     } catch (e) { toast(e.message, true); }
   }));
 }

@@ -2464,6 +2464,35 @@ def tool_marcar_pagada(ctx, conn, user, args):
     return out
 
 
+def tool_feriados(ctx, conn, user, args):
+    """Dias feriados registrados en el ERP (filtran el calculo domingo/feriado 100%)."""
+    args = args or {}
+    sql, params = "SELECT * FROM pay_holidays WHERE 1=1", []
+    try:
+        year = int(args.get("year") or 0) or None
+    except (TypeError, ValueError):
+        year = None
+    if year:
+        sql += " AND substr(fecha,1,4)=?"
+        params.append(str(year))
+    dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    rows = conn.execute(sql + " ORDER BY fecha LIMIT 100", params).fetchall()
+    return {"feriados": [{"fecha": r["fecha"], "nombre": r["nombre"] or "Feriado",
+                          "dia_semana": dias[_date.fromisoformat(r["fecha"]).weekday()] if r["fecha"] else ""} for r in rows]}
+
+
+def tool_agregar_feriado(ctx, conn, user, args):
+    """Registra un dia feriado (afecta el pago 100% de ese dia en las nominas)."""
+    args = args or {}
+    fecha = iso_from_any(clean_str(args.get("fecha"), 20))
+    if not valid_date(fecha):
+        return {"error": "indica la fecha del feriado (AAAA-MM-DD)"}
+    nombre = clean_str(args.get("nombre"), 80) or "Feriado"
+    conn.execute("INSERT OR REPLACE INTO pay_holidays (id,fecha,nombre) VALUES (?,?,?)", (new_id("hol_"), fecha, nombre))
+    conn.commit()
+    return {"ok": True, "fecha": fecha, "nombre": nombre}
+
+
 TOOLS = [
     {"name": "nomina_resumen", "label": "Resumen de nómina", "description": "Empleados activos, quincenas pendientes y total de la última quincena. Sin parametros.",
      "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
@@ -2522,6 +2551,16 @@ TOOLS = [
          "pagada": {"type": "boolean", "description": "true por defecto; false para reabrir"},
          "fecha_pago": {"type": "string", "description": "AAAA-MM-DD (por defecto hoy)"}}, "required": ["id"]},
      "handler": tool_marcar_pagada},
+    {"name": "nomina_feriados", "label": "Listar feriados", "description": "Lista los dias feriados registrados en el ERP (con fecha, nombre y dia de semana). Parametro opcional year. Los feriados hacen que las horas trabajadas ese dia se paguen al 100%.",
+     "parameters": {"type": "object", "properties": {
+         "year": {"type": "integer", "description": "año, ej. 2026"}}},
+     "handler": tool_feriados},
+    {"name": "nomina_agregar_feriado", "label": "Registrar feriado", "destructive": True,
+     "description": "Registra un dia feriado en el ERP (fecha AAAA-MM-DD y nombre, ej. Navidad). Si ya existe ese dia, actualiza su nombre. Requiere confirmacion del usuario en el chat.",
+     "parameters": {"type": "object", "properties": {
+         "fecha": {"type": "string", "description": "AAAA-MM-DD"},
+         "nombre": {"type": "string", "description": "nombre del feriado"}}, "required": ["fecha"]},
+     "handler": tool_agregar_feriado},
     {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
      "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
      "parameters": {"type": "object", "properties": {
