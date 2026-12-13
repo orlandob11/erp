@@ -439,6 +439,7 @@ function renderMarkdown(md) {
   return s;
 }
 let chatHistory = [];
+let aiContinueDepth = 0; /* continuaciones automaticas tras confirmar (tope anti-bucle) */
 let chatConvId = null;
 try { chatConvId = localStorage.getItem("erp-ai-chat-id") || null; } catch (e) {}
 try {
@@ -555,6 +556,7 @@ function renderChatHistory() {
 }
 async function sendChat(text) {
   text = (text || "").trim();
+  aiContinueDepth = 0;
   if (!text) return;
   addChatMsg("user", text);
   chatHistory.push({role: "user", content: text, ts: Date.now()});
@@ -567,7 +569,7 @@ async function sendChat(text) {
       addChatMsg("assistant", r.reply);
       chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()});
     }
-    if (r.pending_action) renderChatPending(r.pending_action);
+    (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
     saveChat();
   } catch (e) {
     typing.remove();
@@ -645,6 +647,19 @@ async function updateAIStatusLine() {
     el.textContent = r.configured ? prov + " · " + r.model : "Sin configurar";
   } catch (e) { el.textContent = "En línea"; }
 }
+async function continueAIChat(label) {
+  if (aiContinueDepth >= 5) return;
+  aiContinueDepth++;
+  const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const sysMsg = {role: "user", content: "[Sistema: la acción \"" + label + "\" ya fue confirmada y ejecutada por el usuario. Si la petición original aún tenía acciones pendientes, hazlas ahora (las de escritura volverán a pedir confirmación). No repitas la acción ya ejecutada. Si ya terminaste todo, responde con un resumen breve.]"};
+  try {
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg])}, quiet: true});
+    typing.remove();
+    if (r.reply) { addChatMsg("assistant", r.reply); chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()}); }
+    (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
+    saveChat();
+  } catch (e) { typing.remove(); }
+}
 function initAIChat() {
   if (!$("#chatMessages")) return;
   renderChatHistory();
@@ -662,6 +677,7 @@ function initAIChat() {
           (summary ? '<div class="chat-pending-row">' + esc(summary) + "</div>" : "");
         chatHistory.push({role: "assistant", content: (r.label || "Acción") + " ejecutada." + (summary ? " " + summary : "")});
         saveChat();
+        if (!$$("#chatMessages [data-ai-confirm]").length) continueAIChat(r.label || r.tool || "la acción");
       } catch (err) {
         card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
       }

@@ -1304,7 +1304,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not calls:
                     return self.json({"reply": text or "(sin respuesta del modelo)"})
                 history.append({"role": "assistant_tool", "calls": calls})
-                pending = None
+                pendientes = []
                 for call in calls:
                     tool = by_name.get(call["name"])
                     if tool is None:
@@ -1312,25 +1312,33 @@ class Handler(BaseHTTPRequestHandler):
                     elif tool.get("admin") and user["role"] != "admin" and not user.get("is_super"):
                         result = {"error": "esta accion requiere ser administrador"}
                     elif tool.get("destructive"):
-                        pending = (tool, call)
-                        break
+                        pendientes.append((tool, call))
+                        continue
                     else:
                         try:
                             result = _exec_tool(tool, user, call["args"])
                         except Exception as e:
                             result = {"error": "la herramienta fallo: %s" % str(e)[:200]}
+                        history.append({"role": "tool", "id": call["id"], "name": call["name"],
+                                        "content": json.dumps(result, ensure_ascii=False)[:8000]})
+                        print("ERP-IA: herramienta %s ejecutada por %s" % (call["name"], user["username"]), flush=True)
+                        continue
                     history.append({"role": "tool", "id": call["id"], "name": call["name"],
                                     "content": json.dumps(result, ensure_ascii=False)[:8000]})
-                    print("ERP-IA: herramienta %s ejecutada por %s" % (call["name"], user["username"]), flush=True)
-                if pending:
-                    tool, call = pending
-                    token = secrets.token_hex(16)
-                    conn.execute("INSERT INTO ai_pending (token, user_id, tool, args_json, expires_at) VALUES (?,?,?,?,?)",
-                                 (token, user["id"], tool["name"], json.dumps(call["args"] or {}, ensure_ascii=False), time.time() + 600))
+                if pendientes:
+                    # Todas las acciones de escritura de este paso quedan en cola:
+                    # el chat las confirma una por una y luego continua el turno.
+                    actions = []
+                    for tool, call in pendientes:
+                        token = secrets.token_hex(16)
+                        conn.execute("INSERT INTO ai_pending (token, user_id, tool, args_json, expires_at) VALUES (?,?,?,?,?)",
+                                     (token, user["id"], tool["name"], json.dumps(call["args"] or {}, ensure_ascii=False), time.time() + 600))
+                        actions.append({"token": token, "tool": tool["name"], "label": tool["label"], "args": call["args"]})
                     conn.commit()
                     return self.json({
-                        "reply": text or ("Necesito tu confirmación para: " + tool["label"] + "."),
-                        "pending_action": {"token": token, "tool": tool["name"], "label": tool["label"], "args": call["args"]},
+                        "reply": text or ("Necesito tu confirmación para: " + ", ".join(a["label"] for a in actions) + "."),
+                        "pending_action": actions[0],
+                        "pending_actions": actions,
                     })
             return self.json({"reply": text or "No pude completar la acción en varios pasos. Intenta reformular la petición."})
         finally:
