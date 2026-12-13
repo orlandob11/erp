@@ -414,7 +414,7 @@ def _money(v):
     return ("-" + s) if neg else s
 
 
-def build_volante_pdf(company_name, logo_dataurl, period_label, emp, calc):
+def build_volante_pdf(company_name, logo_dataurl, period_label, emp, calc, encabezado="VOLANTE DE PAGO QUINCENAL", mostrar_fijo=True, manual_prefix="DESC: "):
     W_PT = 226.77  # 80mm
     ML, MR, MT, MB = 12, 12, 12, 14
     usable = W_PT - ML - MR
@@ -422,11 +422,12 @@ def build_volante_pdf(company_name, logo_dataurl, period_label, emp, calc):
     if logo_dataurl:
         lines.append(("logo", logo_dataurl))
     lines.append(("center_b", company_name or ""))
-    lines.append(("center_b", "VOLANTE DE PAGO QUINCENAL"))
+    lines.append(("center_b", encabezado))
     lines.append(("center", period_label))
     lines.append(("center", emp.get("nombre", "") + ((" - " + emp["puesto"]) if emp.get("puesto") else "")))
     lines.append(("dash",))
-    lines.append(("row", "SUELDO FIJO", calc["fijo"]))
+    if mostrar_fijo:
+        lines.append(("row", "SUELDO FIJO", calc["fijo"]))
     if calc["e35"] > 0:
         lines.append(("row", "H.EXTRA %.2fh x %s" % (calc["e35"], _money(calc["vExtra"])), calc["mExtra"]))
     if calc["e100"] > 0:
@@ -436,7 +437,7 @@ def build_volante_pdf(company_name, logo_dataurl, period_label, emp, calc):
     if calc["aus"] > 0:
         lines.append(("row", "NO TRAB %.2fh" % calc["aus"], -calc["mAus"]))
     for d in calc["manual"]:
-        lines.append(("row", ("DESC: " + d["concepto"])[:28], d["monto"]))
+        lines.append(("row", (manual_prefix + d["concepto"])[:28], d["monto"]))
     lines.append(("dash",))
     lines.append(("total", "TOTAL PAGADO", calc["total"]))
     lines.append(("center", "Imp: " + time.strftime("%d/%m/%Y %H:%M")))
@@ -1656,47 +1657,6 @@ def get_period_bhd(h, m, q):
 
 
 
-def build_special_pdf(company_name, titulo, rows, total_cents, currency="RD$"):
-    """PDF Carta vertical simple para corridas especiales (regalia/bonos):
-    rows = [(empleado, concepto, monto_cents)]."""
-    def money(c):
-        return "%s %s" % (currency, format((c or 0) / 100, ",.2f"))
-
-    def text_op(x, y, font, size, txt):
-        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (font, size, x, y, _pdf_txt(txt))
-
-    def right(xr, y, font, size, txt):
-        return text_op(xr - len(str(txt)) * size * 0.6, y, font, size, txt)
-
-    pages = []
-    chunks = [rows[i:i + 38] for i in range(0, max(1, len(rows)), 38)] or [[]]
-    for chunk in chunks:
-        ops = b""
-        y = 740.0
-        ops += text_op(40, y, b"F2", 15, company_name or "Empresa")
-        y -= 22
-        ops += text_op(40, y, b"F1", 12, titulo)
-        y -= 30
-        ops += text_op(40, y, b"F2", 10, "EMPLEADO")
-        ops += text_op(280, y, b"F2", 10, "CONCEPTO")
-        ops += right(572, y, b"F2", 10, "MONTO")
-        y -= 8
-        ops += b"0.85 g 40 %.1f 532 0.8 re f 0 g\n" % y
-        y -= 18
-        for nombre, concepto, monto in chunk:
-            ops += text_op(40, y, b"F1", 10, str(nombre)[:38])
-            ops += text_op(280, y, b"F1", 10, str(concepto)[:44])
-            ops += right(572, y, b"F1", 10, money(monto))
-            y -= 16
-        y -= 10
-        ops += b"0.85 g 40 %.1f 532 0.8 re f 0 g\n" % y
-        y -= 22
-        ops += text_op(40, y, b"F2", 11, "TOTAL")
-        ops += right(572, y, b"F2", 11, money(total_cents))
-        pages.append((612.0, 792.0, ops, ""))
-    return _assemble_pdf(pages, [])
-
-
 def _special_rows(conn, row):
     return conn.execute("""SELECT sp.*, e.nombre AS emp_nombre, e.puesto AS emp_puesto, e.banco AS emp_banco, e.cuenta AS emp_cuenta
         FROM pay_special_payments sp JOIN pay_employees e ON e.id=sp.empleado_id
@@ -1759,9 +1719,13 @@ def get_special_pdf(h, m, q):
         if not row or period_tipo(row) == "nomina":
             return h.json({"error": "pago especial no encontrado"}, 404)
         ctx = _CTX[0]
-        rows = [(r["emp_nombre"], r["concepto"], r["monto_cents"]) for r in _special_rows(conn, row)]
-        total = sum(r[2] for r in rows)
-        pdf = build_special_pdf(ctx.setting(conn, "company", ""), _period_label(row), rows, total, ctx.setting(conn, "currency", "RD$"))
+        s = pay_settings(conn, ctx)
+        agg = {}
+        for r in _special_rows(conn, row):
+            a = agg.setdefault(r["empleado_id"], [r["emp_nombre"], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            a[7] += r["monto_cents"] / 100
+        rows = [tuple(v) for v in agg.values()]
+        pdf = build_nomina_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row), rows, s["rec_extra"])
         h.send_bytes(pdf, "application/pdf", "pago_especial_%s.pdf" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
     finally:
         conn.close()
@@ -1780,9 +1744,13 @@ def get_special_volante(h, m, q):
         emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (sp["empleado_id"],)).fetchone()
         ctx = _CTX[0]
         puesto = emp_eff(conn, emp, row)[1] if emp else ""
-        titulo = _period_label(row)
-        rows = [(emp["nombre"] if emp else "", sp["concepto"], sp["monto_cents"])]
-        pdf = build_special_pdf(ctx.setting(conn, "company", ""), "%s — %s%s" % (titulo, _dmy(sp["fecha"]), (" · " + puesto) if puesto else ""), rows, sp["monto_cents"], ctx.setting(conn, "currency", "RD$"))
+        monto = sp["monto_cents"] / 100
+        calc = {"fijo": 0.0, "e35": 0, "vExtra": 0.0, "mExtra": 0.0, "e100": 0, "v100": 0.0, "m100": 0.0,
+                "noct": 0, "vNoct": 0.0, "mNoct": 0.0, "aus": 0, "mAus": 0.0,
+                "manual": [{"concepto": sp["concepto"], "monto": monto}], "total": monto}
+        pdf = build_volante_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row),
+                                {"nombre": emp["nombre"] if emp else "", "puesto": puesto}, calc,
+                                encabezado="VOLANTE DE PAGO ESPECIAL", mostrar_fijo=False, manual_prefix="")
         h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"] if emp else "pago"))
     finally:
         conn.close()
