@@ -523,7 +523,6 @@ function openPeriodSheet() {
   showErr("perErr", null); openSheet("periodSheet");
 }
 $("#perTipo").addEventListener("change", perTipoSync);
-$("#btnNewPeriod").addEventListener("click", openPeriodSheet);
 $("#btnCancelPeriod").addEventListener("click", () => closeSheet("periodSheet"));
 $("#periodForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("perErr", null);
