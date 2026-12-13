@@ -47,6 +47,11 @@
             <input id="empSearch" type="search" placeholder="Buscar nombre o cédula…" autocomplete="off"></div>
           <button id="btnNewEmployee" class="btn-ghost">＋ Empleado</button>
         </div>
+        <div class="emp-filter" id="empFilterSeg" aria-label="Filtrar empleados por estado">
+          <button type="button" data-emp-filter="activos" class="active">Activos <span class="seg-count" data-emp-count="activos"></span></button>
+          <button type="button" data-emp-filter="inactivos">Inactivos <span class="seg-count" data-emp-count="inactivos"></span></button>
+          <button type="button" data-emp-filter="todos">Todos <span class="seg-count" data-emp-count="todos"></span></button>
+        </div>
         <div id="employeeList"></div>
         <div id="employeeEmpty" class="empty hidden"><p>Sin empleados todavía.</p></div>
       </div>
@@ -310,6 +315,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/nomina/script.js?v=13"></script>
+<script src="/erp/modules/nomina/script.js?v=14"></script>
 </body>
 </html>

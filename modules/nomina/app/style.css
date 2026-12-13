@@ -442,6 +442,12 @@ button.sum-card{cursor:pointer}
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 .seg button{flex:1;background:none;border:none;border-radius:11px;min-height:40px;font-weight:700;font-size:.92rem;color:var(--ink-soft);padding:.4rem .3rem}
 .seg button.active{background:var(--brand);color:#fff;box-shadow:0 3px 10px rgba(15,118,110,.25)}
+/* filtro de estado en Empleados (siempre visible, tambien en movil) */
+.emp-filter{display:flex;gap:5px;background:rgba(255,255,255,.5);border:1px solid var(--glass-line);border-radius:16px;padding:5px;margin-bottom:14px;
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.emp-filter button{flex:1;background:none;border:none;border-radius:11px;min-height:40px;font-weight:700;font-size:.92rem;color:var(--ink-soft);padding:.4rem .3rem;cursor:pointer}
+.emp-filter button.active{background:var(--brand);color:#fff;box-shadow:0 3px 10px rgba(15,118,110,.25)}
+.emp-filter .seg-count{font-size:.78rem;font-weight:800;opacity:.75;margin-left:2px}
 /* tab-bar dinamico dentro del modulo (mismos estilos que la bottom-nav original) */
 .module-tabbar{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);z-index:30;
   padding:5px;background:rgba(255,255,255,.55);border:1px solid var(--glass-line);border-radius:28px;

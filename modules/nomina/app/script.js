@@ -402,6 +402,7 @@ function initModuleTabs(cfg) {
 /* ================= NOMINA (modulo independiente) ================= */
 let me = null, currency = "RD$";
 let employeesCache = [], periodsCache = [], periodDetail = null, periodFull = null, holidaysCache = [], paySettings = null;
+let empFilter = "activos"; /* por defecto solo activos; inactivos/todos con el filtro */
 let editingEmployee = null, entryEmpId = null, detailOpen = false;
 const pendingEmployees = new Set(), pendingPeriods = new Set(), pendingEntries = new Set(), pendingDeductions = new Set();
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -722,9 +723,19 @@ $("#dedForm").addEventListener("submit", async (e) => {
 });
 
 /* ---------- empleados ---------- */
+function empMatchesFilter(e) {
+  return empFilter === "todos" || (empFilter === "activos" ? e.estado === "activo" : e.estado === "inactivo");
+}
+function syncEmpFilterUI() {
+  $$("#empFilterSeg [data-emp-filter]").forEach((b) => b.classList.toggle("active", b.dataset.empFilter === empFilter));
+  const counts = {activos: 0, inactivos: 0, todos: employeesCache.length};
+  employeesCache.forEach((e) => { if (e.estado === "activo") counts.activos++; else counts.inactivos++; });
+  $$("#empFilterSeg [data-emp-count]").forEach((el) => { el.textContent = counts[el.dataset.empCount]; });
+}
 function renderEmployeesList(list) {
   const box = $("#employeeList");
-  box.innerHTML = list.map((e) => {
+  const display = list.filter(empMatchesFilter);
+  box.innerHTML = display.map((e) => {
     const ini = (e.nombre || "?").split(/\s+/).slice(0, 2).map((w) => w.charAt(0)).join("").toUpperCase();
     return '<button type="button" class="expense-item" data-emp="' + e.id + '">' +
       '<span class="profile-avatar" style="width:48px;height:48px;font-size:1rem;flex:none;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + esc(ini) + "</span>" +
@@ -733,11 +744,16 @@ function renderEmployeesList(list) {
       '<span class="expense-side"><span class="expense-amount">' + esc(fmtC(e.salario_cents)) + "/mes</span>" +
       (e.estado === "activo" ? '<span class="badge badge-paid">Activo</span>' : '<span class="badge badge-draft">Inactivo</span>') + "</span></button>";
   }).join("");
-  $("#employeeEmpty").classList.toggle("hidden", list.length > 0);
+  $("#employeeEmpty").classList.toggle("hidden", display.length > 0);
+  const ep = $("#employeeEmpty p");
+  if (ep) ep.textContent = !display.length && list.length
+    ? "Sin empleados " + (empFilter === "inactivos" ? "inactivos" : "activos") + "."
+    : "Sin empleados todavía.";
   box.querySelectorAll("[data-emp]").forEach((el) => el.addEventListener("click", () => {
     const emp = list.find((x) => x.id === el.dataset.emp);
     if (emp) openEmployeeSheet(emp);
   }));
+  syncEmpFilterUI();
 }
 async function loadEmployees() {
   try {
@@ -749,6 +765,11 @@ async function loadEmployees() {
   } catch (e) { toast(e.message, true); }
 }
 $("#empSearch").addEventListener("input", (e) => { clearTimeout(loadEmployees._t); loadEmployees._t = setTimeout(loadEmployees, 250); });
+$$("#empFilterSeg [data-emp-filter]").forEach((b) => b.addEventListener("click", () => {
+  empFilter = b.dataset.empFilter;
+  syncEmpFilterUI();
+  renderEmployeesList(employeesCache);
+}));
 function openEmployeeSheet(emp) {
   editingEmployee = emp || null;
   $("#empSheetTitle").textContent = emp ? "Editar empleado" : "Nuevo empleado";
@@ -794,7 +815,9 @@ $("#empForm").addEventListener("submit", async (e) => {
   try {
     if (editingEmployee) await api(API + "/employees/" + editingEmployee.id, {method: "PATCH", body: payload});
     else await api(API + "/employees", {method: "POST", body: payload});
-    closeSheet("empSheet"); toast("Empleado guardado."); loadEmployees(); loadPeriods();
+    closeSheet("empSheet"); toast("Empleado guardado.");
+    empFilter = payload.estado === "inactivo" ? "inactivos" : "activos"; /* verlo recien guardado */
+    syncEmpFilterUI(); loadEmployees(); loadPeriods();
   } catch (err) { showErr("empErr", err); }
 });
 
@@ -1561,7 +1584,7 @@ document.addEventListener("click", (e) => { const b = e.target.closest("[data-sh
     },
   });
   const _np = new URLSearchParams(location.search);
-  if (_np.get("q")) $("#empSearch").value = _np.get("q");
+  if (_np.get("q")) { $("#empSearch").value = _np.get("q"); empFilter = "todos"; syncEmpFilterUI(); } /* la busqueda global puede traer un inactivo */
   try { await Promise.all([loadPeriods(), loadEmployees()]); }
   finally { const sk = $("#moduleSkeleton"); if (sk) sk.remove(); }
   const accion = new URLSearchParams(location.search).get("accion") || "";
