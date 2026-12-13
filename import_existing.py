@@ -16,6 +16,10 @@ clave) para que entres con tus credenciales de siempre.
 Con --nomina-vacations importa ademas las vacaciones y los pagos de dias
 desde el snapshot de la app original de Nomina a las tablas del modulo
 de Nomina (requiere que los empleados ya esten en el ERP).
+
+Con --nomina-contracts importa los contratos (salario/puesto por fecha)
+del mismo snapshot a pay_contracts del tenant (requiere empleados ya
+importados; se mapean por id, cedula o nombre). --force reemplaza.
 """
 import argparse
 import json
@@ -243,28 +247,114 @@ def import_nom_vacations(conn, root):
     return stats
 
 
+def _tenant_conn():
+    """Conexion a la BD de la primera empresa (los datos del modulo viven
+    en tenants/<empresa>.db desde la multitenencia)."""
+    core = server.get_db()
+    try:
+        crow = core.execute("SELECT id FROM companies ORDER BY created_at LIMIT 1").fetchone()
+    finally:
+        core.close()
+    if not crow:
+        return None
+    return server.tenant_db(crow["id"])
+
+
+def import_nom_contracts(conn, root):
+    """Copia los contratos desde el snapshot de la app original de Nomina
+    (solo lectura del origen) a pay_contracts del modulo."""
+    src = ro_conn(os.path.join(root, "nominapp", "nomina.db"))
+    if src is None or not table_exists(src, "snapshots"):
+        print("  Nomina: no se encontro snapshot en ../nominapp/nomina.db, se omite")
+        if src:
+            src.close()
+        return {}
+    row = src.execute("SELECT value FROM snapshots LIMIT 1").fetchone()
+    src.close()
+    if not row:
+        return {}
+    snap = json.loads(row[0])
+    sys.path.insert(0, os.path.join(BASE, "modules", "nomina"))
+    import module as nom_mod
+    nom_mod.init_db(conn)
+    stats = {"contratos": 0, "omitidos": 0}
+    if count(conn, "pay_contracts"):
+        print("  Nomina: el modulo ya tiene contratos; usa --force para reemplazarlos.")
+        return stats
+    emp_by_id, emp_by_ced, emp_by_name = {}, {}, {}
+    for e in conn.execute("SELECT id, cedula, nombre FROM pay_employees").fetchall():
+        emp_by_id[e["id"]] = e["id"]
+        if e["cedula"]:
+            emp_by_ced[e["cedula"]] = e["id"]
+        emp_by_name[e["nombre"].strip().lower()] = e["id"]
+    snap_emps = {e.get("id"): e for e in snap.get("employees") or []}
+
+    def map_emp(old_id):
+        if old_id in emp_by_id:
+            return emp_by_id[old_id]
+        se = snap_emps.get(old_id) or {}
+        if se.get("cedula") in emp_by_ced:
+            return emp_by_ced[se["cedula"]]
+        return emp_by_name.get(str(se.get("nombre") or "").strip().lower())
+
+    ts = nom_mod.now_iso()
+    for c in snap.get("contracts") or []:
+        eid = map_emp(c.get("empleadoId"))
+        inicio = _dmy_iso(c.get("inicio") or "")
+        try:
+            salario_cents = int(round(float(c.get("salario") or 0) * 100))
+        except (TypeError, ValueError):
+            salario_cents = 0
+        if not eid or not inicio or salario_cents <= 0:
+            stats["omitidos"] += 1
+            continue
+        conn.execute("""INSERT OR IGNORE INTO pay_contracts
+            (id,empleado_id,salario_cents,puesto,inicio,fin,tipo_salida,motivo_salida,nota,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     (str(c.get("id") or nom_mod.new_id("ct_")), eid, salario_cents,
+                      str(c.get("puesto") or "")[:80], inicio, _dmy_iso(c.get("fin") or ""),
+                      str(c.get("tipoSalida") or "")[:40], str(c.get("motivoSalida") or "")[:200],
+                      str(c.get("nota") or "")[:200], ts, ts))
+        stats["contratos"] += 1
+    return stats
+
+
 def main():
     ap = argparse.ArgumentParser(description="Importa Gastos (modulo) al ERP (solo lectura de origen)")
     ap.add_argument("--root", default=os.path.dirname(BASE), help="carpeta con gastos/")
     ap.add_argument("--dry-run", action="store_true", help="solo mostrar conteos, no escribir")
     ap.add_argument("--force", action="store_true", help="borrar los datos del modulo Gastos y reimportar")
     ap.add_argument("--nomina-vacations", action="store_true", help="importar vacaciones/pagos desde la app original de Nomina y salir")
+    ap.add_argument("--nomina-contracts", action="store_true", help="importar contratos desde la app original de Nomina y salir")
     args = ap.parse_args()
 
     conn = server.get_db()
     try:
-        if args.nomina_vacations:
-            sys.path.insert(0, os.path.join(BASE, "modules", "nomina"))
-            import module as _nom
-            _nom.init_db(conn)
-            if args.force:
-                conn.execute("DELETE FROM pay_vacation_payouts")
-                conn.execute("DELETE FROM pay_vacations")
-                conn.commit()
-            print("Importando vacaciones de Nomina (solo lectura del origen)...")
-            s = import_nom_vacations(conn, args.root)
-            print("  Vacaciones Nomina: %s" % s)
-            conn.commit()
+        if args.nomina_vacations or args.nomina_contracts:
+            tconn = _tenant_conn()
+            if tconn is None:
+                print("  Sin empresas en el ERP: crea la primera empresa (setup) antes de importar Nomina.")
+                return 1
+            try:
+                sys.path.insert(0, os.path.join(BASE, "modules", "nomina"))
+                import module as _nom
+                _nom.init_db(tconn)
+                if args.nomina_contracts:
+                    if args.force:
+                        tconn.execute("DELETE FROM pay_contracts")
+                        tconn.commit()
+                    print("Importando contratos de Nomina (solo lectura del origen)...")
+                    print("  Contratos Nomina: %s" % import_nom_contracts(tconn, args.root))
+                else:
+                    if args.force:
+                        tconn.execute("DELETE FROM pay_vacation_payouts")
+                        tconn.execute("DELETE FROM pay_vacations")
+                        tconn.commit()
+                    print("Importando vacaciones de Nomina (solo lectura del origen)...")
+                    print("  Vacaciones Nomina: %s" % import_nom_vacations(tconn, args.root))
+                tconn.commit()
+            finally:
+                tconn.close()
             return 0
         # asegura las tablas del modulo (su init_db es del modulo, no del nucleo)
         sys.path.insert(0, os.path.join(BASE, "modules", "gastos"))
