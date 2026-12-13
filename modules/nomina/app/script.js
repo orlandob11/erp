@@ -884,6 +884,134 @@ function openContractsSheet(emp) {
   openSheet("contractsSheet");
   loadContracts(emp.id).catch((e) => toast(e.message, true));
 }
+
+/* ---------- pagos especiales: regalía (promedio según contratos, prorrateada), bonificaciones, etc. ---------- */
+const SP_TIPO_LABEL = {regalia: "Regalía de Navidad", bonificacion: "Bonificación", gratificacion: "Gratificación", otro: "Pago especial"};
+let spCache = [], editingSpecial = null, pendingSpecials = new Set();
+async function loadSpecials() {
+  try {
+    const r = await api(API + "/special-payments");
+    spCache = (r.payments || []).filter((sp) => !pendingSpecials.has(sp.id));
+    renderSpecials();
+  } catch (e) { toast(e.message, true); }
+}
+function renderSpecials() {
+  const box = $("#specialList");
+  if (!box) return;
+  box.innerHTML = spCache.map((sp) =>
+    '<div class="payment-item" data-sp-row="' + sp.id + '"><span class="payment-main"><strong>' + esc(sp.empleado_nombre) + "</strong> · " + esc(sp.concepto) +
+    '<br><span class="user-meta">' + esc(SP_TIPO_LABEL[sp.tipo] || sp.tipo) + " · " + esc(dmy(sp.fecha)) + (sp.nota ? " · " + esc(sp.nota) : "") + "</span></span>" +
+    '<span class="expense-amount">' + esc(fmtC(sp.monto_cents)) + '</span><button type="button" class="btn-mini" data-sp-edit="' + sp.id + '">Editar</button><button type="button" class="remove-btn" data-sp-del="' + sp.id + '" aria-label="Quitar pago">✕</button></div>'
+  ).join("");
+  $("#specialEmpty").classList.toggle("hidden", spCache.length > 0);
+  $$("#specialList [data-sp-edit]").forEach((b) => b.addEventListener("click", () => {
+    const sp = spCache.find((x) => x.id === b.dataset.spEdit);
+    if (sp) openSpecialSheet(sp);
+  }));
+  $$("#specialList [data-sp-del]").forEach((b) => b.addEventListener("click", async () => {
+    const spId = b.dataset.spDel;
+    await undoableDelete({
+      title: "Quitar pago especial", message: "Se quitará este pago de la lista.", confirmText: "Quitar", doneText: "Pago quitado.",
+      optimistic: () => { pendingSpecials.add(spId); const row = b.closest("[data-sp-row]"); if (row) row.remove(); },
+      restore: () => { pendingSpecials.delete(spId); loadSpecials(); },
+      execute: async () => { await api(API + "/special-payments/" + spId, {method: "DELETE"}); },
+      onDone: () => { pendingSpecials.delete(spId); loadSpecials(); },
+    });
+  }));
+}
+function spFillEmpSelect() {
+  const sel = $("#spEmp");
+  const cur = sel.value;
+  sel.innerHTML = employeesCache.map((e) => '<option value="' + e.id + '">' + esc(e.nombre) + (e.estado === "inactivo" ? " (inactivo)" : "") + "</option>").join("");
+  if (cur) sel.value = cur;
+}
+async function spPreview() {
+  const empId = $("#spEmp").value, tipo = $("#spTipo").value;
+  const prev = $("#spPreview");
+  $("#spYearRow").classList.toggle("hidden", tipo !== "regalia");
+  if (tipo !== "regalia" || !empId) { prev.classList.add("hidden"); return; }
+  try {
+    const year = $("#spYear").value || String(new Date().getFullYear());
+    const r = await api(API + "/special-payments/preview?empleado_id=" + encodeURIComponent(empId) + "&year=" + encodeURIComponent(year));
+    const frac = (r.days_in_year) ? Math.round(1000 * r.days / r.days_in_year) / 10 : 0;
+    const segs = (r.segments || []).map((sg) => dmy(sg.desde) + "–" + dmy(sg.hasta) + ": " + fmtC(sg.salario_cents) + " (" + sg.dias + "d" + (sg.puesto ? ", " + esc(sg.puesto) : "") + ")").join(" · ");
+    prev.innerHTML = "Promedio salarial " + r.year + ": <strong>" + esc(fmtC(r.avg_cents)) + "</strong> · trabajó " + r.days + " días (" + frac + "%)" + (r.days < r.days_in_year ? " → prorrateado" : "") +
+      "<br>Regalía: <strong>" + esc(fmtC(r.regal_cents)) + "</strong>" + (segs ? "<br>" + esc(segs) : "");
+    prev.classList.remove("hidden");
+    if (!editingSpecial) $("#spMonto").value = (r.regal_cents / 100).toFixed(2);
+  } catch (e) { prev.classList.add("hidden"); }
+}
+function openSpecialSheet(sp) {
+  editingSpecial = sp || null;
+  spFillEmpSelect();
+  $("#spTitle").textContent = sp ? "Editar pago especial" : "Nuevo pago especial";
+  if (sp) $("#spEmp").value = sp.empleado_id;
+  $("#spTipo").value = sp ? sp.tipo : "bonificacion";
+  $("#spYear").value = String(new Date().getFullYear());
+  $("#spConcepto").value = sp ? sp.concepto : "";
+  $("#spMonto").value = sp ? (sp.monto_cents / 100).toFixed(2) : "";
+  $("#spFecha").value = sp ? sp.fecha : todayISO();
+  $("#spNota").value = sp ? sp.nota || "" : "";
+  $("#btnDeleteSpecial").classList.toggle("hidden", !sp);
+  $("#spOk").textContent = sp ? "Guardar pago" : "Agregar pago";
+  showErr("spErr", null);
+  openSheet("specialSheet");
+  spPreview();
+}
+$("#btnNewSpecial").addEventListener("click", () => openSpecialSheet(null));
+$("#btnCancelSpecial").addEventListener("click", () => closeSheet("specialSheet"));
+$("#spTipo").addEventListener("change", () => {
+  if (!$("#spConcepto").value) {
+    const t = $("#spTipo").value;
+    $("#spConcepto").value = t === "regalia" ? "Regalía de Navidad " + ($("#spYear").value || new Date().getFullYear()) : (SP_TIPO_LABEL[t] || "");
+  }
+  spPreview();
+});
+$("#spEmp").addEventListener("change", spPreview);
+$("#spYear").addEventListener("change", spPreview);
+$("#spForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("spErr", null);
+  const montoVal = parseFloat($("#spMonto").value);
+  const payload = {
+    empleado_id: $("#spEmp").value, tipo: $("#spTipo").value,
+    concepto: $("#spConcepto").value.trim(),
+    monto: isNaN(montoVal) ? null : montoVal,
+    fecha: $("#spFecha").value, nota: $("#spNota").value.trim(),
+    year: parseInt($("#spYear").value || "0", 10) || undefined
+  };
+  try {
+    if (editingSpecial) { await api(API + "/special-payments/" + editingSpecial.id, {method: "PATCH", body: payload}); toast("Pago especial actualizado."); }
+    else { await api(API + "/special-payments", {method: "POST", body: payload}); toast("Pago especial agregado."); }
+    closeSheet("specialSheet");
+    loadSpecials();
+  } catch (err) { showErr("spErr", err); }
+});
+$("#btnDeleteSpecial").addEventListener("click", async () => {
+  const sp = editingSpecial;
+  if (!sp) return;
+  closeSheet("specialSheet");
+  await undoableDelete({
+    title: "Quitar pago especial", message: "Se quitará este pago de la lista.", confirmText: "Quitar", doneText: "Pago quitado.",
+    optimistic: () => { pendingSpecials.add(sp.id); },
+    restore: () => { pendingSpecials.delete(sp.id); loadSpecials(); },
+    execute: async () => { await api(API + "/special-payments/" + sp.id, {method: "DELETE"}); },
+    onDone: () => { pendingSpecials.delete(sp.id); loadSpecials(); },
+  });
+});
+$("#btnRegaliaAll").addEventListener("click", async () => {
+  const year = new Date().getFullYear();
+  if (!(await confirmDialog({
+    title: "Regalía de Navidad " + year,
+    message: "Se calculará y registrará la regalía para todos los empleados activos: promedio salarial del año según sus contratos, prorrateado si trabajaron menos del año. Quien ya la tenga registrada se omite.",
+    confirmText: "Calcular regalía"
+  }))) return;
+  try {
+    const r = await api(API + "/special-payments/regalia", {method: "POST", body: {year: year, fecha: todayISO()}});
+    toast("Regalía creada para " + r.created + " empleado(s) · total " + fmtC(r.total_cents) + (r.skipped ? " · omitidos: " + r.skipped : ""));
+    loadSpecials();
+  } catch (err) { toast(err.message, true); }
+});
+
 $("#ctCancelEdit").addEventListener("click", ctResetForm);
 $("#ctForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("ctErr", null);
@@ -1685,12 +1813,13 @@ document.addEventListener("click", (e) => { const b = e.target.closest("[data-sh
   loadHolidays().catch(() => {});
   initModuleTabs({
     tabs: [
-      {id: "quincenas", label: "Quincenas", icon: "calendar", go: () => { showListView(); setActiveTab("quincenas"); loadPeriods(); }},
+      {id: "quincenas", label: "Nóminas", icon: "calendar", go: () => { showListView(); setActiveTab("quincenas"); loadPeriods(); }},
       {id: "empleados", label: "Empleados", icon: "users", go: () => { showListView(); setActiveTab("empleados"); }},
       {id: "vacaciones", label: "Vacaciones", icon: "umbrella", go: () => { showListView(); setActiveTab("vacaciones"); }},
       {id: "ajustes", label: "Ajustes", icon: "settings", go: () => { showListView(); setActiveTab("ajustes"); }},
     ],
     onTab: (id) => {
+      if (id === "quincenas") loadSpecials();
       if (id === "empleados") loadEmployees();
       if (id === "vacaciones") loadVacations();
       if (id === "ajustes") { loadHolidays(); loadSettingsIntoNomina(); }
@@ -1699,7 +1828,7 @@ document.addEventListener("click", (e) => { const b = e.target.closest("[data-sh
   });
   const _np = new URLSearchParams(location.search);
   if (_np.get("q")) { $("#empSearch").value = _np.get("q"); empFilter = "todos"; syncEmpFilterUI(); } /* la busqueda global puede traer un inactivo */
-  try { await Promise.all([loadPeriods(), loadEmployees()]); }
+  try { await Promise.all([loadPeriods(), loadEmployees(), loadSpecials()]); }
   finally { const sk = $("#moduleSkeleton"); if (sk) sk.remove(); }
   const accion = new URLSearchParams(location.search).get("accion") || "";
   if (accion === "nueva-quincena") setTimeout(() => { showListView(); setActiveTab("quincenas"); openPeriodSheet(); }, 350);

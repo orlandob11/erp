@@ -22,7 +22,7 @@
     },
     {
       "id": "quincenas",
-      "label": "Ver quincenas",
+      "label": "Ver nóminas",
       "icon": "calendar",
       "url": "/erp/modules/nomina/?accion=quincenas"
     },

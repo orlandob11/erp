@@ -6,6 +6,7 @@ recibe `ctx` y el handler `h` por ruta (h.json, h.body, h.require_auth,
 h.db, h.setting...).
 
 Tablas propias: pay_employees, pay_contracts, pay_periods, pay_entries, pay_deductions,
+pay_special_payments,
 pay_holidays. Tasas en la tabla settings del nucleo (claves dias_mes,
 horas_jornada, rec_extra, rec_100, rec_noct), igual que en las versiones
 anteriores, para conservar los datos ya importados.
@@ -45,6 +46,12 @@ def init_db(conn):
         tipo_salida TEXT NOT NULL DEFAULT '', motivo_salida TEXT NOT NULL DEFAULT '',
         nota TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_contracts_emp ON pay_contracts(empleado_id, inicio)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS pay_special_payments (
+        id TEXT PRIMARY KEY, empleado_id TEXT NOT NULL REFERENCES pay_employees(id) ON DELETE CASCADE,
+        tipo TEXT NOT NULL DEFAULT 'bonificacion', concepto TEXT NOT NULL DEFAULT '',
+        monto_cents INTEGER NOT NULL DEFAULT 0, fecha TEXT NOT NULL DEFAULT '',
+        nota TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_emp ON pay_special_payments(empleado_id, fecha)")
     conn.execute("""CREATE TABLE IF NOT EXISTS pay_periods (
         id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
         pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
@@ -179,6 +186,71 @@ def emp_eff(conn, emp_row, period=None):
         if c["puesto"]:
             puesto = c["puesto"]
     return salario, puesto, c
+
+
+SPECIAL_TIPOS = ("regalia", "bonificacion", "gratificacion", "otro")
+
+
+def salary_year(conn, emp, year):
+    """Promedio salarial del año calendario segun contratos, ponderado por
+    tiempo (segmentos entre inicios de contrato). Regalía = un mes de ese
+    promedio prorrateado: si trabajó fraccion del año, lo proporcional.
+    Devuelve {avg_cents, regal_cents, days, days_in_year, segments}."""
+    import datetime as _dt
+    year = int(year)
+    jan1 = _dt.date(year, 1, 1)
+    next_jan1 = _dt.date(year + 1, 1, 1)
+    days_in_year = (next_jan1 - jan1).days
+    contracts = conn.execute("SELECT * FROM pay_contracts WHERE empleado_id=? AND inicio<>'' ORDER BY inicio, rowid", (emp["id"],)).fetchall()
+    cstarts = []
+    for c in contracts:
+        try:
+            cstarts.append(_dt.date.fromisoformat(c["inicio"]))
+        except Exception:
+            pass
+    start = jan1
+    ingreso = iso_from_any(emp["fecha_ingreso"] or "")
+    if ingreso:
+        try:
+            start = max(start, _dt.date.fromisoformat(ingreso))
+        except Exception:
+            pass
+    elif cstarts:
+        start = max(start, min(cstarts))
+    # si el contrato vigente al cierre ya terminó ese año, el tiempo cesa ahí
+    end_limit = next_jan1
+    vig_cierre = eff_contract(conn, emp["id"], {"year": year, "month": 12})
+    if vig_cierre and vig_cierre["fin"]:
+        try:
+            fin_d = _dt.date.fromisoformat(vig_cierre["fin"])
+            if fin_d < next_jan1 - _dt.timedelta(days=1):
+                end_limit = fin_d + _dt.timedelta(days=1)
+        except Exception:
+            pass
+    if start >= end_limit:
+        return {"avg_cents": 0, "regal_cents": 0, "days": 0, "days_in_year": days_in_year, "segments": []}
+    cuts = sorted({start} | {d for d in cstarts if start < d < end_limit} | {end_limit})
+    total_sal_dias, total_dias, segments = 0, 0, []
+    for a, b in zip(cuts, cuts[1:]):
+        dias = (b - a).days
+        if dias <= 0:
+            continue
+        # salario/puesto vigentes al inicio del segmento (base si aun no hay contrato)
+        sal, pue = emp["salario_cents"], emp["puesto"]
+        started = [c for c in contracts if c["inicio"] <= a.isoformat()]
+        if started:
+            c = started[-1]
+            if c["salario_cents"]:
+                sal = c["salario_cents"]
+            if c["puesto"]:
+                pue = c["puesto"]
+        segments.append({"desde": a.isoformat(), "hasta": (b - _dt.timedelta(days=1)).isoformat(),
+                         "dias": dias, "salario_cents": sal, "puesto": pue})
+        total_sal_dias += sal * dias
+        total_dias += dias
+    avg = int(round(total_sal_dias / total_dias)) if total_dias else 0
+    regal = int(round(total_sal_dias / days_in_year)) if days_in_year else 0
+    return {"avg_cents": avg, "regal_cents": regal, "days": total_dias, "days_in_year": days_in_year, "segments": segments}
 
 
 TIPOS_SALIDA = ("Renuncia", "Despido", "Fin de contrato", "Abandono", "Robo", "Reducción", "Fallecimiento", "Otro")
@@ -967,6 +1039,172 @@ def delete_contract(h, m, q):
         conn.close()
 
 
+
+def public_special(conn, row):
+    emp = conn.execute("SELECT nombre FROM pay_employees WHERE id=?", (row["empleado_id"],)).fetchone()
+    return {"id": row["id"], "empleado_id": row["empleado_id"], "empleado_nombre": emp["nombre"] if emp else "",
+            "tipo": row["tipo"], "concepto": row["concepto"], "monto_cents": row["monto_cents"],
+            "monto": money(row["monto_cents"]), "fecha": row["fecha"], "nota": row["nota"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+
+def _special_year(data, fecha):
+    try:
+        return int(data.get("year") or (fecha[:4] if fecha else 0)) or _date.today().year
+    except (TypeError, ValueError):
+        return _date.today().year
+
+
+def get_specials(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        emp_id = clean_str((q.get("empleado_id") or [""])[0], 40)
+        tipo = clean_str((q.get("tipo") or [""])[0], 30)
+        sql, args = "SELECT * FROM pay_special_payments WHERE 1=1", []
+        if emp_id:
+            sql += " AND empleado_id=?"
+            args.append(emp_id)
+        if tipo in SPECIAL_TIPOS:
+            sql += " AND tipo=?"
+            args.append(tipo)
+        rows = conn.execute(sql + " ORDER BY fecha DESC, rowid DESC LIMIT 200", args).fetchall()
+        total = sum(r["monto_cents"] for r in rows)
+        h.json({"payments": [public_special(conn, r) for r in rows], "total_cents": total})
+    finally:
+        conn.close()
+
+
+def get_special_preview(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        emp_id = clean_str((q.get("empleado_id") or [""])[0], 40)
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 404)
+        try:
+            year = int((q.get("year") or [""])[0] or _date.today().year)
+        except ValueError:
+            year = _date.today().year
+        calc = salary_year(conn, emp, year)
+        h.json({"year": year, "empleado_id": emp_id, **calc})
+    finally:
+        conn.close()
+
+
+def post_special(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    tipo = clean_str(data.get("tipo"), 30)
+    if tipo not in SPECIAL_TIPOS:
+        return h.json({"error": "tipo de pago invalido"}, 400)
+    conn = h.db()
+    try:
+        emp_id = clean_str(data.get("empleado_id"), 40)
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 400)
+        fecha = iso_from_any(clean_str(data.get("fecha"), 20)) or now_iso()[:10]
+        monto = money_cents(data, "monto_cents", "monto")
+        if tipo == "regalia" and monto is None:
+            monto = salary_year(conn, emp, _special_year(data, fecha))["regal_cents"]
+        if monto is None or monto < 0:
+            return h.json({"error": "indica el monto del pago"}, 400)
+        concepto = clean_str(data.get("concepto"), 160)
+        if not concepto:
+            concepto = {"regalia": "Regalia de Navidad %d" % _special_year(data, fecha), "bonificacion": "Bonificacion",
+                        "gratificacion": "Gratificacion", "otro": "Pago especial"}[tipo]
+        pid, ts = new_id("sp_"), now_iso()
+        conn.execute("""INSERT INTO pay_special_payments (id,empleado_id,tipo,concepto,monto_cents,fecha,nota,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?)""",
+                     (pid, emp_id, tipo, concepto, monto, fecha, clean_str(data.get("nota"), 200), ts, ts))
+        conn.commit()
+        h.json({"payment": public_special(conn, conn.execute("SELECT * FROM pay_special_payments WHERE id=?", (pid,)).fetchone())}, 201)
+    finally:
+        conn.close()
+
+
+def post_regalia_all(h, m, q):
+    """Regalia de Navidad para todos los activos: promedio del año segun
+    contratos, prorrateado si trabajó menos del año. Omite a quien ya la tenga ese año."""
+    if not h.require_auth():
+        return
+    data = h.body() or {}
+    conn = h.db()
+    try:
+        fecha = iso_from_any(clean_str(data.get("fecha"), 20)) or now_iso()[:10]
+        year = _special_year(data, fecha)
+        fecha_use = fecha if fecha[:4] == str(year) else ("%d-12-20" % year)
+        created, skipped, total = 0, 0, 0
+        ts = now_iso()
+        for emp in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
+            ya = conn.execute("SELECT 1 FROM pay_special_payments WHERE empleado_id=? AND tipo='regalia' AND substr(fecha,1,4)=? LIMIT 1",
+                              (emp["id"], str(year))).fetchone()
+            if ya:
+                skipped += 1
+                continue
+            calc = salary_year(conn, emp, year)
+            if calc["regal_cents"] <= 0:
+                skipped += 1
+                continue
+            conn.execute("""INSERT INTO pay_special_payments (id,empleado_id,tipo,concepto,monto_cents,fecha,nota,created_at,updated_at)
+                VALUES (?,?, 'regalia', ?, ?, ?, '', ?, ?)""",
+                         (new_id("sp_"), emp["id"], "Regalia de Navidad %d" % year, calc["regal_cents"], fecha_use, ts, ts))
+            created += 1
+            total += calc["regal_cents"]
+        conn.commit()
+        h.json({"created": created, "skipped": skipped, "total_cents": total, "year": year})
+    finally:
+        conn.close()
+
+
+def patch_special(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    conn = h.db()
+    try:
+        row = conn.execute("SELECT * FROM pay_special_payments WHERE id=?", (m.group(1),)).fetchone()
+        if not row:
+            return h.json({"error": "pago no encontrado"}, 404)
+        tipo = clean_str(data.get("tipo", row["tipo"]), 30)
+        if tipo not in SPECIAL_TIPOS:
+            return h.json({"error": "tipo de pago invalido"}, 400)
+        monto = money_cents(data, "monto_cents", "monto")
+        if monto is None:
+            monto = row["monto_cents"]
+        if monto < 0:
+            return h.json({"error": "monto invalido"}, 400)
+        conn.execute("""UPDATE pay_special_payments SET tipo=?, concepto=?, monto_cents=?, fecha=?, nota=?, updated_at=? WHERE id=?""",
+                     (tipo, clean_str(data.get("concepto", row["concepto"]), 160), monto,
+                      iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"],
+                      clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
+        conn.commit()
+        h.json({"payment": public_special(conn, conn.execute("SELECT * FROM pay_special_payments WHERE id=?", (row["id"],)).fetchone())})
+    finally:
+        conn.close()
+
+
+def delete_special(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        conn.execute("DELETE FROM pay_special_payments WHERE id=?", (m.group(1),))
+        conn.commit()
+        h.json({"ok": True})
+    finally:
+        conn.close()
+
+
 def get_periods(h, m, q):
     if not h.require_auth():
         return
@@ -1688,6 +1926,12 @@ ROUTES = [
     ("POST", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts$", post_contract),
     ("PATCH", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts/([A-Za-z0-9_]+)$", patch_contract),
     ("DELETE", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts/([A-Za-z0-9_]+)$", delete_contract),
+    ("GET", r"^/api/modules/nomina/special-payments$", get_specials),
+    ("GET", r"^/api/modules/nomina/special-payments/preview$", get_special_preview),
+    ("POST", r"^/api/modules/nomina/special-payments$", post_special),
+    ("POST", r"^/api/modules/nomina/special-payments/regalia$", post_regalia_all),
+    ("PATCH", r"^/api/modules/nomina/special-payments/([A-Za-z0-9_]+)$", patch_special),
+    ("DELETE", r"^/api/modules/nomina/special-payments/([A-Za-z0-9_]+)$", delete_special),
     ("GET", r"^/api/modules/nomina/periods$", get_periods),
     ("POST", r"^/api/modules/nomina/periods$", post_period),
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)$", get_period),

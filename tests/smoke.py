@@ -129,6 +129,16 @@ def main():
         line = [l for l in det["lines"] if l["empleado_id"] == emp_id][0]
         check("nomina: sueldo fijo quincena", line["fijo_cents"] == 1800000, line)
 
+        # Pagos especiales: bonificacion manual + regalia (promedio anual, prorrateada)
+        s, _, j = req("GET", "/api/modules/nomina/special-payments/preview?empleado_id=" + emp_id + "&year=2026")
+        check("regalia preview: año completo = salario", s == 200 and j["regal_cents"] == 3600000, (s, j))
+        s, _, j = req("POST", "/api/modules/nomina/special-payments", {"empleado_id": emp_id, "tipo": "bonificacion", "concepto": "Smoke bono", "monto": 100, "fecha": "2026-06-15"})
+        check("pago especial: bonificacion manual", s == 201 and j["payment"]["monto_cents"] == 10000, (s, j))
+        s, _, j = req("POST", "/api/modules/nomina/special-payments/regalia", {"year": 2026, "fecha": "2026-12-20"})
+        check("regalia masiva creada", s == 200 and j["created"] >= 1, (s, j))
+        s, _, j = req("POST", "/api/modules/nomina/special-payments/regalia", {"year": 2026, "fecha": "2026-12-20"})
+        check("regalia masiva no duplica", s == 200 and j["created"] == 0, (s, j))
+
         # Ciclo de vida de un modulo
         s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": False})
         check("desactivar modulo", j["module"]["enabled"] is False, j)
