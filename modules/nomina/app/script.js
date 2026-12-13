@@ -588,10 +588,10 @@ function renderSpecialPeriod(p, pagos, locked) {
     "</div>" +
     (pagos.length ? '<div class="payment-list">' + pagos.map((pg) => {
       const en = pg.empleado || {};
-      return '<div class="payment-item" data-sp-row="' + pg.pago_id + '"><span class="payment-main"><strong>' + esc(en.nombre || pg.empleado_id) + "</strong> · " + esc(pg.concepto) +
+      return '<div class="payment-item sp-item" data-sp-row="' + pg.pago_id + '"><span class="payment-main"><strong>' + esc(en.nombre || pg.empleado_id) + "</strong> · " + esc(pg.concepto) +
         '<br><span class="user-meta">' + esc(en.puesto || "") + (en.puesto ? " · " : "") + esc(dmy(pg.fecha)) + (pg.nota ? " · " + esc(pg.nota) : "") + "</span></span>" +
-        '<span class="expense-amount">' + esc(fmtC(pg.monto_cents)) + '</span><button type="button" class="btn-mini" data-sp-volante="' + pg.pago_id + '">Volante</button>' +
-        (locked ? "" : '<button type="button" class="remove-btn" data-sp-delpago="' + pg.pago_id + '" aria-label="Quitar pago">✕</button>') + "</div>";
+        '<span class="sp-foot"><span class="expense-amount">' + esc(fmtC(pg.monto_cents)) + '</span><span class="sp-btns"><button type="button" class="btn-mini" data-sp-volante="' + pg.pago_id + '">Volante</button>' +
+        (locked ? "" : '<button type="button" class="remove-btn" data-sp-delpago="' + pg.pago_id + '" aria-label="Quitar pago">✕</button>') + "</span></span></div>";
     }).join("") + "</div>"
       : '<p class="hint">Sin pagos todavía.' + (p.tipo === "regalia" ? ' Usa «Calcular regalía para todos» en Acciones.' : ' Agrégalos con Acciones → Agregar pago.') + "</p>");
   $$("#periodDetail [data-action]").forEach((btn) => btn.addEventListener("click", () => {
