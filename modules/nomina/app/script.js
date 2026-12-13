@@ -589,7 +589,7 @@ function renderSpecialPeriod(p, pagos, locked) {
     (pagos.length ? '<div class="payment-list">' + pagos.map((pg) => {
       const en = pg.empleado || {};
       return '<div class="payment-item sp-item" data-sp-row="' + pg.pago_id + '"><span class="payment-main"><strong>' + esc(en.nombre || pg.empleado_id) + "</strong> · " + esc(pg.concepto) +
-        '<br><span class="user-meta">' + esc(en.puesto || "") + (en.puesto ? " · " : "") + esc(dmy(pg.fecha)) + (pg.nota ? " · " + esc(pg.nota) : "") + "</span></span>" +
+        '<br><span class="user-meta">' + esc(dmy(pg.fecha)) + (pg.nota ? " · " + esc(pg.nota) : "") + "</span></span>" +
         '<span class="sp-foot"><span class="expense-amount">' + esc(fmtC(pg.monto_cents)) + '</span><span class="sp-btns"><button type="button" class="btn-mini" data-sp-volante="' + pg.pago_id + '">Volante</button>' +
         (locked ? "" : '<button type="button" class="remove-btn" data-sp-delpago="' + pg.pago_id + '" aria-label="Quitar pago">✕</button>') + "</span></span></div>";
     }).join("") + "</div>"
@@ -684,7 +684,7 @@ async function openPeriod(id, keep) {
       (r.lines.length ? r.lines.map((l) => {
         const emp = l.empleado;
         const cell = (h, m) => h ? esc(h.toFixed(2)) + "h · " + esc(fmtC(m)) : "—";
-        return '<tr><td data-label="Empleado"><strong>' + esc(emp.nombre) + (emp.puesto ? '</strong><br><span class="user-meta">' + esc(emp.puesto) + "</span>" : "</strong>") + "</td>" +
+        return '<tr><td data-label="Empleado"><strong>' + esc(emp.nombre) + "</strong></td>" +
           '<td class="num" data-label="Sueldo fijo">' + esc(fmtC(l.fijo_cents)) + "</td>" +
           '<td class="num" data-label="H. extra">' + cell(l.horas.e35, l.m_extra_cents) + "</td>" +
           '<td class="num" data-label="H. 100%">' + cell(l.horas.e100, l.m100_cents) + "</td>" +
@@ -848,7 +848,6 @@ function renderEmployeesList(list) {
     const horaC = (st.dias_mes && st.horas_jornada) ? Math.round(e.salario_cents / st.dias_mes / st.horas_jornada) : 0;
     const bits = [esc(fmtC(e.salario_cents)) + " mensual"];
     if (horaC) bits.push("hora " + esc(fmtC(horaC)));
-    if (e.puesto) bits.push(esc(e.puesto));
     if (e.cedula) bits.push("Céd. " + esc(e.cedula));
     if (e.telefono) bits.push(esc(e.telefono));
     if (e.banco) bits.push(esc(e.banco + (e.cuenta ? " ··" + String(e.cuenta).slice(-4) : "")));

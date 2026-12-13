@@ -424,7 +424,7 @@ def build_volante_pdf(company_name, logo_dataurl, period_label, emp, calc, encab
     lines.append(("center_b", company_name or ""))
     lines.append(("center_b", encabezado))
     lines.append(("center", period_label))
-    lines.append(("center", emp.get("nombre", "") + ((" - " + emp["puesto"]) if emp.get("puesto") else "")))
+    lines.append(("center", emp.get("nombre", "")))
     lines.append(("dash",))
     if mostrar_fijo:
         lines.append(("row", "SUELDO FIJO", calc["fijo"]))
@@ -2225,7 +2225,7 @@ def search(ctx, conn, user, q):
     for r in conn.execute("SELECT * FROM pay_employees WHERE nombre LIKE ? OR cedula LIKE ? ORDER BY nombre LIMIT 5", (like, like)).fetchall():
         _sal, _pue, _ct = emp_eff(conn, r)
         items.append({"title": r["nombre"],
-                      "subtitle": "%s%s · %s" % (_pue or "Sin puesto", ((" · " + _fmt_money(ctx, conn, _sal) + "/mes") if _sal else ""), r["estado"]),
+                      "subtitle": "%s · %s" % (_fmt_money(ctx, conn, _sal) + "/mes" if _sal else "Sin salario", r["estado"]),
                       "icon": "users", "url": "/erp/modules/nomina/?accion=empleados&q=" + _q(q)})
     meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
     ql = q.lower()
