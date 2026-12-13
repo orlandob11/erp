@@ -670,7 +670,7 @@ button .ico{vertical-align:-.2em}
 .chat-top-icon{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--brand-dark);display:flex;align-items:center;justify-content:center;-webkit-touch-callout:none}
 .chat-top-icon .ico{width:19px;height:19px}
 .chat-topbar .sheet-close{position:static}
-.chat-history-panel{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:10px;margin-bottom:12px;max-height:38dvh;overflow-y:auto}
+.chat-history-panel{position:absolute;left:20px;right:20px;top:104px;z-index:30;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:10px;max-height:min(58dvh,480px);overflow-y:auto;box-shadow:0 16px 40px rgba(16,40,36,.22)}
 .chat-history-head{display:flex;align-items:center;justify-content:space-between;font-weight:800;margin-bottom:8px}
 .chat-history-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:none;border-radius:12px;padding:9px 10px;color:var(--ink);min-height:44px;cursor:pointer}
 .chat-history-item.active{background:var(--brand-soft)}
