@@ -588,8 +588,7 @@ function renderSpecialPeriod(p, pagos, locked) {
     "</div>" +
     (pagos.length ? '<div class="payment-list">' + pagos.map((pg) => {
       const en = pg.empleado || {};
-      return '<div class="payment-item sp-item" data-sp-row="' + pg.pago_id + '"><span class="payment-main"><strong>' + esc(en.nombre || pg.empleado_id) + "</strong> · " + esc(pg.concepto) +
-        '<br><span class="user-meta">' + esc(dmy(pg.fecha)) + (pg.nota ? " · " + esc(pg.nota) : "") + "</span></span>" +
+      return '<div class="payment-item sp-item" data-sp-row="' + pg.pago_id + '"><span class="payment-main"><strong>' + esc(en.nombre || pg.empleado_id) + '</strong><br><span class="sp-concept">' + esc(pg.concepto) + '</span><br><span class="user-meta">' + esc(dmy(pg.fecha)) + (pg.nota ? " · " + esc(pg.nota) : "") + "</span></span>" +
         '<span class="sp-foot"><span class="expense-amount">' + esc(fmtC(pg.monto_cents)) + '</span><span class="sp-btns"><button type="button" class="btn-mini" data-sp-volante="' + pg.pago_id + '">Volante</button>' +
         (locked ? "" : '<button type="button" class="remove-btn" data-sp-delpago="' + pg.pago_id + '" aria-label="Quitar pago">✕</button>') + "</span></span></div>";
     }).join("") + "</div>"
