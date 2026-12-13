@@ -48,14 +48,41 @@ def init_db(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_contracts_emp ON pay_contracts(empleado_id, inicio)")
     conn.execute("""CREATE TABLE IF NOT EXISTS pay_special_payments (
         id TEXT PRIMARY KEY, empleado_id TEXT NOT NULL REFERENCES pay_employees(id) ON DELETE CASCADE,
-        tipo TEXT NOT NULL DEFAULT 'bonificacion', concepto TEXT NOT NULL DEFAULT '',
+        period_id TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL DEFAULT 'bonificacion', concepto TEXT NOT NULL DEFAULT '',
         monto_cents INTEGER NOT NULL DEFAULT 0, fecha TEXT NOT NULL DEFAULT '',
         nota TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    _sp_cols = {r[1] for r in conn.execute("PRAGMA table_info(pay_special_payments)")}
+    if "period_id" not in _sp_cols:
+        conn.execute("ALTER TABLE pay_special_payments ADD COLUMN period_id TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_emp ON pay_special_payments(empleado_id, fecha)")
-    conn.execute("""CREATE TABLE IF NOT EXISTS pay_periods (
-        id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
-        pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL, UNIQUE(year, month, half))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_period ON pay_special_payments(period_id)")
+    _per_cols = [r[1] for r in conn.execute("PRAGMA table_info(pay_periods)")]
+    if _per_cols and "tipo" not in _per_cols:
+        # Migracion: corridas de pago con tipo (nomina por defecto, regalia, bonificacion...).
+        # Se recrea la tabla sin el UNIQUE viejo y se repone como indice parcial solo-nomina.
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("PRAGMA legacy_alter_table=ON")
+        try:
+            conn.execute("ALTER TABLE pay_periods RENAME TO pay_periods_legacy_tipo")
+            conn.execute("""CREATE TABLE pay_periods (
+                id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
+                pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
+                tipo TEXT NOT NULL DEFAULT 'nomina', titulo TEXT NOT NULL DEFAULT '',
+                fecha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+            conn.execute("""INSERT INTO pay_periods (id,year,month,half,pagada,fecha_pago,tipo,titulo,fecha,created_at)
+                SELECT id,year,month,half,pagada,fecha_pago,'nomina','','',created_at FROM pay_periods_legacy_tipo""")
+            conn.execute("DROP TABLE pay_periods_legacy_tipo")
+        finally:
+            conn.execute("PRAGMA legacy_alter_table=OFF")
+            conn.execute("PRAGMA foreign_keys=ON")
+    elif not _per_cols:
+        conn.execute("""CREATE TABLE IF NOT EXISTS pay_periods (
+            id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
+            pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
+            tipo TEXT NOT NULL DEFAULT 'nomina', titulo TEXT NOT NULL DEFAULT '',
+            fecha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_periods_nomina ON pay_periods(year,month,half) WHERE tipo='nomina'")
     conn.execute("""CREATE TABLE IF NOT EXISTS pay_entries (
         id TEXT PRIMARY KEY, period_id TEXT NOT NULL REFERENCES pay_periods(id) ON DELETE CASCADE,
         empleado_id TEXT NOT NULL REFERENCES pay_employees(id) ON DELETE CASCADE,
@@ -320,14 +347,29 @@ def calc_pay(conn, period, emp, settings):
             "otros_desc_cents": desc, "total_cents": int(round(total * 100))}
 
 
+def period_tipo(row):
+    keys = row.keys() if hasattr(row, "keys") else []
+    return row["tipo"] if "tipo" in keys and row["tipo"] else "nomina"
+
+
 def public_period(row, conn=None, ctx=None):
+    tipo = period_tipo(row)
+    keys = row.keys() if hasattr(row, "keys") else []
     out = {"id": row["id"], "year": row["year"], "month": row["month"], "half": row["half"],
-           "pagada": bool(row["pagada"]), "fecha_pago": row["fecha_pago"], "created_at": row["created_at"]}
+           "pagada": bool(row["pagada"]), "fecha_pago": row["fecha_pago"], "created_at": row["created_at"],
+           "tipo": tipo, "titulo": row["titulo"] if "titulo" in keys else "",
+           "fecha": row["fecha"] if "fecha" in keys else ""}
     if conn is not None:
-        s = pay_settings(conn, ctx)
-        emps = conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall()
-        out["total_cents"] = sum(calc_pay(conn, row, e, s)["total_cents"] for e in emps)
-        out["employees"] = len(emps)
+        if tipo == "nomina":
+            s = pay_settings(conn, ctx)
+            emps = conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall()
+            out["total_cents"] = sum(calc_pay(conn, row, e, s)["total_cents"] for e in emps)
+            out["employees"] = len(emps)
+        else:
+            agg = conn.execute("SELECT COALESCE(SUM(monto_cents),0) t, COUNT(DISTINCT empleado_id) n FROM pay_special_payments WHERE period_id=?",
+                               (row["id"],)).fetchone()
+            out["total_cents"] = agg["t"]
+            out["employees"] = agg["n"]
     return out
 
 
@@ -1042,7 +1084,7 @@ def delete_contract(h, m, q):
 
 def public_special(conn, row):
     emp = conn.execute("SELECT nombre FROM pay_employees WHERE id=?", (row["empleado_id"],)).fetchone()
-    return {"id": row["id"], "empleado_id": row["empleado_id"], "empleado_nombre": emp["nombre"] if emp else "",
+    return {"id": row["id"], "empleado_id": row["empleado_id"], "period_id": row["period_id"] if "period_id" in row.keys() else "", "empleado_nombre": emp["nombre"] if emp else "",
             "tipo": row["tipo"], "concepto": row["concepto"], "monto_cents": row["monto_cents"],
             "monto": money(row["monto_cents"]), "fecha": row["fecha"], "nota": row["nota"],
             "created_at": row["created_at"], "updated_at": row["updated_at"]}
@@ -1069,6 +1111,8 @@ def get_specials(h, m, q):
         if tipo in SPECIAL_TIPOS:
             sql += " AND tipo=?"
             args.append(tipo)
+        if (q.get("sin_periodo") or [""])[0] in ("1", "true"):
+            sql += " AND (period_id IS NULL OR period_id='')"
         rows = conn.execute(sql + " ORDER BY fecha DESC, rowid DESC LIMIT 200", args).fetchall()
         total = sum(r["monto_cents"] for r in rows)
         h.json({"payments": [public_special(conn, r) for r in rows], "total_cents": total})
@@ -1120,10 +1164,13 @@ def post_special(h, m, q):
         if not concepto:
             concepto = {"regalia": "Regalia de Navidad %d" % _special_year(data, fecha), "bonificacion": "Bonificacion",
                         "gratificacion": "Gratificacion", "otro": "Pago especial"}[tipo]
+        period_id = clean_str(data.get("period_id"), 40)
+        if period_id and not conn.execute("SELECT 1 FROM pay_periods WHERE id=?", (period_id,)).fetchone():
+            return h.json({"error": "corrida de pago no encontrada"}, 400)
         pid, ts = new_id("sp_"), now_iso()
-        conn.execute("""INSERT INTO pay_special_payments (id,empleado_id,tipo,concepto,monto_cents,fecha,nota,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?)""",
-                     (pid, emp_id, tipo, concepto, monto, fecha, clean_str(data.get("nota"), 200), ts, ts))
+        conn.execute("""INSERT INTO pay_special_payments (id,empleado_id,period_id,tipo,concepto,monto_cents,fecha,nota,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                     (pid, emp_id, period_id, tipo, concepto, monto, fecha, clean_str(data.get("nota"), 200), ts, ts))
         conn.commit()
         h.json({"payment": public_special(conn, conn.execute("SELECT * FROM pay_special_payments WHERE id=?", (pid,)).fetchone())}, 201)
     finally:
@@ -1153,9 +1200,9 @@ def post_regalia_all(h, m, q):
             if calc["regal_cents"] <= 0:
                 skipped += 1
                 continue
-            conn.execute("""INSERT INTO pay_special_payments (id,empleado_id,tipo,concepto,monto_cents,fecha,nota,created_at,updated_at)
-                VALUES (?,?, 'regalia', ?, ?, ?, '', ?, ?)""",
-                         (new_id("sp_"), emp["id"], "Regalia de Navidad %d" % year, calc["regal_cents"], fecha_use, ts, ts))
+            conn.execute("""INSERT INTO pay_special_payments (id,empleado_id,period_id,tipo,concepto,monto_cents,fecha,nota,created_at,updated_at)
+                VALUES (?,?,?, 'regalia', ?, ?, ?, '', ?, ?)""",
+                         (new_id("sp_"), emp["id"], clean_str(data.get("period_id"), 40), "Regalia de Navidad %d" % year, calc["regal_cents"], fecha_use, ts, ts))
             created += 1
             total += calc["regal_cents"]
         conn.commit()
@@ -1223,19 +1270,31 @@ def post_period(h, m, q):
     data = h.body()
     if data is None:
         return h.json({"error": "datos invalidos"}, 400)
-    try:
-        year, month, half = int(data.get("year")), int(data.get("month")), int(data.get("half"))
-    except (TypeError, ValueError):
-        return h.json({"error": "quincena invalida"}, 400)
-    if not (2000 <= year <= 2100 and 1 <= month <= 12 and half in (1, 2)):
-        return h.json({"error": "quincena invalida"}, 400)
+    tipo = clean_str(data.get("tipo"), 30) or "nomina"
+    if tipo not in ("nomina",) + SPECIAL_TIPOS:
+        return h.json({"error": "tipo de pago invalido"}, 400)
     conn = h.db()
     try:
-        if conn.execute("SELECT id FROM pay_periods WHERE year=? AND month=? AND half=?", (year, month, half)).fetchone():
-            return h.json({"error": "esa quincena ya existe"}, 409)
         pid = new_id("per_")
-        conn.execute("INSERT INTO pay_periods (id,year,month,half,created_at) VALUES (?,?,?,?,?)",
-                     (pid, year, month, half, now_iso()))
+        if tipo == "nomina":
+            try:
+                year, month, half = int(data.get("year")), int(data.get("month")), int(data.get("half"))
+            except (TypeError, ValueError):
+                return h.json({"error": "quincena invalida"}, 400)
+            if not (2000 <= year <= 2100 and 1 <= month <= 12 and half in (1, 2)):
+                return h.json({"error": "quincena invalida"}, 400)
+            if conn.execute("SELECT id FROM pay_periods WHERE tipo='nomina' AND year=? AND month=? AND half=?", (year, month, half)).fetchone():
+                return h.json({"error": "esa quincena ya existe"}, 409)
+            conn.execute("INSERT INTO pay_periods (id,year,month,half,tipo,created_at) VALUES (?,?,?,?,?,?)",
+                         (pid, year, month, half, "nomina", now_iso()))
+        else:
+            fecha = iso_from_any(clean_str(data.get("fecha"), 20)) or now_iso()[:10]
+            titulo = clean_str(data.get("titulo"), 120)
+            if not titulo:
+                _lbl = {"regalia": "Regalia de Navidad", "bonificacion": "Bonificacion", "gratificacion": "Gratificacion", "otro": "Pago especial"}[tipo]
+                titulo = "%s %s" % (_lbl, fecha[:4])
+            conn.execute("INSERT INTO pay_periods (id,year,month,half,tipo,titulo,fecha,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (pid, int(fecha[:4]), int(fecha[5:7]), 1, tipo, titulo, fecha, now_iso()))
         conn.commit()
         row = conn.execute("SELECT * FROM pay_periods WHERE id=?", (pid,)).fetchone()
         h.json({"period": public_period(row, conn, _CTX[0])}, 201)
@@ -1254,6 +1313,15 @@ def get_period(h, m, q):
         ctx = _CTX[0]
         s = pay_settings(conn, ctx)
         per = public_period(row, conn, ctx)
+        if period_tipo(row) != "nomina":
+            pagos = []
+            for r in conn.execute("SELECT * FROM pay_special_payments WHERE period_id=? ORDER BY fecha, rowid", (row["id"],)).fetchall():
+                emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (r["empleado_id"],)).fetchone()
+                pagos.append({"pago_id": r["id"], "empleado_id": r["empleado_id"],
+                              "empleado": public_employee(emp, conn, row) if emp else None,
+                              "concepto": r["concepto"], "tipo": r["tipo"], "fecha": r["fecha"],
+                              "nota": r["nota"], "monto_cents": r["monto_cents"]})
+            return h.json({"period": per, "lines": pagos, "payments": pagos, "entries": [], "deductions": [], "settings": s})
         lines = []
         for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
             c = calc_pay(conn, row, e, s)
@@ -1283,11 +1351,16 @@ def patch_period(h, m, q):
         row = conn.execute("SELECT * FROM pay_periods WHERE id=?", (m.group(1),)).fetchone()
         if not row:
             return h.json({"error": "quincena no encontrada"}, 404)
-        pagada = 1 if data.get("pagada") else 0
-        fecha_pago = iso_from_any(clean_str(data.get("fecha_pago", ""), 20)) if pagada else ""
-        if pagada and not fecha_pago:
-            fecha_pago = now_iso()[:10]
-        conn.execute("UPDATE pay_periods SET pagada=?, fecha_pago=? WHERE id=?", (pagada, fecha_pago, row["id"]))
+        if "pagada" in data:
+            pagada = 1 if data.get("pagada") else 0
+            fecha_pago = iso_from_any(clean_str(data.get("fecha_pago", ""), 20)) if pagada else ""
+            if pagada and not fecha_pago:
+                fecha_pago = now_iso()[:10]
+        else:
+            pagada, fecha_pago = row["pagada"], row["fecha_pago"]
+        titulo = clean_str(data.get("titulo", row["titulo"]), 120) if period_tipo(row) != "nomina" else row["titulo"]
+        fecha = (iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"]) if period_tipo(row) != "nomina" else row["fecha"]
+        conn.execute("UPDATE pay_periods SET pagada=?, fecha_pago=?, titulo=?, fecha=? WHERE id=?", (pagada, fecha_pago, titulo, fecha, row["id"]))
         conn.commit()
         r2 = conn.execute("SELECT * FROM pay_periods WHERE id=?", (row["id"],)).fetchone()
         h.json({"period": public_period(r2, conn, _CTX[0])})
@@ -1300,6 +1373,7 @@ def delete_period(h, m, q):
         return
     conn = h.db()
     try:
+        conn.execute("DELETE FROM pay_special_payments WHERE period_id=?", (m.group(1),))
         conn.execute("DELETE FROM pay_periods WHERE id=?", (m.group(1),))
         conn.commit()
         h.json({"ok": True})
@@ -1542,7 +1616,7 @@ def get_period_csv(h, m, q):
                     "Descuentos", "Total (%s)" % cur, "Banco", "Cuenta"])
         for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
             c = calc_pay(conn, row, e, s)
-            w.writerow([e["nombre"], e["puesto"], "%.2f" % (c["fijo_cents"] / 100), c["horas"]["e35"],
+            w.writerow([e["nombre"], emp_eff(conn, e, row)[1], "%.2f" % (c["fijo_cents"] / 100), c["horas"]["e35"],
                         "%.2f" % (c["m_extra_cents"] / 100), c["horas"]["e100"], "%.2f" % (c["m100_cents"] / 100),
                         c["horas"]["noct"], "%.2f" % (c["m_noct_cents"] / 100), c["horas"]["aus"],
                         "%.2f" % (c["m_aus_cents"] / 100), "%.2f" % (c["otros_desc_cents"] / 100),
@@ -1571,6 +1645,139 @@ def get_period_bhd(h, m, q):
         h.send_bytes(("\r\n".join(lines) + ("\r\n" if lines else "")).encode("utf-8"),
                      "text/plain; charset=utf-8",
                      "nomina_bhd_%s%s_%s.txt" % (row["year"], str(row["month"]).zfill(2), row["half"]))
+    finally:
+        conn.close()
+
+
+
+def build_special_pdf(company_name, titulo, rows, total_cents, currency="RD$"):
+    """PDF Carta vertical simple para corridas especiales (regalia/bonos):
+    rows = [(empleado, concepto, monto_cents)]."""
+    def money(c):
+        return "%s %s" % (currency, format((c or 0) / 100, ",.2f"))
+
+    def text_op(x, y, font, size, txt):
+        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (font, size, x, y, _pdf_txt(txt))
+
+    def right(xr, y, font, size, txt):
+        return text_op(xr - len(str(txt)) * size * 0.6, y, font, size, txt)
+
+    pages = []
+    chunks = [rows[i:i + 38] for i in range(0, max(1, len(rows)), 38)] or [[]]
+    for chunk in chunks:
+        ops = b""
+        y = 740.0
+        ops += text_op(40, y, b"F2", 15, company_name or "Empresa")
+        y -= 22
+        ops += text_op(40, y, b"F1", 12, titulo)
+        y -= 30
+        ops += text_op(40, y, b"F2", 10, "EMPLEADO")
+        ops += text_op(280, y, b"F2", 10, "CONCEPTO")
+        ops += right(572, y, b"F2", 10, "MONTO")
+        y -= 8
+        ops += b"0.85 g 40 %.1f 532 0.8 re f 0 g\n" % y
+        y -= 18
+        for nombre, concepto, monto in chunk:
+            ops += text_op(40, y, b"F1", 10, str(nombre)[:38])
+            ops += text_op(280, y, b"F1", 10, str(concepto)[:44])
+            ops += right(572, y, b"F1", 10, money(monto))
+            y -= 16
+        y -= 10
+        ops += b"0.85 g 40 %.1f 532 0.8 re f 0 g\n" % y
+        y -= 22
+        ops += text_op(40, y, b"F2", 11, "TOTAL")
+        ops += right(572, y, b"F2", 11, money(total_cents))
+        pages.append((612.0, 792.0, ops, ""))
+    return _assemble_pdf(pages, [])
+
+
+def _special_rows(conn, row):
+    return conn.execute("""SELECT sp.*, e.nombre AS emp_nombre, e.puesto AS emp_puesto, e.banco AS emp_banco, e.cuenta AS emp_cuenta
+        FROM pay_special_payments sp JOIN pay_employees e ON e.id=sp.empleado_id
+        WHERE sp.period_id=? ORDER BY e.nombre, sp.fecha""", (row["id"],)).fetchall()
+
+
+def get_special_csv(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        row = _period_or_none(conn, m.group(1))
+        if not row or period_tipo(row) == "nomina":
+            return h.json({"error": "pago especial no encontrado"}, 404)
+        ctx = _CTX[0]
+        cur = ctx.setting(conn, "currency", "RD$")
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow([_period_label(row)])
+        w.writerow(["Empleado", "Puesto", "Concepto", "Fecha", "Monto (%s)" % cur, "Banco", "Cuenta"])
+        for r in _special_rows(conn, row):
+            _emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (r["empleado_id"],)).fetchone()
+            _pue = emp_eff(conn, _emp, row)[1] if _emp else r["emp_puesto"]
+            w.writerow([r["emp_nombre"], _pue,
+                        r["concepto"], _dmy(r["fecha"]), "%.2f" % (r["monto_cents"] / 100), r["emp_banco"], r["emp_cuenta"]])
+        h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
+                     "pago_especial_%s.csv" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
+    finally:
+        conn.close()
+
+
+def get_special_bhd(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        row = _period_or_none(conn, m.group(1))
+        if not row or period_tipo(row) == "nomina":
+            return h.json({"error": "pago especial no encontrado"}, 404)
+        agg = {}
+        for r in _special_rows(conn, row):
+            if "bhd" not in (r["emp_banco"] or "").lower():
+                continue
+            a = agg.setdefault(r["empleado_id"], {"cuenta": r["emp_cuenta"] or "", "nombre": r["emp_nombre"], "monto": 0})
+            a["monto"] += r["monto_cents"]
+        lines = [";".join([a["cuenta"], a["nombre"], "1", "%.2f" % (a["monto"] / 100), (_period_label(row)[:40])]) for a in agg.values()]
+        h.send_bytes(("\r\n".join(lines) + ("\r\n" if lines else "")).encode("utf-8"),
+                     "text/plain; charset=utf-8",
+                     "pago_especial_bhd_%s.txt" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
+    finally:
+        conn.close()
+
+
+def get_special_pdf(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        row = _period_or_none(conn, m.group(1))
+        if not row or period_tipo(row) == "nomina":
+            return h.json({"error": "pago especial no encontrado"}, 404)
+        ctx = _CTX[0]
+        rows = [(r["emp_nombre"], r["concepto"], r["monto_cents"]) for r in _special_rows(conn, row)]
+        total = sum(r[2] for r in rows)
+        pdf = build_special_pdf(ctx.setting(conn, "company", ""), _period_label(row), rows, total, ctx.setting(conn, "currency", "RD$"))
+        h.send_bytes(pdf, "application/pdf", "pago_especial_%s.pdf" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
+    finally:
+        conn.close()
+
+
+def get_special_volante(h, m, q):
+    if not h.require_auth():
+        return
+    pago_id = clean_str((q.get("pago_id") or [""])[0], 40)
+    conn = h.db()
+    try:
+        row = _period_or_none(conn, m.group(1))
+        sp = conn.execute("SELECT * FROM pay_special_payments WHERE id=? AND period_id=?", (pago_id, m.group(1))).fetchone() if pago_id else None
+        if not row or period_tipo(row) == "nomina" or not sp:
+            return h.json({"error": "pago no encontrado"}, 404)
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (sp["empleado_id"],)).fetchone()
+        ctx = _CTX[0]
+        puesto = emp_eff(conn, emp, row)[1] if emp else ""
+        titulo = _period_label(row)
+        rows = [(emp["nombre"] if emp else "", sp["concepto"], sp["monto_cents"])]
+        pdf = build_special_pdf(ctx.setting(conn, "company", ""), "%s — %s%s" % (titulo, _dmy(sp["fecha"]), (" · " + puesto) if puesto else ""), rows, sp["monto_cents"], ctx.setting(conn, "currency", "RD$"))
+        h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"] if emp else "pago"))
     finally:
         conn.close()
 
@@ -1778,7 +1985,16 @@ def delete_payout(h, m, q):
         conn.close()
 
 
+def _dmy(iso):
+    iso = iso_from_any(iso or "")
+    if not iso:
+        return str(iso or "")
+    return "%s/%s/%s" % (iso[8:10], iso[5:7], iso[0:4])
+
+
 def _period_label(row):
+    if period_tipo(row) != "nomina":
+        return (row["titulo"] if "titulo" in row.keys() and row["titulo"] else "Pago especial") + (" · " + _dmy(row["fecha"]) if "fecha" in row.keys() and row["fecha"] else "")
     return "%s %02d/%d" % ("1ra Quincena" if row["half"] == 1 else "2da Quincena", int(row["month"]), int(row["year"]))
 
 
@@ -1942,6 +2158,10 @@ ROUTES = [
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/volante-pdf$", get_volante_pdf),
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/detalle-pdf$", get_detalle_pdf),
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/nomina-pdf$", get_nomina_pdf),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/special-csv$", get_special_csv),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/special-bhd$", get_special_bhd),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/special-pdf$", get_special_pdf),
+    ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/volante-especial$", get_special_volante),
     ("POST", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/entries$", post_entry),
     ("POST", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)/deductions$", post_deduction),
     ("PATCH", r"^/api/modules/nomina/entries/([A-Za-z0-9_]+)$", patch_entry),

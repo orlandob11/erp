@@ -79,6 +79,7 @@ const ICONS = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   "check-square": '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  "check-square": '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
@@ -409,7 +410,13 @@ const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "
 function fmtC(cents) { return currency + " " + (Number(cents || 0) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
 function fmtMoney(cents) { return fmtC(cents); }
 function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso); }
-function periodLabel(p) { return (p.half === 1 ? "1ra quincena" : "2da quincena") + " · " + MESES[p.month - 1] + " " + p.year; }
+function tipoPagoLabel(t) {
+  return {nomina: "Nómina", regalia: "Regalía de Navidad", bonificacion: "Bonificación", gratificacion: "Gratificación", otro: "Pago especial"}[t] || "Pago";
+}
+function periodLabel(p) {
+  if (p.tipo && p.tipo !== "nomina") return p.titulo || (tipoPagoLabel(p.tipo) + " " + p.year);
+  return (p.half === 1 ? "1ra quincena" : "2da quincena") + " · " + MESES[p.month - 1] + " " + p.year;
+}
 function periodRange(p) {
   const last = new Date(p.year, p.month, 0).getDate();
   const pad = (n) => String(n).padStart(2, "0");
@@ -477,12 +484,13 @@ function renderPeriodsList(list) {
   const pend = list.filter((p) => !p.pagada), pag = list.filter((p) => p.pagada);
   const activeEmps = employeesCache.filter((e) => e.estado === "activo").length;
   $("#nomSummary").innerHTML =
-    '<div class="sum-card"><span class="sum-label">Pendientes</span><span class="sum-amount">' + pend.length + '</span><span class="sum-sub">quincenas abiertas</span></div>' +
+    '<div class="sum-card"><span class="sum-label">Pendientes</span><span class="sum-amount">' + pend.length + '</span><span class="sum-sub">corridas abiertas</span></div>' +
     '<div class="sum-card ok"><span class="sum-label">Pagadas</span><span class="sum-amount">' + pag.length + "</span></div>" +
     '<div class="sum-card"><span class="sum-label">Empleados</span><span class="sum-amount">' + activeEmps + '</span><span class="sum-sub">activos</span></div>' +
     '<div class="sum-card"><span class="sum-label">Total pendientes</span><span class="sum-amount">' + esc(fmtC(pend.reduce((s, p) => s + (p.total_cents || 0), 0))) + "</span></div>";
   $("#periodList").innerHTML = list.map((p) =>
     '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(periodLabel(p)) + '</div><div class="report-period">' +
+    (p.tipo && p.tipo !== "nomina" ? esc(tipoPagoLabel(p.tipo)) + " · " + esc(dmy(p.fecha)) + " · " : "") +
     (p.employees == null ? "" : p.employees) + (p.pagada ? " · pagada el " + esc(dmy(p.fecha_pago)) : " · pendiente") + "</div></div>" +
     '<span class="badge ' + (p.pagada ? "badge-paid" : "badge-submitted") + '">' + (p.pagada ? "Pagada ✓" : "Pendiente") + "</span></div>" +
     '<div class="report-total">' + esc(fmtC(p.total_cents || 0)) + "</div>" +
@@ -498,20 +506,34 @@ async function loadPeriods() {
     renderPeriodsList(periodsCache);
   } catch (e) { toast(e.message, true); }
 }
+function perTipoSync() {
+  const esNomina = $("#perTipo").value === "nomina";
+  $("#perNominaFields").classList.toggle("hidden", !esNomina);
+  $("#perSpecialFields").classList.toggle("hidden", esNomina);
+}
 function openPeriodSheet() {
   const d = new Date();
+  $("#perTipo").value = "nomina";
+  perTipoSync();
   $("#perYear").value = d.getFullYear();
   $("#perMonth").innerHTML = MESES.map((m, i) => '<option value="' + (i + 1) + '"' + (i === d.getMonth() ? " selected" : "") + ">" + m + "</option>").join("");
   $("#perHalf").value = d.getDate() <= 15 ? "1" : "2";
+  $("#perTitulo").value = "";
+  $("#perFecha").value = todayISO();
   showErr("perErr", null); openSheet("periodSheet");
 }
+$("#perTipo").addEventListener("change", perTipoSync);
 $("#btnNewPeriod").addEventListener("click", openPeriodSheet);
 $("#btnCancelPeriod").addEventListener("click", () => closeSheet("periodSheet"));
 $("#periodForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("perErr", null);
   try {
-    const r = await api(API + "/periods", {method: "POST", body: {year: +$("#perYear").value, month: +$("#perMonth").value, half: +$("#perHalf").value}});
-    closeSheet("periodSheet"); toast("Quincena creada."); loadPeriods(); openPeriod(r.period.id);
+    const tipo = $("#perTipo").value;
+    const payload = tipo === "nomina"
+      ? {tipo: "nomina", year: +$("#perYear").value, month: +$("#perMonth").value, half: +$("#perHalf").value}
+      : {tipo: tipo, titulo: $("#perTitulo").value.trim(), fecha: $("#perFecha").value};
+    const r = await api(API + "/periods", {method: "POST", body: payload});
+    closeSheet("periodSheet"); toast("Corrida creada."); loadPeriods(); openPeriod(r.period.id);
   } catch (err) { showErr("perErr", err); }
 });
 function showDetailView() {
@@ -541,6 +563,91 @@ function togglePeriodMenu(menu, btn) {
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".export-wrap")) closePeriodMenus(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePeriodMenus(); });
+
+function renderSpecialPeriod(p, pagos, locked) {
+  const empCount = new Set(pagos.map((x) => x.empleado_id)).size;
+  const items =
+    (!locked ? '<button type="button" class="export-item" data-sp-action="mark-paid" role="menuitem"><span class="ei-ico">' + icon("check-square") + '</span><span class="ei-main"><span class="ei-title">Marcar pagada</span><span class="ei-sub">Cerrar la corrida en solo lectura</span></span></button>' : "") +
+    (!locked ? '<button type="button" class="export-item" data-sp-action="add" role="menuitem"><span class="ei-ico">＋</span><span class="ei-main"><span class="ei-title">Agregar pago</span><span class="ei-sub">Un empleado, con su monto</span></span></button>' : "") +
+    (p.tipo === "regalia" && !locked ? '<button type="button" class="export-item" data-sp-action="regalia" role="menuitem"><span class="ei-ico">' + icon("banknote") + '</span><span class="ei-main"><span class="ei-title">Calcular regalía para todos</span><span class="ei-sub">Promedio según contratos, prorrateada si aplica</span></span></button>' : "") +
+    (locked ? '<button type="button" class="export-item" data-sp-action="reopen" role="menuitem"><span class="ei-ico">' + icon("undo") + '</span><span class="ei-main"><span class="ei-title">Reabrir corrida</span><span class="ei-sub">Volver a editable</span></span></button>' : "") +
+    (!locked ? '<button type="button" class="export-item danger" data-sp-action="delete" role="menuitem"><span class="ei-ico">' + icon("trash") + '</span><span class="ei-main"><span class="ei-title">Eliminar corrida</span><span class="ei-sub">Borra la corrida y todos sus pagos</span></span></button>' : "");
+  $("#periodDetail").innerHTML =
+    '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(periodLabel(p)) + '</div><div class="report-period">' +
+    esc(tipoPagoLabel(p.tipo)) + " · " + esc(dmy(p.fecha)) + (locked ? " · Pagada el " + esc(dmy(p.fecha_pago)) + " · solo lectura" : " · Pendiente") + "</div></div>" +
+    '<span class="badge ' + (locked ? "badge-paid" : "badge-submitted") + '">' + (locked ? "Pagada" : "Pendiente") + "</span></div>" +
+    '<div class="report-total">' + esc(fmtC(p.total_cents || 0)) + '</div><div class="report-sub">' + pagos.length + " pago(s) · " + empCount + " empleado(s)</div></article>" +
+    '<div class="detail-actions">' +
+    '<div class="export-wrap"><button type="button" class="btn-primary" data-action="period-export-menu" aria-haspopup="menu" aria-expanded="false">' + icon("upload") + ' Exportar ▾</button>' +
+    '<div class="export-menu align-left hidden" id="periodExportMenu" role="menu">' +
+    '<button type="button" class="export-item" data-sp-export="csv" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>' +
+    '<button type="button" class="export-item" data-sp-export="bhd" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">Nómina BHD (TXT)</span><span class="ei-sub">Por empleado, solo cuentas BHD</span></span></button>' +
+    '<button type="button" class="export-item" data-sp-export="pdf" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">PDF general</span><span class="ei-sub">Resumen completo de la corrida</span></span></button>' +
+    "</div></div>" +
+    '<div class="export-wrap"><button type="button" class="btn-ghost" data-action="period-actions-menu" aria-haspopup="menu" aria-expanded="false">' + icon("settings") + ' Acciones ▾</button>' +
+    '<div class="export-menu hidden" id="periodActionsMenu" role="menu">' + items + "</div></div>" +
+    "</div>" +
+    (pagos.length ? '<div class="payment-list">' + pagos.map((pg) => {
+      const en = pg.empleado || {};
+      return '<div class="payment-item" data-sp-row="' + pg.pago_id + '"><span class="payment-main"><strong>' + esc(en.nombre || pg.empleado_id) + "</strong> · " + esc(pg.concepto) +
+        '<br><span class="user-meta">' + esc(en.puesto || "") + (en.puesto ? " · " : "") + esc(dmy(pg.fecha)) + (pg.nota ? " · " + esc(pg.nota) : "") + "</span></span>" +
+        '<span class="expense-amount">' + esc(fmtC(pg.monto_cents)) + '</span><button type="button" class="btn-mini" data-sp-volante="' + pg.pago_id + '">Volante</button>' +
+        (locked ? "" : '<button type="button" class="remove-btn" data-sp-delpago="' + pg.pago_id + '" aria-label="Quitar pago">✕</button>') + "</div>";
+    }).join("") + "</div>"
+      : '<p class="hint">Sin pagos todavía.' + (p.tipo === "regalia" ? ' Usa «Calcular regalía para todos» en Acciones.' : ' Agrégalos con Acciones → Agregar pago.') + "</p>");
+  $$("#periodDetail [data-action]").forEach((btn) => btn.addEventListener("click", () => {
+    togglePeriodMenu(btn.dataset.action === "period-export-menu" ? $("#periodExportMenu") : $("#periodActionsMenu"), btn);
+  }));
+  $$("#periodDetail [data-sp-export]").forEach((el) => el.addEventListener("click", () => {
+    closePeriodMenus();
+    const kind = el.dataset.spExport;
+    if (kind === "csv") download(API + "/periods/" + p.id + "/special-csv");
+    else if (kind === "bhd") download(API + "/periods/" + p.id + "/special-bhd");
+    else if (kind === "pdf") download(API + "/periods/" + p.id + "/special-pdf");
+  }));
+  $$("#periodDetail [data-sp-action]").forEach((el) => el.addEventListener("click", async () => {
+    const kind = el.dataset.spAction;
+    closePeriodMenus();
+    if (kind === "mark-paid") {
+      if (!(await confirmDialog({title: "Marcar pagada", message: "¿Cerrar y marcar pagada esta corrida? Quedará en solo lectura (puedes reabrirla).", confirmText: "Marcar pagada"}))) return;
+      try { await api(API + "/periods/" + p.id, {method: "PATCH", body: {pagada: true, fecha_pago: todayISO()}}); toast("Corrida pagada."); openPeriod(p.id, true); loadPeriods(); }
+      catch (e) { toast(e.message, true); }
+    } else if (kind === "reopen") {
+      try { await api(API + "/periods/" + p.id, {method: "PATCH", body: {pagada: false}}); toast("Corrida reabierta."); openPeriod(p.id, true); loadPeriods(); }
+      catch (e) { toast(e.message, true); }
+    } else if (kind === "add") {
+      openSpecialSheet(null, p);
+    } else if (kind === "regalia") {
+      const year = parseInt((p.fecha || "").slice(0, 4), 10) || new Date().getFullYear();
+      if (!(await confirmDialog({title: "Regalía " + year, message: "Se calculará la regalía para todos los empleados activos y se omitirán quienes ya la tengan este año.", confirmText: "Calcular regalía"}))) return;
+      try {
+        const r = await api(API + "/special-payments/regalia", {method: "POST", body: {year: year, fecha: p.fecha, period_id: p.id}});
+        toast("Regalía creada para " + r.created + " empleado(s) · " + fmtC(r.total_cents) + (r.skipped ? " · omitidos: " + r.skipped : ""));
+        openPeriod(p.id, true); loadPeriods();
+      } catch (e) { toast(e.message, true); }
+    } else if (kind === "delete") {
+      await undoableDelete({
+        title: "Eliminar corrida", message: "Se eliminará la corrida y todos sus pagos.", confirmText: "Eliminar", doneText: "Corrida eliminada",
+        optimistic: () => { pendingPeriods.add(p.id); periodsCache = periodsCache.filter((x) => x.id !== p.id); showListView(); setActiveTab("quincenas"); renderPeriodsList(periodsCache); },
+        restore: () => { pendingPeriods.delete(p.id); loadPeriods(); },
+        execute: async () => { await api(API + "/periods/" + p.id, {method: "DELETE"}); },
+        onDone: () => { pendingPeriods.delete(p.id); loadPeriods(); },
+      });
+    }
+  }));
+  $$("#periodDetail [data-sp-volante]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/volante-especial?pago_id=" + encodeURIComponent(b.dataset.spVolante))));
+  $$("#periodDetail [data-sp-delpago]").forEach((b) => b.addEventListener("click", async () => {
+    const pagoId = b.dataset.spDelpago;
+    await undoableDelete({
+      title: "Quitar pago", message: "Se quitará este pago de la corrida.", confirmText: "Quitar", doneText: "Pago quitado.",
+      optimistic: () => { pendingSpecials.add(pagoId); const row = b.closest("[data-sp-row]"); if (row) row.remove(); },
+      restore: () => { pendingSpecials.delete(pagoId); openPeriod(p.id, true); },
+      execute: async () => { await api(API + "/special-payments/" + pagoId, {method: "DELETE"}); },
+      onDone: () => { pendingSpecials.delete(pagoId); openPeriod(p.id, true); loadPeriods(); },
+    });
+  }));
+}
+
 async function openPeriod(id, keep) {
   try {
     const r = await api(API + "/periods/" + id);
@@ -550,6 +657,7 @@ async function openPeriod(id, keep) {
     r.deductions = (r.deductions || []).filter((dd) => !pendingDeductions.has(dd.id));
     if (!keep) showDetailView();
     const p = r.period, locked = p.pagada;
+    if (p.tipo && p.tipo !== "nomina") { renderSpecialPeriod(p, r.payments || r.lines || [], locked); return; }
     const totExtraH = r.lines.reduce((s, l) => s + l.horas.e35 + l.horas.e100, 0);
     const rg = periodRange(p);
     const periodActionItems =
@@ -887,10 +995,10 @@ function openContractsSheet(emp) {
 
 /* ---------- pagos especiales: regalía (promedio según contratos, prorrateada), bonificaciones, etc. ---------- */
 const SP_TIPO_LABEL = {regalia: "Regalía de Navidad", bonificacion: "Bonificación", gratificacion: "Gratificación", otro: "Pago especial"};
-let spCache = [], editingSpecial = null, pendingSpecials = new Set();
+let spCache = [], editingSpecial = null, pendingSpecials = new Set(), spPeriodoId = "";
 async function loadSpecials() {
   try {
-    const r = await api(API + "/special-payments");
+    const r = await api(API + "/special-payments?sin_periodo=1"); /* la seccion suelta: sin corrida */
     spCache = (r.payments || []).filter((sp) => !pendingSpecials.has(sp.id));
     renderSpecials();
   } catch (e) { toast(e.message, true); }
@@ -941,16 +1049,17 @@ async function spPreview() {
     if (!editingSpecial) $("#spMonto").value = (r.regal_cents / 100).toFixed(2);
   } catch (e) { prev.classList.add("hidden"); }
 }
-function openSpecialSheet(sp) {
+function openSpecialSheet(sp, ctxPeriod) {
   editingSpecial = sp || null;
+  spPeriodoId = sp ? (sp.period_id || "") : (ctxPeriod ? ctxPeriod.id : "");
   spFillEmpSelect();
   $("#spTitle").textContent = sp ? "Editar pago especial" : "Nuevo pago especial";
   if (sp) $("#spEmp").value = sp.empleado_id;
-  $("#spTipo").value = sp ? sp.tipo : "bonificacion";
+  $("#spTipo").value = sp ? sp.tipo : (ctxPeriod ? ctxPeriod.tipo : "bonificacion");
   $("#spYear").value = String(new Date().getFullYear());
   $("#spConcepto").value = sp ? sp.concepto : "";
   $("#spMonto").value = sp ? (sp.monto_cents / 100).toFixed(2) : "";
-  $("#spFecha").value = sp ? sp.fecha : todayISO();
+  $("#spFecha").value = sp ? sp.fecha : (ctxPeriod && ctxPeriod.fecha ? ctxPeriod.fecha : todayISO());
   $("#spNota").value = sp ? sp.nota || "" : "";
   $("#btnDeleteSpecial").classList.toggle("hidden", !sp);
   $("#spOk").textContent = sp ? "Guardar pago" : "Agregar pago";
@@ -977,12 +1086,14 @@ $("#spForm").addEventListener("submit", async (e) => {
     concepto: $("#spConcepto").value.trim(),
     monto: isNaN(montoVal) ? null : montoVal,
     fecha: $("#spFecha").value, nota: $("#spNota").value.trim(),
-    year: parseInt($("#spYear").value || "0", 10) || undefined
+    year: parseInt($("#spYear").value || "0", 10) || undefined,
+    period_id: spPeriodoId || undefined
   };
   try {
     if (editingSpecial) { await api(API + "/special-payments/" + editingSpecial.id, {method: "PATCH", body: payload}); toast("Pago especial actualizado."); }
     else { await api(API + "/special-payments", {method: "POST", body: payload}); toast("Pago especial agregado."); }
     closeSheet("specialSheet");
+    if (spPeriodoId) { openPeriod(spPeriodoId, true); loadPeriods(); }
     loadSpecials();
   } catch (err) { showErr("spErr", err); }
 });
@@ -1501,7 +1612,7 @@ function updateFab() {
   const fab = $("#fab");
   let label = "", action = null;
   if (!detailOpen) {
-    if (activeTabId === "quincenas") { label = "Nueva quincena"; action = () => openPeriodSheet(); }
+    if (activeTabId === "quincenas") { label = "Nueva nómina"; action = () => openPeriodSheet(); }
     else if (activeTabId === "empleados") { label = "Nuevo empleado"; action = () => openEmployeeSheet(); }
   }
   fab.classList.toggle("hidden", !action);

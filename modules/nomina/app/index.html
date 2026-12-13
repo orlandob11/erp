@@ -34,7 +34,7 @@
 
       <div data-tab-panel="quincenas">
         <div class="section-head"><h2>Mis nóminas</h2><span class="spacer"></span>
-          <button id="btnNewPeriod" class="btn-primary btn-sm">＋ Nueva quincena</button></div>
+          <button id="btnNewPeriod" class="btn-primary btn-sm">＋ Nueva nómina</button></div>
         <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
         <div class="summary" id="nomSummary" style="grid-template-columns:repeat(2,minmax(0,1fr))"></div>
         <div id="periodList"></div>
@@ -231,18 +231,31 @@
   <div class="sheet sheet-sm" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-    <h3>Nueva quincena</h3>
+    <h3>Nueva nómina</h3>
     <form id="periodForm">
-      <div class="row-2">
-        <label>Año<input id="perYear" type="number" required min="2000" max="2100"></label>
-        <label>Mes<select id="perMonth"></select></label>
+      <label>Tipo de pago<select id="perTipo">
+        <option value="nomina">Nómina (quincena)</option>
+        <option value="regalia">Regalía de Navidad</option>
+        <option value="bonificacion">Bonificación</option>
+        <option value="gratificacion">Gratificación</option>
+        <option value="otro">Otro pago especial</option>
+      </select></label>
+      <div id="perNominaFields">
+        <div class="row-2">
+          <label>Año<input id="perYear" type="number" min="2000" max="2100"></label>
+          <label>Mes<select id="perMonth"></select></label>
+        </div>
+        <label>Quincena<select id="perHalf"><option value="1">1ra (días 1–15)</option><option value="2">2da (días 16–fin)</option></select></label>
       </div>
-      <label>Quincena<select id="perHalf"><option value="1">1ra (días 1–15)</option><option value="2">2da (días 16–fin)</option></select></label>
+      <div id="perSpecialFields" class="hidden">
+        <label>Título<input id="perTitulo" maxlength="120" placeholder="Ej.: Regalía de Navidad 2026"></label>
+        <label>Fecha<input id="perFecha" type="date"></label>
+      </div>
       <p class="form-err hidden" id="perErr"></p>
       <div class="sheet-actions">
         <span class="spacer"></span>
         <button type="button" id="btnCancelPeriod" class="btn-ghost">Cancelar</button>
-        <button type="submit" class="btn-primary">Crear quincena</button>
+        <button type="submit" class="btn-primary">Crear</button>
       </div>
     </form>
   </div>
@@ -394,6 +407,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/nomina/script.js?v=16"></script>
+<script src="/erp/modules/nomina/script.js?v=17"></script>
 </body>
 </html>
