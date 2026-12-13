@@ -143,6 +143,18 @@ label input:focus,label select:focus,label textarea:focus{outline:2px solid var(
 .sum-card.filterable{text-align:left;font:inherit;color:inherit;width:100%}
 .sum-card.filterable:active{transform:scale(.98)}
 .sum-card.filterable.active{outline:2px solid var(--brand);outline-offset:-1px}
+/* cards compactas de corridas (forma original: una linea + menu de acciones) */
+.period-card{display:flex;align-items:center;gap:10px}
+.period-card-main{flex:1;min-width:0;cursor:pointer}
+.period-card-main .report-period{overflow-wrap:anywhere}
+.period-card-actions{position:relative;flex:none}
+.period-card.period-paid{opacity:.72}
+.acc-dots{display:none}
+@media(max-width:640px){
+  #periodList .acc-gear,#periodList .acc-label,#periodList .acc-caret{display:none}
+  #periodList .acc-dots{display:inline-flex}
+  #periodList [data-period-actions]{min-width:40px;padding:6px 8px}
+}
 .sum-card.ok{background:var(--green-bg);border-color:#a7e8bd}
 button.sum-card{cursor:pointer}
 

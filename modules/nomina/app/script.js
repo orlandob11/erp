@@ -102,6 +102,10 @@ const ICONS = {
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  moreVertical: '<circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  unlock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
   "message-plus": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/>',
   power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
 };
@@ -494,19 +498,31 @@ function renderPeriodsList(list) {
     periodFilter = periodFilter === b.dataset.periodFilter ? "" : b.dataset.periodFilter;
     renderPeriodsList(periodsCache);
   }));
-  $("#periodList").innerHTML = shown.map((p) =>
-    '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(periodLabel(p)) + '</div><div class="report-period">' +
-    (p.tipo && p.tipo !== "nomina" ? esc(tipoPagoLabel(p.tipo)) + " · " + esc(dmy(p.fecha)) + " · " : "") +
-    (p.employees == null ? "" : p.employees) + (p.pagada ? " · pagada el " + esc(dmy(p.fecha_pago)) : " · pendiente") + "</div></div>" +
-    '<span class="badge ' + (p.pagada ? "badge-paid" : "badge-submitted") + '">' + (p.pagada ? "Pagada ✓" : "Pendiente") + "</span></div>" +
-    '<div class="report-total">' + esc(fmtC(p.total_cents || 0)) + "</div>" +
-    '<div class="report-actions"><button type="button" class="btn-primary btn-sm" data-open-period="' + p.id + '">Ver detalle</button></div></article>'
-  ).join("");
+  $("#periodList").innerHTML = shown.map((p) => {
+    const esEsp = p.tipo && p.tipo !== "nomina";
+    const meta = [(esEsp ? esc(tipoPagoLabel(p.tipo)) + " · " + esc(dmy(p.fecha)) : null),
+      (p.employees == null ? "" : p.employees + " empleado(s)"),
+      esc(fmtC(p.total_cents || 0)),
+      p.pagada ? "pagada " + esc(dmy(p.fecha_pago)) : "pendiente"].filter(Boolean).join(" · ");
+    return '<article class="report-card period-card' + (p.pagada ? " period-paid" : "") + '">' +
+      '<div class="period-card-main" data-open-period="' + p.id + '" tabindex="0" role="button" aria-label="Abrir ' + esc(periodLabel(p)) + '">' +
+      '<div class="report-title">' + esc(periodLabel(p)) + (p.pagada ? ' <span class="badge badge-paid">Pagada</span>' : "") + "</div>" +
+      '<div class="report-period">' + meta + "</div></div>" +
+      '<div class="period-card-actions">' +
+      '<button type="button" class="btn-ghost btn-sm" data-period-actions="' + p.id + '" aria-haspopup="menu" aria-expanded="false" aria-label="Acciones de la corrida">' +
+      '<span class="acc-gear">' + icon("settings") + '</span><span class="acc-label"> Acciones</span><span class="acc-caret"> ▾</span><span class="acc-dots">' + icon("moreVertical") + "</span></button>" +
+      '<div class="export-menu period-actions-menu hidden" role="menu">' +
+      '<button type="button" class="export-item" role="menuitem" data-pa="view" data-pa-id="' + p.id + '"><span class="ei-ico">' + icon("eye") + '</span><span class="ei-main"><span class="ei-title">Ver detalle</span><span class="ei-sub">Abrir la corrida</span></span></button>' +
+      '<button type="button" class="export-item" role="menuitem" data-pa="toggle" data-pa-id="' + p.id + '"><span class="ei-ico">' + icon(p.pagada ? "unlock" : "lock") + '</span><span class="ei-main"><span class="ei-title">' + (p.pagada ? "Reabrir corrida" : "Marcar pagada") + '</span><span class="ei-sub">' + (p.pagada ? "Quitar el bloqueo de solo lectura" : "Cerrarla en solo lectura con fecha de pago") + "</span></span></button>" +
+      '<button type="button" class="export-item" role="menuitem" data-pa="pdf" data-pa-id="' + p.id + '"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">Descargar reporte</span><span class="ei-sub">' + (esEsp ? "PDF general de la corrida" : "Nómina general (PDF)") + "</span></span></button>" +
+      '<button type="button" class="export-item danger" role="menuitem" data-pa="delete" data-pa-id="' + p.id + '"><span class="ei-ico">' + icon("trash") + '</span><span class="ei-main"><span class="ei-title">Eliminar</span><span class="ei-sub">Borra la corrida y todos sus registros</span></span></button>' +
+      "</div></div></article>";
+  }).join("");
   $("#periodEmpty").classList.toggle("hidden", shown.length > 0);
   const eps = $$("#periodEmpty p");
   if (eps[0]) eps[0].textContent = periodFilter === "pendientes" ? "Sin corridas pendientes." : periodFilter === "pagadas" ? "Sin corridas pagadas." : "Aún no hay quincenas.";
   if (eps[1]) eps[1].classList.toggle("hidden", !!periodFilter);
-  $$("#periodList [data-open-period]").forEach((el) => el.addEventListener("click", () => openPeriod(el.dataset.openPeriod)));
+  /* la apertura de tarjeta y las acciones del menu van por delegacion (ver abajo) */
 }
 async function loadPeriods() {
   try {
@@ -835,6 +851,70 @@ $("#dedForm").addEventListener("submit", async (e) => {
     await api(API + "/periods/" + periodDetail.id + "/deductions", {method: "POST", body: {empleado_id: $("#dedEmp").value, monto: parseFloat($("#dedMonto").value), nota: $("#dedNota").value.trim()}});
     closeSheet("dedSheet"); toast("Descuento agregado."); openPeriod(periodDetail.id, true);
   } catch (err) { showErr("dedErr", err); }
+});
+
+/* ---------- cards de corridas: menu de acciones (3 puntos en movil) + abrir al tocar ---------- */
+function closePeriodCardMenus() {
+  $$(".period-actions-menu").forEach((m) => m.classList.add("hidden"));
+  $$("[data-period-actions]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest ? e.target.closest("[data-period-actions]") : null;
+  if (btn) {
+    e.stopPropagation();
+    const wrap = btn.parentElement;
+    const menu = wrap ? wrap.querySelector(".period-actions-menu") : null;
+    const willOpen = !!(menu && menu.classList.contains("hidden"));
+    closePeriodCardMenus();
+    if (menu && willOpen) { menu.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); }
+    return;
+  }
+  if (!e.target.closest || !e.target.closest(".period-actions-menu")) closePeriodCardMenus();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePeriodCardMenus(); });
+$("#periodList").addEventListener("click", async (e) => {
+  const item = e.target.closest ? e.target.closest("[data-pa]") : null;
+  if (item) {
+    e.preventDefault();
+    closePeriodCardMenus();
+    const pid = item.dataset.paId;
+    const per = periodsCache.find((x) => x.id === pid);
+    if (!per) return;
+    const kind = item.dataset.pa;
+    if (kind === "view") { openPeriod(pid); return; }
+    if (kind === "pdf") {
+      download(per.tipo && per.tipo !== "nomina" ? API + "/periods/" + pid + "/special-pdf" : API + "/periods/" + pid + "/nomina-pdf");
+      return;
+    }
+    if (kind === "toggle") {
+      if (!per.pagada) {
+        if (!(await confirmDialog({title: "Marcar pagada", message: "¿Cerrar y marcar pagada esta corrida? Quedará en solo lectura (puedes reabrirla).", confirmText: "Marcar pagada"}))) return;
+        try { await api(API + "/periods/" + pid, {method: "PATCH", body: {pagada: true, fecha_pago: todayISO()}}); toast("Corrida pagada."); }
+        catch (err) { toast(err.message, true); return; }
+      } else {
+        try { await api(API + "/periods/" + pid, {method: "PATCH", body: {pagada: false}}); toast("Corrida reabierta."); }
+        catch (err) { toast(err.message, true); return; }
+      }
+      loadPeriods();
+      return;
+    }
+    if (kind === "delete") {
+      await undoableDelete({
+        title: "Eliminar corrida", message: "Se eliminará la corrida y todos sus registros.", confirmText: "Eliminar", doneText: "Corrida eliminada",
+        optimistic: () => { pendingPeriods.add(pid); periodsCache = periodsCache.filter((x) => x.id !== pid); renderPeriodsList(periodsCache); },
+        restore: () => { pendingPeriods.delete(pid); loadPeriods(); },
+        execute: async () => { await api(API + "/periods/" + pid, {method: "DELETE"}); },
+        onDone: () => { pendingPeriods.delete(pid); loadPeriods(); },
+      });
+    }
+    return;
+  }
+  const main = e.target.closest ? e.target.closest("[data-open-period]") : null;
+  if (main) openPeriod(main.dataset.openPeriod);
+});
+$("#periodList").addEventListener("keydown", (e) => {
+  const main = e.target.closest ? e.target.closest("[data-open-period]") : null;
+  if (main && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openPeriod(main.dataset.openPeriod); }
 });
 
 /* ---------- empleados ---------- */
