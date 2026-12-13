@@ -527,6 +527,19 @@ function showListView() {
   $("#view-nomina").classList.remove("hidden");
   renderModuleTabbar(); updateFab();
 }
+/* ---------- menus Exportar / Acciones de la quincena (mismo patron que Gastos) ---------- */
+function closePeriodMenus() {
+  ["periodExportMenu", "periodActionsMenu"].forEach((id) => { const m = document.getElementById(id); if (m) m.classList.add("hidden"); });
+  $$('#periodDetail [data-action="period-export-menu"], #periodDetail [data-action="period-actions-menu"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+function togglePeriodMenu(menu, btn) {
+  if (!menu || !btn) return;
+  const willOpen = menu.classList.contains("hidden");
+  closePeriodMenus();
+  if (willOpen) { menu.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); }
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".export-wrap")) closePeriodMenus(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePeriodMenus(); });
 async function openPeriod(id, keep) {
   try {
     const r = await api(API + "/periods/" + id);
@@ -538,19 +551,26 @@ async function openPeriod(id, keep) {
     const p = r.period, locked = p.pagada;
     const totExtraH = r.lines.reduce((s, l) => s + l.horas.e35 + l.horas.e100, 0);
     const rg = periodRange(p);
+    const periodActionItems =
+      (!locked ? '<button type="button" class="export-item" data-period-action="mark-paid" role="menuitem"><span class="ei-ico">' + icon("check-square") + '</span><span class="ei-main"><span class="ei-title">Marcar pagada</span><span class="ei-sub">Cerrar la quincena en solo lectura</span></span></button>' : "") +
+      (!locked ? '<button type="button" class="export-item" data-period-action="add-ded" role="menuitem"><span class="ei-ico">＋</span><span class="ei-main"><span class="ei-title">Descuento manual</span><span class="ei-sub">Agregar un descuento a un empleado</span></span></button>' : "") +
+      '<button type="button" class="export-item" data-period-action="daily" role="menuitem"><span class="ei-ico">' + icon("calendar") + '</span><span class="ei-main"><span class="ei-title">Registro diario</span><span class="ei-sub">Horas por día, feriados y edición rápida</span></span></button>' +
+      (locked ? '<button type="button" class="export-item" data-period-action="reopen" role="menuitem"><span class="ei-ico">' + icon("undo") + '</span><span class="ei-main"><span class="ei-title">Reabrir quincena</span><span class="ei-sub">Volver a editable</span></span></button>' : "") +
+      (!locked ? '<button type="button" class="export-item danger" data-period-action="delete" role="menuitem"><span class="ei-ico">' + icon("trash") + '</span><span class="ei-main"><span class="ei-title">Eliminar quincena</span><span class="ei-sub">Borra la quincena y todos sus registros</span></span></button>' : "");
     $("#periodDetail").innerHTML =
       '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(periodLabel(p)) + (locked ? " ✓" : "") + '</div><div class="report-period">' +
       (locked ? "Pagada el " + esc(dmy(p.fecha_pago)) + " · solo lectura" : "Pendiente · rango " + esc(dmy(rg.from)) + " – " + esc(dmy(rg.to))) + "</div></div>" +
       '<span class="badge ' + (locked ? "badge-paid" : "badge-submitted") + '">' + (locked ? "Pagada" : "Pendiente") + "</span></div>" +
       '<div class="report-total">' + esc(fmtC(p.total_cents || 0)) + '</div><div class="report-sub">' + r.lines.length + " empleado(s) · horas extra/100%: " + totExtraH.toFixed(2) + "h</div></article>" +
       '<div class="detail-actions">' +
-      (!locked ? '<button type="button" class="btn-primary" id="btnMarkPaid">Marcar pagada</button><button type="button" class="btn-ghost" id="btnAddDed">＋ Descuento manual</button>' :
-                  '<button type="button" class="btn-ghost" id="btnReopen">Reabrir quincena</button>') +
-      '<button type="button" class="btn-ghost" id="btnDailyGrid">' + icon("calendar") + ' Registro diario</button>' +
-      '<button type="button" class="btn-ghost" id="btnPeriodCsv">' + icon("download") + ' CSV</button>' +
-      '<button type="button" class="btn-ghost" id="btnPeriodBhd">' + icon("download") + ' Nómina BHD (TXT)</button>' +
-      '<button type="button" class="btn-ghost" id="btnNominaPdf">' + icon("download") + ' Nómina general (PDF)</button>' +
-      (!locked ? '<button type="button" class="btn-danger-ghost" id="btnDeletePeriod">Eliminar</button>' : "") +
+      '<div class="export-wrap"><button type="button" class="btn-primary" data-action="period-export-menu" aria-haspopup="menu" aria-expanded="false">' + icon("upload") + ' Exportar ▾</button>' +
+      '<div class="export-menu align-left hidden" id="periodExportMenu" role="menu">' +
+      '<button type="button" class="export-item" data-period-export="csv" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>' +
+      '<button type="button" class="export-item" data-period-export="bhd" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">Nómina BHD (TXT)</span><span class="ei-sub">Archivo para el banco</span></span></button>' +
+      '<button type="button" class="export-item" data-period-export="pdf" role="menuitem"><span class="ei-ico">' + icon("download") + '</span><span class="ei-main"><span class="ei-title">Nómina general (PDF)</span><span class="ei-sub">Resumen completo de la quincena</span></span></button>' +
+      "</div></div>" +
+      '<div class="export-wrap"><button type="button" class="btn-ghost" data-action="period-actions-menu" aria-haspopup="menu" aria-expanded="false">' + icon("settings") + ' Acciones ▾</button>' +
+      '<div class="export-menu hidden" id="periodActionsMenu" role="menu">' + periodActionItems + "</div></div>" +
       "</div>" +
       '<div class="table-wrap"><table class="data"><thead><tr><th>Empleado</th><th class="num">Sueldo fijo</th><th class="num">H. extra</th><th class="num">H. 100%</th><th class="num">Noct.</th><th class="num">Aus.</th><th class="num">Desc.</th><th class="num">Total</th>' + (!locked ? "<th></th>" : "") + "</tr></thead><tbody>" +
       (r.lines.length ? r.lines.map((l) => {
@@ -585,40 +605,49 @@ async function openPeriod(id, keep) {
           return '<div class="payment-item"><span class="payment-main"><strong>' + esc(fmtC(dd.monto_cents)) + "</strong> · " + esc(emp ? emp.empleado.nombre : "") + (dd.nota ? " · " + esc(dd.nota) : "") + "</span>" +
             (locked ? "" : '<button type="button" class="remove-btn" data-deddel="' + dd.id + '" aria-label="Quitar descuento">✕</button>') + "</div>";
         }).join("") + "</div>" : "");
-    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
-    on("#btnMarkPaid", async () => {
-      if (!(await confirmDialog({title: "Marcar pagada", message: "¿Cerrar y marcar pagada la quincena? Quedará en solo lectura (puedes reabrirla).", confirmText: "Marcar pagada"}))) return;
-      try { await api(API + "/periods/" + p.id, {method: "PATCH", body: {pagada: true, fecha_pago: todayISO()}}); toast("Quincena pagada."); openPeriod(p.id, true); loadPeriods(); }
-      catch (e) { toast(e.message, true); }
-    });
-    on("#btnReopen", async () => {
-      try { await api(API + "/periods/" + p.id, {method: "PATCH", body: {pagada: false}}); toast("Quincena reabierta."); openPeriod(p.id, true); loadPeriods(); }
-      catch (e) { toast(e.message, true); }
-    });
-    on("#btnAddDed", () => {
-      $("#dedEmp").innerHTML = r.lines.map((l) => '<option value="' + l.empleado.id + '">' + esc(l.empleado.nombre) + "</option>").join("");
-      $("#dedMonto").value = ""; $("#dedNota").value = ""; showErr("dedErr", null); openSheet("dedSheet");
-    });
-    on("#btnDailyGrid", () => openDailyGrid());
-    on("#btnNominaPdf", () => download(API + "/periods/" + p.id + "/nomina-pdf"));
+    /* menus Exportar / Acciones de la quincena */
+    $$("#periodDetail [data-action]").forEach((btn) => btn.addEventListener("click", () => {
+      togglePeriodMenu(btn.dataset.action === "period-export-menu" ? $("#periodExportMenu") : $("#periodActionsMenu"), btn);
+    }));
+    $$("#periodDetail [data-period-export]").forEach((el) => el.addEventListener("click", () => {
+      closePeriodMenus();
+      const kind = el.dataset.periodExport;
+      if (kind === "csv") download(API + "/periods/" + p.id + "/csv");
+      else if (kind === "bhd") download(API + "/periods/" + p.id + "/bhd");
+      else if (kind === "pdf") download(API + "/periods/" + p.id + "/nomina-pdf");
+    }));
+    $$("#periodDetail [data-period-action]").forEach((el) => el.addEventListener("click", async () => {
+      const kind = el.dataset.periodAction;
+      closePeriodMenus();
+      if (kind === "mark-paid") {
+        if (!(await confirmDialog({title: "Marcar pagada", message: "¿Cerrar y marcar pagada la quincena? Quedará en solo lectura (puedes reabrirla).", confirmText: "Marcar pagada"}))) return;
+        try { await api(API + "/periods/" + p.id, {method: "PATCH", body: {pagada: true, fecha_pago: todayISO()}}); toast("Quincena pagada."); openPeriod(p.id, true); loadPeriods(); }
+        catch (e) { toast(e.message, true); }
+      } else if (kind === "reopen") {
+        try { await api(API + "/periods/" + p.id, {method: "PATCH", body: {pagada: false}}); toast("Quincena reabierta."); openPeriod(p.id, true); loadPeriods(); }
+        catch (e) { toast(e.message, true); }
+      } else if (kind === "add-ded") {
+        $("#dedEmp").innerHTML = r.lines.map((l) => '<option value="' + l.empleado.id + '">' + esc(l.empleado.nombre) + "</option>").join("");
+        $("#dedMonto").value = ""; $("#dedNota").value = ""; showErr("dedErr", null); openSheet("dedSheet");
+      } else if (kind === "daily") {
+        openDailyGrid();
+      } else if (kind === "delete") {
+        await undoableDelete({
+          title: "Eliminar quincena", message: "Se eliminará la quincena y todos sus registros.", confirmText: "Eliminar", doneText: "Quincena eliminada",
+          optimistic: () => {
+            pendingPeriods.add(p.id);
+            periodsCache = periodsCache.filter((x) => x.id !== p.id);
+            showListView(); setActiveTab("quincenas");
+            renderPeriodsList(periodsCache);
+          },
+          restore: () => { pendingPeriods.delete(p.id); loadPeriods(); },
+          execute: async () => { await api(API + "/periods/" + p.id, {method: "DELETE"}); },
+          onDone: () => { pendingPeriods.delete(p.id); loadPeriods(); },
+        });
+      }
+    }));
     $$("#periodDetail [data-volante]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/volante-pdf?empleado_id=" + encodeURIComponent(b.dataset.volante))));
     $$("#periodDetail [data-detalle]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/detalle-pdf?empleado_id=" + encodeURIComponent(b.dataset.detalle))));
-    on("#btnPeriodCsv", () => download(API + "/periods/" + p.id + "/csv"));
-    on("#btnPeriodBhd", () => download(API + "/periods/" + p.id + "/bhd"));
-    on("#btnDeletePeriod", async () => {
-      await undoableDelete({
-        title: "Eliminar quincena", message: "Se eliminará la quincena y todos sus registros.", confirmText: "Eliminar", doneText: "Quincena eliminada",
-        optimistic: () => {
-          pendingPeriods.add(p.id);
-          periodsCache = periodsCache.filter((x) => x.id !== p.id);
-          showListView(); setActiveTab("quincenas");
-          renderPeriodsList(periodsCache);
-        },
-        restore: () => { pendingPeriods.delete(p.id); loadPeriods(); },
-        execute: async () => { await api(API + "/periods/" + p.id, {method: "DELETE"}); },
-        onDone: () => { pendingPeriods.delete(p.id); loadPeriods(); },
-      });
-    });
     $$("#periodDetail [data-hours]").forEach((b) => b.addEventListener("click", () => openEntrySheet(b.dataset.hours)));
     $$("#periodDetail [data-enedit]").forEach((b) => b.addEventListener("click", () => {
       const en = r.entries.find((x) => x.id === b.dataset.enedit);
