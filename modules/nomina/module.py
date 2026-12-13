@@ -2263,6 +2263,207 @@ def tool_regalia(ctx, conn, user, args):
                            "salario": _fmt_money(ctx, conn, sg["salario_cents"])} for sg in calc["segments"]]}
 
 
+def _find_emp_tool(conn, args):
+    """Empleado por id o nombre parcial unico. Devuelve (emp, error_dict|None)."""
+    args = args or {}
+    emp_id = clean_str(args.get("empleado_id"), 40)
+    emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone() if emp_id else None
+    if emp:
+        return emp, None
+    nombre = clean_str(args.get("empleado") or args.get("nombre"), 80)
+    if not nombre:
+        return None, {"error": "indica el empleado (nombre)"}
+    matches = conn.execute("SELECT * FROM pay_employees WHERE nombre LIKE ? ORDER BY nombre", ("%" + nombre + "%",)).fetchall()
+    if not matches:
+        return None, {"error": "empleado no encontrado: " + nombre}
+    if len(matches) > 1:
+        return None, {"error": "hay varios empleados con ese nombre", "nombres": [mm["nombre"] for mm in matches]}
+    return matches[0], None
+
+
+def _period_summary(ctx, conn, row):
+    pub = public_period(row, conn, ctx)
+    return {"id": row["id"], "tipo": pub["tipo"], "titulo": _period_label(row), "pagada": bool(row["pagada"]),
+            "fecha_pago": row["fecha_pago"] or None, "total": _fmt_money(ctx, conn, pub.get("total_cents") or 0),
+            "empleados": pub.get("employees")}
+
+
+def _period_for_fecha(conn, fecha_iso, crear=False):
+    """Quincena (tipo nomina) que contiene la fecha. None si no existe y crear=False."""
+    y, m, d = int(fecha_iso[:4]), int(fecha_iso[5:7]), int(fecha_iso[8:10])
+    half = 1 if d <= 15 else 2
+    row = conn.execute("SELECT * FROM pay_periods WHERE tipo='nomina' AND year=? AND month=? AND half=?", (y, m, half)).fetchone()
+    if row or not crear:
+        return row, False
+    pid = new_id("per_")
+    conn.execute("INSERT INTO pay_periods (id,year,month,half,tipo,created_at) VALUES (?,?,?,?,?,?)",
+                 (pid, y, m, half, "nomina", now_iso()))
+    return conn.execute("SELECT * FROM pay_periods WHERE id=?", (pid,)).fetchone(), True
+
+
+def tool_corridas(ctx, conn, user, args):
+    """Lista las corridas de pago (nominas quincenales y especiales) del ERP."""
+    args = args or {}
+    tipo = clean_str(args.get("tipo"), 30)
+    sql, params = "SELECT * FROM pay_periods WHERE 1=1", []
+    if tipo in ("nomina",) + SPECIAL_TIPOS:
+        sql += " AND tipo=?"
+        params.append(tipo)
+    try:
+        year = int(args.get("year") or 0) or None
+    except (TypeError, ValueError):
+        year = None
+    if year:
+        sql += " AND year=?"
+        params.append(year)
+    rows = conn.execute(sql + " ORDER BY year DESC, month DESC, half DESC, created_at DESC LIMIT 20", params).fetchall()
+    return {"corridas": [_period_summary(ctx, conn, r) for r in rows]}
+
+
+def tool_detalle_corrida(ctx, conn, user, args):
+    """Detalle por empleado de una corrida (quincena: calculo; especial: pagos)."""
+    args = args or {}
+    pid = clean_str(args.get("id"), 40)
+    row = conn.execute("SELECT * FROM pay_periods WHERE id=?", (pid,)).fetchone() if pid else None
+    if not row:
+        return {"error": "corrida no encontrada; primero lista las corridas con nomina_corridas para obtener su id"}
+    out = _period_summary(ctx, conn, row)
+    if period_tipo(row) == "nomina":
+        s = pay_settings(conn, ctx)
+        lines = []
+        for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
+            c = calc_pay(conn, row, e, s)
+            lines.append({"empleado": e["nombre"], "sueldo_fijo": _fmt_money(ctx, conn, c["fijo_cents"]),
+                          "horas_extra": c["horas"]["e35"], "horas_100": c["horas"]["e100"],
+                          "nocturnas": c["horas"]["noct"], "ausencias": c["horas"]["aus"],
+                          "descuentos": _fmt_money(ctx, conn, c["otros_desc_cents"]),
+                          "total": _fmt_money(ctx, conn, c["total_cents"])})
+        out["lineas"] = lines
+    else:
+        out["pagos"] = [{"empleado": r["emp_nombre"], "concepto": r["concepto"], "fecha": r["fecha"],
+                         "monto": _fmt_money(ctx, conn, r["monto_cents"])} for r in _special_rows(conn, row)]
+    return out
+
+
+def tool_agregar_horas(ctx, conn, user, args):
+    """Agrega horas (extra35/extra100/nocturnas/ausencia) a un empleado en una fecha.
+    Crea la quincena si no existe; si ya hay registro ese dia, suma."""
+    args = args or {}
+    emp, err = _find_emp_tool(conn, args)
+    if err:
+        return err
+    fecha = iso_from_any(clean_str(args.get("fecha"), 20))
+    if not fecha:
+        return {"error": "indica la fecha (AAAA-MM-DD)"}
+    tipo_h = clean_str(args.get("tipo_horas") or args.get("tipo"), 20)
+    campo = {"extra35": "extra35", "extra": "extra35", "extra100": "extra100", "100": "extra100",
+             "nocturnas": "noct", "noct": "noct", "ausencia": "aus_horas", "ausencia_pagada": "aus_horas"}.get(tipo_h)
+    if not campo:
+        return {"error": "tipo_horas invalido (usa extra35, extra100, nocturnas o ausencia)"}
+    try:
+        horas = _round_half(args.get("horas"))
+    except Exception:
+        horas = 0
+    if not horas or horas <= 0:
+        return {"error": "indica las horas (mayor a 0)"}
+    row, creada = _period_for_fecha(conn, fecha, crear=True)
+    if row["pagada"]:
+        return {"error": "la quincena de esa fecha esta pagada/bloqueada"}
+    ex = conn.execute("SELECT * FROM pay_entries WHERE period_id=? AND empleado_id=? AND fecha=?", (row["id"], emp["id"], fecha)).fetchone()
+    ts = now_iso()
+    nota = clean_str(args.get("nota"), 200)
+    if ex:
+        nuevo = _round_half((ex[campo] or 0) + horas)
+        sets = "%s=?" % campo
+        aus_flag = ", aus_pagadas=?" if campo == "aus_horas" else ""
+        vals = [nuevo] + ([1 if (tipo_h == "ausencia_pagada" or args.get("aus_pagadas")) else ex["aus_pagadas"]] if aus_flag else []) + [ts, ex["id"]]
+        conn.execute("UPDATE pay_entries SET %s%s, nota=CASE WHEN ?<>'' THEN ? ELSE nota END, updated_at=? WHERE id=?" % (sets, aus_flag),
+                     tuple(vals[:-2] + [nota, nota] + vals[-2:]))
+    else:
+        vals = {"extra35": 0.0, "extra100": 0.0, "noct": 0.0, "aus_horas": 0.0}
+        vals[campo] = horas
+        conn.execute("""INSERT INTO pay_entries (id,period_id,empleado_id,fecha,extra35,extra100,noct,aus_horas,aus_pagadas,nota,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (new_id("en_"), row["id"], emp["id"], fecha, vals["extra35"], vals["extra100"], vals["noct"], vals["aus_horas"],
+                      1 if (tipo_h == "ausencia_pagada" or args.get("aus_pagadas")) else 0, nota, ts, ts))
+    conn.commit()
+    en = conn.execute("SELECT * FROM pay_entries WHERE period_id=? AND empleado_id=? AND fecha=?", (row["id"], emp["id"], fecha)).fetchone()
+    return {"ok": True, "empleado": emp["nombre"], "fecha": fecha, "quincena": _period_label(row),
+            "periodo_creado": creada,
+            "registro": {"extra35": en["extra35"], "extra100": en["extra100"], "nocturnas": en["noct"], "ausencia": en["aus_horas"]}}
+
+
+def tool_agregar_descuento(ctx, conn, user, args):
+    """Agrega un descuento manual a un empleado en la quincena de una fecha."""
+    args = args or {}
+    emp, err = _find_emp_tool(conn, args)
+    if err:
+        return err
+    monto = money_cents(args, "monto_cents", "monto")
+    if monto is None or monto <= 0:
+        return {"error": "indica el monto del descuento (mayor a 0)"}
+    fecha = iso_from_any(clean_str(args.get("fecha"), 20)) or now_iso()[:10]
+    row, creada = _period_for_fecha(conn, fecha, crear=True)
+    if row["pagada"]:
+        return {"error": "la quincena de esa fecha esta pagada/bloqueada"}
+    conn.execute("INSERT INTO pay_deductions (id,period_id,empleado_id,monto_cents,nota,created_at) VALUES (?,?,?,?,?,?)",
+                 (new_id("dd_"), row["id"], emp["id"], monto, clean_str(args.get("concepto") or args.get("nota"), 200), now_iso()))
+    conn.commit()
+    return {"ok": True, "empleado": emp["nombre"], "monto": _fmt_money(ctx, conn, monto),
+            "quincena": _period_label(row), "periodo_creado": creada}
+
+
+def tool_crear_corrida(ctx, conn, user, args):
+    """Crea una corrida de pago: nomina quincenal (year/month/half) o especial (tipo+titulo+fecha)."""
+    args = args or {}
+    tipo = clean_str(args.get("tipo"), 30) or "nomina"
+    if tipo not in ("nomina",) + SPECIAL_TIPOS:
+        return {"error": "tipo invalido"}
+    pid = new_id("per_")
+    if tipo == "nomina":
+        try:
+            year, month, half = int(args.get("year")), int(args.get("month")), int(args.get("half"))
+        except (TypeError, ValueError):
+            return {"error": "para tipo nomina indica year, month (1-12) y half (1 o 2)"}
+        if not (2000 <= year <= 2100 and 1 <= month <= 12 and half in (1, 2)):
+            return {"error": "quincena invalida"}
+        if conn.execute("SELECT 1 FROM pay_periods WHERE tipo='nomina' AND year=? AND month=? AND half=?", (year, month, half)).fetchone():
+            return {"error": "esa quincena ya existe"}
+        conn.execute("INSERT INTO pay_periods (id,year,month,half,tipo,created_at) VALUES (?,?,?,?,?,?)",
+                     (pid, year, month, half, "nomina", now_iso()))
+    else:
+        fecha = iso_from_any(clean_str(args.get("fecha"), 20)) or now_iso()[:10]
+        titulo = clean_str(args.get("titulo"), 120) or ("%s %s" % ({"regalia": "Regalia de Navidad", "bonificacion": "Bonificacion", "gratificacion": "Gratificacion", "otro": "Pago especial"}[tipo], fecha[:4]))
+        conn.execute("INSERT INTO pay_periods (id,year,month,half,tipo,titulo,fecha,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (pid, int(fecha[:4]), int(fecha[5:7]), 1, tipo, titulo, fecha, now_iso()))
+    conn.commit()
+    row = conn.execute("SELECT * FROM pay_periods WHERE id=?", (pid,)).fetchone()
+    out = _period_summary(ctx, conn, row)
+    out["ok"] = True
+    return out
+
+
+def tool_marcar_pagada(ctx, conn, user, args):
+    """Marca una corrida como pagada (o la reabre con pagada=false)."""
+    args = args or {}
+    pid = clean_str(args.get("id"), 40)
+    row = conn.execute("SELECT * FROM pay_periods WHERE id=?", (pid,)).fetchone() if pid else None
+    if not row:
+        return {"error": "corrida no encontrada; lista primero con nomina_corridas"}
+    pagada = 1 if args.get("pagada", True) else 0
+    fecha_pago = iso_from_any(clean_str(args.get("fecha_pago"), 20))
+    if pagada and not fecha_pago:
+        fecha_pago = now_iso()[:10]
+    if not pagada:
+        fecha_pago = ""
+    conn.execute("UPDATE pay_periods SET pagada=?, fecha_pago=? WHERE id=?", (pagada, fecha_pago, row["id"]))
+    conn.commit()
+    r2 = conn.execute("SELECT * FROM pay_periods WHERE id=?", (row["id"],)).fetchone()
+    out = _period_summary(ctx, conn, r2)
+    out["ok"] = True
+    return out
+
+
 TOOLS = [
     {"name": "nomina_resumen", "label": "Resumen de nómina", "description": "Empleados activos, quincenas pendientes y total de la última quincena. Sin parametros.",
      "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
@@ -2280,6 +2481,47 @@ TOOLS = [
          "empleado_id": {"type": "string"},
          "year": {"type": "integer", "description": "año, por defecto el actual"}}, "required": ["empleado"]},
      "handler": tool_regalia},
+    {"name": "nomina_corridas", "label": "Listar corridas de pago", "description": "Lista las corridas de pago del ERP: nominas quincenales (tipo nomina) y pagos especiales (regalia, bonificacion, gratificacion, otro), con titulo, estado pagada/pendiente y total. Parametros opcionales: tipo y year. Devuelve ids para usar en nomina_detalle_corrida y nomina_marcar_pagada.",
+     "parameters": {"type": "object", "properties": {
+         "tipo": {"type": "string", "description": "nomina, regalia, bonificacion, gratificacion u otro"},
+         "year": {"type": "integer"}}},
+     "handler": tool_corridas},
+    {"name": "nomina_detalle_corrida", "label": "Detalle de una corrida", "description": "Detalle por empleado de una corrida por su id: en una nomina quincenal trae sueldo fijo, horas extra/100/nocturnas/ausencias, descuentos y total por empleado; en una especial trae sus pagos con concepto y monto.",
+     "parameters": {"type": "object", "properties": {
+         "id": {"type": "string", "description": "id de la corrida (de nomina_corridas)"}}, "required": ["id"]},
+     "handler": tool_detalle_corrida},
+    {"name": "nomina_agregar_horas", "label": "Agregar horas a un empleado", "destructive": True,
+     "description": "Agrega horas a un empleado en una fecha: tipo_horas extra35 (extra), extra100 (al 100%), nocturnas o ausencia, y cantidad en horas. Crea la quincena si no existe y suma si ya hay registro ese dia. Requiere confirmacion del usuario en el chat.",
+     "parameters": {"type": "object", "properties": {
+         "empleado": {"type": "string", "description": "nombre del empleado (puede ser parcial)"},
+         "fecha": {"type": "string", "description": "AAAA-MM-DD"},
+         "tipo_horas": {"type": "string", "description": "extra35, extra100, nocturnas, ausencia o ausencia_pagada"},
+         "horas": {"type": "number"},
+         "nota": {"type": "string"}}, "required": ["empleado", "fecha", "tipo_horas", "horas"]},
+     "handler": tool_agregar_horas},
+    {"name": "nomina_agregar_descuento", "label": "Agregar descuento manual", "destructive": True,
+     "description": "Agrega un descuento manual a un empleado en la quincena de la fecha indicada (la crea si no existe). Requiere confirmacion del usuario en el chat.",
+     "parameters": {"type": "object", "properties": {
+         "empleado": {"type": "string"},
+         "monto": {"type": "number", "description": "monto en RD$"},
+         "concepto": {"type": "string"},
+         "fecha": {"type": "string", "description": "AAAA-MM-DD (por defecto hoy)"}}, "required": ["empleado", "monto"]},
+     "handler": tool_agregar_descuento},
+    {"name": "nomina_crear_corrida", "label": "Crear corrida de pago", "destructive": True,
+     "description": "Crea una corrida de pago vacia. Tipo nomina: year, month y half (1 o 2). Tipo especial (regalia/bonificacion/gratificacion/otro): titulo y fecha. Requiere confirmacion del usuario en el chat.",
+     "parameters": {"type": "object", "properties": {
+         "tipo": {"type": "string", "description": "nomina (defecto), regalia, bonificacion, gratificacion u otro"},
+         "year": {"type": "integer"}, "month": {"type": "integer", "description": "1-12"},
+         "half": {"type": "integer", "description": "1 o 2"},
+         "titulo": {"type": "string"}, "fecha": {"type": "string", "description": "AAAA-MM-DD"}}},
+     "handler": tool_crear_corrida},
+    {"name": "nomina_marcar_pagada", "label": "Marcar corrida pagada", "destructive": True,
+     "description": "Marca una corrida como pagada (cierra la quincena en solo lectura) o la reabre si pagada=false. Requiere confirmacion del usuario en el chat.",
+     "parameters": {"type": "object", "properties": {
+         "id": {"type": "string", "description": "id de la corrida"},
+         "pagada": {"type": "boolean", "description": "true por defecto; false para reabrir"},
+         "fecha_pago": {"type": "string", "description": "AAAA-MM-DD (por defecto hoy)"}}, "required": ["id"]},
+     "handler": tool_marcar_pagada},
     {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
      "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
      "parameters": {"type": "object", "properties": {
