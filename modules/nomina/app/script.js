@@ -403,6 +403,7 @@ function initModuleTabs(cfg) {
 /* ================= NOMINA (modulo independiente) ================= */
 let me = null, currency = "RD$";
 let employeesCache = [], periodsCache = [], periodDetail = null, periodFull = null, holidaysCache = [], paySettings = null;
+let periodFilter = ""; /* "" | "pendientes" | "pagadas" (cards de resumen) */
 let empFilter = "activos"; /* por defecto solo activos; inactivos/todos con el filtro */
 let editingEmployee = null, entryEmpId = null, detailOpen = false;
 const pendingEmployees = new Set(), pendingPeriods = new Set(), pendingEntries = new Set(), pendingDeductions = new Set();
@@ -482,13 +483,18 @@ $("#btnAddHoliday").addEventListener("click", async () => {
 /* ---------- quincenas ---------- */
 function renderPeriodsList(list) {
   const pend = list.filter((p) => !p.pagada), pag = list.filter((p) => p.pagada);
+  const shown = periodFilter === "pendientes" ? pend : periodFilter === "pagadas" ? pag : list;
   const activeEmps = employeesCache.filter((e) => e.estado === "activo").length;
   $("#nomSummary").innerHTML =
-    '<div class="sum-card"><span class="sum-label">Pendientes</span><span class="sum-amount">' + pend.length + '</span><span class="sum-sub">corridas abiertas</span></div>' +
-    '<div class="sum-card ok"><span class="sum-label">Pagadas</span><span class="sum-amount">' + pag.length + "</span></div>" +
+    '<button type="button" class="sum-card filterable' + (periodFilter === "pendientes" ? " active" : "") + '" data-period-filter="pendientes" aria-pressed="' + (periodFilter === "pendientes") + '"><span class="sum-label">Pendientes</span><span class="sum-amount">' + pend.length + '</span><span class="sum-sub">corridas abiertas</span></button>' +
+    '<button type="button" class="sum-card ok filterable' + (periodFilter === "pagadas" ? " active" : "") + '" data-period-filter="pagadas" aria-pressed="' + (periodFilter === "pagadas") + '"><span class="sum-label">Pagadas</span><span class="sum-amount">' + pag.length + "</span></button>" +
     '<div class="sum-card"><span class="sum-label">Empleados</span><span class="sum-amount">' + activeEmps + '</span><span class="sum-sub">activos</span></div>' +
     '<div class="sum-card"><span class="sum-label">Total pendientes</span><span class="sum-amount">' + esc(fmtC(pend.reduce((s, p) => s + (p.total_cents || 0), 0))) + "</span></div>";
-  $("#periodList").innerHTML = list.map((p) =>
+  $$("#nomSummary [data-period-filter]").forEach((b) => b.addEventListener("click", () => {
+    periodFilter = periodFilter === b.dataset.periodFilter ? "" : b.dataset.periodFilter;
+    renderPeriodsList(periodsCache);
+  }));
+  $("#periodList").innerHTML = shown.map((p) =>
     '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(periodLabel(p)) + '</div><div class="report-period">' +
     (p.tipo && p.tipo !== "nomina" ? esc(tipoPagoLabel(p.tipo)) + " · " + esc(dmy(p.fecha)) + " · " : "") +
     (p.employees == null ? "" : p.employees) + (p.pagada ? " · pagada el " + esc(dmy(p.fecha_pago)) : " · pendiente") + "</div></div>" +
@@ -496,7 +502,10 @@ function renderPeriodsList(list) {
     '<div class="report-total">' + esc(fmtC(p.total_cents || 0)) + "</div>" +
     '<div class="report-actions"><button type="button" class="btn-primary btn-sm" data-open-period="' + p.id + '">Ver detalle</button></div></article>'
   ).join("");
-  $("#periodEmpty").classList.toggle("hidden", list.length > 0);
+  $("#periodEmpty").classList.toggle("hidden", shown.length > 0);
+  const eps = $$("#periodEmpty p");
+  if (eps[0]) eps[0].textContent = periodFilter === "pendientes" ? "Sin corridas pendientes." : periodFilter === "pagadas" ? "Sin corridas pagadas." : "Aún no hay quincenas.";
+  if (eps[1]) eps[1].classList.toggle("hidden", !!periodFilter);
   $$("#periodList [data-open-period]").forEach((el) => el.addEventListener("click", () => openPeriod(el.dataset.openPeriod)));
 }
 async function loadPeriods() {

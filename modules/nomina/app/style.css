@@ -140,6 +140,9 @@ label input:focus,label select:focus,label textarea:focus{outline:2px solid var(
 .sum-card .sum-amount{font-size:1.02rem;font-weight:800;display:block;margin-top:3px;overflow-wrap:anywhere}
 .sum-card .sum-sub{font-size:.75rem;color:var(--ink-soft);display:block}
 .sum-card.warn{background:var(--amber-bg);border-color:#f5d78a}
+.sum-card.filterable{text-align:left;font:inherit;color:inherit;width:100%}
+.sum-card.filterable:active{transform:scale(.98)}
+.sum-card.filterable.active{outline:2px solid var(--brand);outline-offset:-1px}
 .sum-card.ok{background:var(--green-bg);border-color:#a7e8bd}
 button.sum-card{cursor:pointer}
 
