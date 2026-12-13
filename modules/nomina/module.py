@@ -1191,10 +1191,16 @@ def post_regalia_all(h, m, q):
         created, skipped, total = 0, 0, 0
         ts = now_iso()
         for emp in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
-            ya = conn.execute("SELECT 1 FROM pay_special_payments WHERE empleado_id=? AND tipo='regalia' AND substr(fecha,1,4)=? LIMIT 1",
+            ya = conn.execute("SELECT id, period_id FROM pay_special_payments WHERE empleado_id=? AND tipo='regalia' AND substr(fecha,1,4)=? ORDER BY rowid LIMIT 1",
                               (emp["id"], str(year))).fetchone()
             if ya:
-                skipped += 1
+                _pid = clean_str(data.get("period_id"), 40)
+                if _pid and not (ya["period_id"] or ""):
+                    conn.execute("UPDATE pay_special_payments SET period_id=? WHERE id=?", (_pid, ya["id"]))
+                    created += 1
+                    total += conn.execute("SELECT monto_cents FROM pay_special_payments WHERE id=?", (ya["id"],)).fetchone()[0]
+                else:
+                    skipped += 1
                 continue
             calc = salary_year(conn, emp, year)
             if calc["regal_cents"] <= 0:
