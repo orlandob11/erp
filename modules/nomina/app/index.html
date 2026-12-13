@@ -125,8 +125,8 @@
         <label>Teléfono<input id="empTelefono" maxlength="30"></label>
       </div>
       <div class="row-2">
-        <label>Puesto<input id="empPuesto" maxlength="80"></label>
-        <label>Salario mensual<input id="empSalario" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+        <label><span id="empPuestoLbl">Puesto</span><input id="empPuesto" maxlength="80"></label>
+        <label><span id="empSalarioLbl">Salario mensual</span><input id="empSalario" type="number" inputmode="decimal" step="0.01" min="0" required></label>
       </div>
       <div class="row-2">
         <label>Banco<input id="empBanco" maxlength="40" placeholder="BHD, Popular…"></label>
@@ -136,12 +136,49 @@
         <label>Fecha de ingreso<input id="empIngreso" type="date"></label>
         <label>Estado<select id="empEstado"><option value="activo">Activo</option><option value="inactivo">Inactivo</option></select></label>
       </div>
+      <p class="hint hidden" id="empContractHint">Salario y puesto se gestionan en Contratos (el vigente manda en la nómina).</p>
       <p class="form-err hidden" id="empErr"></p>
       <div class="sheet-actions">
         <button type="button" id="btnDeleteEmployee" class="btn-danger hidden">Eliminar</button>
+        <button type="button" id="btnEmpContracts" class="btn-ghost hidden">Contratos</button>
         <span class="spacer"></span>
         <button type="button" id="btnCancelEmp" class="btn-ghost">Cancelar</button>
         <button type="submit" class="btn-primary">Guardar empleado</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: CONTRATOS ============ -->
+<div id="contractsSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="ctTitle">Contratos</h3>
+    <p class="hint">El contrato más reciente ya iniciado rige salario y puesto en la nómina de cada quincena.</p>
+    <div id="ctList" style="margin:12px 0"></div>
+    <form id="ctForm">
+      <div class="row-2">
+        <label>Salario mensual<input id="ctSalario" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></label>
+        <label>Puesto<input id="ctPuesto" maxlength="80" placeholder="Ej.: Operario"></label>
+      </div>
+      <div class="row-2">
+        <label>Inicio<input id="ctInicio" type="date"></label>
+        <label>Fin (opcional)<input id="ctFin" type="date"></label>
+      </div>
+      <div class="row-2">
+        <label>Tipo salida (opcional)<select id="ctTipoSalida">
+          <option value="">—</option>
+          <option>Renuncia</option><option>Despido</option><option>Fin de contrato</option><option>Abandono</option>
+          <option>Robo</option><option>Reducción</option><option>Fallecimiento</option><option>Otro</option>
+        </select></label>
+        <label>Motivo / Nota<input id="ctNota" maxlength="200" placeholder="Ej.: Aumento por desempeño"></label>
+      </div>
+      <p class="form-err hidden" id="ctErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="ctCancelEdit" class="btn-ghost hidden">Cancelar edición</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn-primary" id="ctOk">Agregar contrato</button>
       </div>
     </form>
   </div>
@@ -315,6 +352,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/nomina/script.js?v=14"></script>
+<script src="/erp/modules/nomina/script.js?v=15"></script>
 </body>
 </html>

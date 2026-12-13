@@ -172,7 +172,7 @@ button.sum-card{cursor:pointer}
 .date-badge .d{font-size:1.15rem;font-weight:800;color:var(--brand-dark);display:block;line-height:1.1}
 .date-badge .m{font-size:.68rem;font-weight:700;color:var(--brand);text-transform:uppercase;display:block}
 .expense-main{flex:1;min-width:0}
-.expense-desc{font-weight:700;font-size:1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.expense-desc{font-weight:700;font-size:1rem;overflow-wrap:anywhere}
 .expense-meta{color:var(--ink-soft);font-size:.83rem;margin-top:2px;overflow-wrap:anywhere}
 .expense-amount{font-weight:800;font-size:1.02rem;overflow-wrap:anywhere;text-align:right}
 .expense-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:none;max-width:60%}
@@ -442,6 +442,13 @@ button.sum-card{cursor:pointer}
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 .seg button{flex:1;background:none;border:none;border-radius:11px;min-height:40px;font-weight:700;font-size:.92rem;color:var(--ink-soft);padding:.4rem .3rem}
 .seg button.active{background:var(--brand);color:#fff;box-shadow:0 3px 10px rgba(15,118,110,.25)}
+/* tarjeta de empleado (forma de la app original: nombre y meta apilados, sin truncar) */
+.emp-card{align-items:flex-start}
+.emp-card .emp-main{flex:1;min-width:0;cursor:pointer}
+.emp-name{font-weight:700;font-size:1.02rem;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.emp-meta{color:var(--ink-soft);font-size:.83rem;margin-top:3px;overflow-wrap:anywhere}
+.emp-actions{display:flex;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:640px){.emp-card{flex-wrap:wrap}.emp-actions{width:100%;justify-content:flex-end}}
 /* filtro de estado en Empleados (siempre visible, tambien en movil) */
 .emp-filter{display:flex;gap:5px;background:rgba(255,255,255,.5);border:1px solid var(--glass-line);border-radius:16px;padding:5px;margin-bottom:14px;
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}

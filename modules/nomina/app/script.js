@@ -737,21 +737,43 @@ function renderEmployeesList(list) {
   const display = list.filter(empMatchesFilter);
   box.innerHTML = display.map((e) => {
     const ini = (e.nombre || "?").split(/\s+/).slice(0, 2).map((w) => w.charAt(0)).join("").toUpperCase();
-    return '<button type="button" class="expense-item" data-emp="' + e.id + '">' +
+    const st = paySettings || {dias_mes: 23.83, horas_jornada: 8};
+    const horaC = (st.dias_mes && st.horas_jornada) ? Math.round(e.salario_cents / st.dias_mes / st.horas_jornada) : 0;
+    const bits = [esc(fmtC(e.salario_cents)) + " mensual"];
+    if (horaC) bits.push("hora " + esc(fmtC(horaC)));
+    if (e.puesto) bits.push(esc(e.puesto));
+    if (e.cedula) bits.push("Céd. " + esc(e.cedula));
+    if (e.telefono) bits.push(esc(e.telefono));
+    if (e.banco) bits.push(esc(e.banco + (e.cuenta ? " ··" + String(e.cuenta).slice(-4) : "")));
+    const exitBits = [];
+    if (e.estado !== "activo" && e.salida) {
+      if (e.salida.tipo_salida) exitBits.push(esc(e.salida.tipo_salida));
+      if (e.salida.fin) exitBits.push(esc(dmy(e.salida.fin)));
+      else if (e.salida.inicio) exitBits.push("desde " + esc(dmy(e.salida.inicio)));
+      if (e.salida.motivo_salida) exitBits.push(esc(e.salida.motivo_salida));
+    }
+    const badge = e.estado === "activo" ? "" : '<span class="badge badge-draft">Inactivo' + (exitBits.length ? " · " + exitBits.join(" · ") : "") + "</span>";
+    return '<div class="expense-item emp-card">' +
       '<span class="profile-avatar" style="width:48px;height:48px;font-size:1rem;flex:none;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + esc(ini) + "</span>" +
-      '<span class="expense-main"><span class="expense-desc">' + esc(e.nombre) + '</span><span class="expense-meta" style="display:block">' +
-      esc([e.cedula ? "Céd. " + e.cedula : "", e.puesto, [e.banco, e.cuenta].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "Sin datos extra") + "</span></span>" +
-      '<span class="expense-side"><span class="expense-amount">' + esc(fmtC(e.salario_cents)) + "/mes</span>" +
-      (e.estado === "activo" ? '<span class="badge badge-paid">Activo</span>' : '<span class="badge badge-draft">Inactivo</span>') + "</span></button>";
+      '<span class="emp-main" data-emp="' + e.id + '" role="button" tabindex="0" aria-label="Editar ' + esc(e.nombre) + '">' +
+      '<span class="emp-name">' + esc(e.nombre) + badge + "</span>" +
+      '<span class="emp-meta" style="display:block">' + bits.join(" · ") + "</span></span>" +
+      '<span class="emp-actions"><button type="button" class="btn-mini" data-emp-contracts="' + e.id + '">' + icon("file") + " Contratos</button></span></div>";
   }).join("");
   $("#employeeEmpty").classList.toggle("hidden", display.length > 0);
   const ep = $("#employeeEmpty p");
   if (ep) ep.textContent = !display.length && list.length
     ? "Sin empleados " + (empFilter === "inactivos" ? "inactivos" : "activos") + "."
     : "Sin empleados todavía.";
-  box.querySelectorAll("[data-emp]").forEach((el) => el.addEventListener("click", () => {
-    const emp = list.find((x) => x.id === el.dataset.emp);
-    if (emp) openEmployeeSheet(emp);
+  box.querySelectorAll("[data-emp]").forEach((el) => {
+    const go = () => { const emp = list.find((x) => x.id === el.dataset.emp); if (emp) openEmployeeSheet(emp); };
+    el.addEventListener("click", go);
+    el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
+  });
+  box.querySelectorAll("[data-emp-contracts]").forEach((el) => el.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const emp = list.find((x) => x.id === el.dataset.empContracts);
+    if (emp) openContractsSheet(emp);
   }));
   syncEmpFilterUI();
 }
@@ -782,12 +804,104 @@ function openEmployeeSheet(emp) {
   $("#empCuenta").value = emp ? emp.cuenta : "";
   $("#empIngreso").value = emp ? emp.fecha_ingreso : "";
   $("#empEstado").value = emp ? emp.estado : "activo";
+  const hasCt = !!(emp && emp.tiene_contratos);
+  $("#empPuesto").readOnly = hasCt;
+  $("#empSalario").readOnly = hasCt;
+  $("#empPuestoLbl").textContent = hasCt ? "Puesto (del contrato vigente)" : "Puesto";
+  $("#empSalarioLbl").textContent = hasCt ? "Salario mensual (del contrato vigente)" : "Salario mensual";
+  $("#empContractHint").classList.toggle("hidden", !hasCt);
+  $("#btnEmpContracts").classList.toggle("hidden", !emp);
   $("#btnDeleteEmployee").classList.toggle("hidden", !emp);
   showErr("empErr", null);
   openSheet("empSheet");
 }
 $("#btnNewEmployee").addEventListener("click", () => openEmployeeSheet());
 $("#btnCancelEmp").addEventListener("click", () => closeSheet("empSheet"));
+$("#btnEmpContracts").addEventListener("click", () => {
+  const emp = editingEmployee;
+  if (!emp) return;
+  closeSheet("empSheet");
+  openContractsSheet(emp);
+});
+
+/* ---------- contratos (como la app original: el vigente rige salario y puesto) ---------- */
+let ctEmpId = null, ctEditingId = null, ctCache = [], ctVigenteId = "";
+function ctResetForm() {
+  ctEditingId = null;
+  $("#ctSalario").value = ""; $("#ctPuesto").value = ""; $("#ctInicio").value = ""; $("#ctFin").value = "";
+  $("#ctTipoSalida").value = ""; $("#ctNota").value = "";
+  $("#ctOk").textContent = "Agregar contrato";
+  $("#ctCancelEdit").classList.add("hidden");
+  showErr("ctErr", null);
+}
+function renderContractsList() {
+  const box = $("#ctList");
+  if (!box) return;
+  const today = todayISO();
+  box.innerHTML = ctCache.length ? ctCache.map((c) => {
+    let badge = "";
+    if (c.id === ctVigenteId) badge = (c.fin && c.fin < today) ? ' <span class="badge badge-submitted">FINALIZADO</span>' : ' <span class="badge badge-paid">VIGENTE</span>';
+    const meta = ["desde " + (c.inicio ? dmy(c.inicio) : "—"), c.fin ? "hasta " + dmy(c.fin) : "", c.tipo_salida, c.motivo_salida, c.nota].filter(Boolean).join(" · ");
+    return '<div class="expense-item emp-card" data-ct-row="' + c.id + '">' +
+      '<span class="emp-main"><span class="emp-name">' + esc(fmtC(c.salario_cents)) + (c.puesto ? " · " + esc(c.puesto) : "") + badge + "</span>" +
+      '<span class="emp-meta" style="display:block">' + esc(meta) + "</span></span>" +
+      '<span class="emp-actions"><button type="button" class="btn-mini" data-ct-edit="' + c.id + '">Editar</button><button type="button" class="btn-mini danger" data-ct-del="' + c.id + '">Borrar</button></span></div>';
+  }).join("") : '<p class="hint">Sin contratos. Se usa el salario base del empleado.</p>';
+  $$("#ctList [data-ct-edit]").forEach((b) => b.addEventListener("click", () => {
+    const c = ctCache.find((x) => x.id === b.dataset.ctEdit);
+    if (!c) return;
+    ctEditingId = c.id;
+    $("#ctSalario").value = (c.salario_cents / 100).toFixed(2);
+    $("#ctPuesto").value = c.puesto || "";
+    $("#ctInicio").value = c.inicio || "";
+    $("#ctFin").value = c.fin || "";
+    $("#ctTipoSalida").value = c.tipo_salida || "";
+    $("#ctNota").value = c.nota || c.motivo_salida || "";
+    $("#ctOk").textContent = "Guardar cambios";
+    $("#ctCancelEdit").classList.remove("hidden");
+  }));
+  $$("#ctList [data-ct-del]").forEach((b) => b.addEventListener("click", async () => {
+    const did = b.dataset.ctDel;
+    await undoableDelete({
+      title: "Borrar contrato", message: "Se quitará este contrato del empleado.", confirmText: "Borrar", doneText: "Contrato borrado.",
+      optimistic: () => { ctCache = ctCache.filter((x) => x.id !== did); const row = b.closest("[data-ct-row]"); if (row) row.remove(); },
+      restore: () => { loadContracts(ctEmpId); },
+      execute: async () => { await api(API + "/employees/" + ctEmpId + "/contracts/" + did, {method: "DELETE"}); },
+      onDone: () => { loadContracts(ctEmpId); loadEmployees(); loadPeriods(); },
+    });
+  }));
+}
+async function loadContracts(empId) {
+  const r = await api(API + "/employees/" + empId + "/contracts");
+  ctCache = r.contracts || [];
+  ctVigenteId = r.vigente_id || "";
+  renderContractsList();
+}
+function openContractsSheet(emp) {
+  ctEmpId = emp.id;
+  $("#ctTitle").textContent = "Contratos · " + emp.nombre;
+  ctResetForm();
+  openSheet("contractsSheet");
+  loadContracts(emp.id).catch((e) => toast(e.message, true));
+}
+$("#ctCancelEdit").addEventListener("click", ctResetForm);
+$("#ctForm").addEventListener("submit", async (e) => {
+  e.preventDefault(); showErr("ctErr", null);
+  const salario = parseFloat($("#ctSalario").value);
+  if (!(salario > 0)) return showErr("ctErr", new Error("El salario debe ser mayor a 0."));
+  if (!$("#ctInicio").value) return showErr("ctErr", new Error("Indica la fecha de inicio."));
+  const payload = {
+    salario: salario, puesto: $("#ctPuesto").value.trim(),
+    inicio: $("#ctInicio").value, fin: $("#ctFin").value,
+    tipo_salida: $("#ctTipoSalida").value, nota: $("#ctNota").value.trim()
+  };
+  try {
+    if (ctEditingId) { await api(API + "/employees/" + ctEmpId + "/contracts/" + ctEditingId, {method: "PATCH", body: payload}); toast("Contrato actualizado."); }
+    else { await api(API + "/employees/" + ctEmpId + "/contracts", {method: "POST", body: payload}); toast("Contrato agregado."); }
+    ctResetForm();
+    loadContracts(ctEmpId); loadEmployees(); loadPeriods();
+  } catch (err) { showErr("ctErr", err); }
+});
 $("#btnDeleteEmployee").addEventListener("click", async () => {
   const emp = editingEmployee;
   if (!emp) return;

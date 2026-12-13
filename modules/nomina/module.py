@@ -5,7 +5,7 @@ init_db() y monta las rutas de register(). No importa nada del nucleo:
 recibe `ctx` y el handler `h` por ruta (h.json, h.body, h.require_auth,
 h.db, h.setting...).
 
-Tablas propias: pay_employees, pay_periods, pay_entries, pay_deductions,
+Tablas propias: pay_employees, pay_contracts, pay_periods, pay_entries, pay_deductions,
 pay_holidays. Tasas en la tabla settings del nucleo (claves dias_mes,
 horas_jornada, rec_extra, rec_100, rec_noct), igual que en las versiones
 anteriores, para conservar los datos ya importados.
@@ -38,6 +38,13 @@ def init_db(conn):
         cuenta TEXT NOT NULL DEFAULT '', fecha_nacimiento TEXT NOT NULL DEFAULT '',
         fecha_ingreso TEXT NOT NULL DEFAULT '', estado TEXT NOT NULL DEFAULT 'activo',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS pay_contracts (
+        id TEXT PRIMARY KEY, empleado_id TEXT NOT NULL REFERENCES pay_employees(id) ON DELETE CASCADE,
+        salario_cents INTEGER NOT NULL DEFAULT 0, puesto TEXT NOT NULL DEFAULT '',
+        inicio TEXT NOT NULL DEFAULT '', fin TEXT NOT NULL DEFAULT '',
+        tipo_salida TEXT NOT NULL DEFAULT '', motivo_salida TEXT NOT NULL DEFAULT '',
+        nota TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_contracts_emp ON pay_contracts(empleado_id, inicio)")
     conn.execute("""CREATE TABLE IF NOT EXISTS pay_periods (
         id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
         pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
@@ -140,17 +147,78 @@ def pay_settings(conn, ctx):
             "rec_extra": fnum("rec_extra", 35), "rec_100": fnum("rec_100", 100), "rec_noct": fnum("rec_noct", 54)}
 
 
-def public_employee(row):
+def _period_end_iso(period):
+    import calendar as _cal
+    return "%d-%02d-%02d" % (int(period["year"]), int(period["month"]),
+                            _cal.monthrange(int(period["year"]), int(period["month"]))[1])
+
+
+def eff_contract(conn, emp_id, period=None):
+    """Contrato vigente (como la app original): el de inicio mas reciente ya
+    iniciado al cierre del periodo; sin periodo, el mas reciente en general."""
+    rows = conn.execute("SELECT * FROM pay_contracts WHERE empleado_id=? AND inicio<>'' ORDER BY inicio, rowid", (emp_id,)).fetchall()
+    if not rows:
+        return None
+    if period:
+        end = _period_end_iso(period)
+        started = [r for r in rows if r["inicio"] <= end]
+        pool = started or rows
+    else:
+        pool = rows
+    return pool[-1]
+
+
+def emp_eff(conn, emp_row, period=None):
+    """(salario_cents, puesto, contrato) efectivos: manda el contrato vigente,
+    sin contratos se usa el salario/puesto base del empleado."""
+    c = eff_contract(conn, emp_row["id"], period)
+    salario, puesto = emp_row["salario_cents"], emp_row["puesto"]
+    if c:
+        if c["salario_cents"]:
+            salario = c["salario_cents"]
+        if c["puesto"]:
+            puesto = c["puesto"]
+    return salario, puesto, c
+
+
+TIPOS_SALIDA = ("Renuncia", "Despido", "Fin de contrato", "Abandono", "Robo", "Reducción", "Fallecimiento", "Otro")
+
+
+def public_contract(row):
+    return {"id": row["id"], "empleado_id": row["empleado_id"], "salario_cents": row["salario_cents"],
+            "salario": money(row["salario_cents"]), "puesto": row["puesto"], "inicio": row["inicio"],
+            "fin": row["fin"], "tipo_salida": row["tipo_salida"], "motivo_salida": row["motivo_salida"],
+            "nota": row["nota"], "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+
+def public_employee(row, conn=None, period=None):
+    salario, puesto, contrato = row["salario_cents"], row["puesto"], None
+    salida = {"tipo_salida": "", "fin": "", "motivo_salida": ""}
+    tiene = False
+    if conn is not None:
+        salario, puesto, contrato = emp_eff(conn, row, period)
+        tiene = conn.execute("SELECT 1 FROM pay_contracts WHERE empleado_id=? LIMIT 1", (row["id"],)).fetchone() is not None
+        xc = None
+        for r in conn.execute("SELECT * FROM pay_contracts WHERE empleado_id=? AND inicio<>'' ORDER BY inicio DESC, rowid DESC", (row["id"],)).fetchall():
+            if r["fin"] or r["tipo_salida"] or r["motivo_salida"]:
+                xc = r
+                break
+        if xc:
+            salida = {"tipo_salida": xc["tipo_salida"], "fin": xc["fin"], "inicio": xc["inicio"], "motivo_salida": xc["motivo_salida"] or xc["nota"]}
     return {"id": row["id"], "nombre": row["nombre"], "cedula": row["cedula"], "telefono": row["telefono"],
-            "puesto": row["puesto"], "salario_cents": row["salario_cents"], "salario": money(row["salario_cents"]),
+            "puesto": puesto, "puesto_base": row["puesto"], "salario_cents": salario, "salario": money(salario),
+            "salario_base_cents": row["salario_cents"],
             "banco": row["banco"], "cuenta": row["cuenta"], "fecha_nacimiento": row["fecha_nacimiento"],
             "fecha_ingreso": row["fecha_ingreso"], "estado": row["estado"],
+            "tiene_contratos": tiene, "contrato_vigente_id": contrato["id"] if contrato else "",
+            "salida": salida,
             "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
 
 def calc_pay(conn, period, emp, settings):
     s = settings
-    mensual = emp["salario_cents"] / 100
+    _sal, _pue, _ct = emp_eff(conn, emp, period)
+    mensual = _sal / 100
     diario = mensual / s["dias_mes"]
     hora = diario / s["horas_jornada"]
     rates = {"mensual": mensual, "hora": hora,
@@ -722,7 +790,7 @@ def get_employees(h, m, q):
                                 ("%" + search + "%", "%" + search + "%")).fetchall()
         else:
             rows = conn.execute("SELECT * FROM pay_employees ORDER BY estado DESC, nombre").fetchall()
-        h.json({"employees": [public_employee(r) for r in rows]})
+        h.json({"employees": [public_employee(r, conn) for r in rows]})
     finally:
         conn.close()
 
@@ -749,7 +817,7 @@ def post_employee(h, m, q):
                       "inactivo" if data.get("estado") == "inactivo" else "activo", ts, ts))
         conn.commit()
         row = conn.execute("SELECT * FROM pay_employees WHERE id=?", (eid,)).fetchone()
-        h.json({"employee": public_employee(row)}, 201)
+        h.json({"employee": public_employee(row, conn)}, 201)
     finally:
         conn.close()
 
@@ -779,7 +847,7 @@ def patch_employee(h, m, q):
                       now_iso(), row["id"]))
         conn.commit()
         r2 = conn.execute("SELECT * FROM pay_employees WHERE id=?", (row["id"],)).fetchone()
-        h.json({"employee": public_employee(r2)})
+        h.json({"employee": public_employee(r2, conn)})
     finally:
         conn.close()
 
@@ -795,9 +863,106 @@ def delete_employee(h, m, q):
             conn.commit()
             h.json({"ok": True, "deactivated": True})
         else:
+            conn.execute("DELETE FROM pay_contracts WHERE empleado_id=?", (m.group(1),))
             conn.execute("DELETE FROM pay_employees WHERE id=?", (m.group(1),))
             conn.commit()
             h.json({"ok": True})
+    finally:
+        conn.close()
+
+
+
+def _parse_contract(data):
+    salario = money_cents(data, "salario_cents", "salario")
+    if salario is None or salario <= 0:
+        return None, "El salario debe ser mayor a 0."
+    inicio = iso_from_any(clean_str(data.get("inicio"), 20))
+    if not inicio:
+        return None, "Indica la fecha de inicio."
+    tipo = clean_str(data.get("tipo_salida") or data.get("tipoSalida"), 40)
+    return {"salario_cents": salario, "puesto": clean_str(data.get("puesto"), 80), "inicio": inicio,
+            "fin": iso_from_any(clean_str(data.get("fin"), 20)),
+            "tipo_salida": tipo if tipo in TIPOS_SALIDA else "",
+            "motivo_salida": clean_str(data.get("motivo_salida") or data.get("motivoSalida"), 200),
+            "nota": clean_str(data.get("nota"), 200)}, ""
+
+
+def get_contracts(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (m.group(1),)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 404)
+        rows = conn.execute("SELECT * FROM pay_contracts WHERE empleado_id=? ORDER BY inicio DESC, rowid DESC", (emp["id"],)).fetchall()
+        vig = eff_contract(conn, emp["id"])
+        h.json({"contracts": [public_contract(r) for r in rows], "vigente_id": vig["id"] if vig else "",
+                "empleado": public_employee(emp, conn)})
+    finally:
+        conn.close()
+
+
+def post_contract(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    vals, err = _parse_contract(data)
+    if err:
+        return h.json({"error": err}, 400)
+    conn = h.db()
+    try:
+        emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (m.group(1),)).fetchone()
+        if not emp:
+            return h.json({"error": "empleado no encontrado"}, 404)
+        cid, ts = new_id("ct_"), now_iso()
+        conn.execute("""INSERT INTO pay_contracts (id,empleado_id,salario_cents,puesto,inicio,fin,tipo_salida,motivo_salida,nota,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     (cid, emp["id"], vals["salario_cents"], vals["puesto"], vals["inicio"], vals["fin"],
+                      vals["tipo_salida"], vals["motivo_salida"], vals["nota"], ts, ts))
+        conn.commit()
+        h.json({"contract": public_contract(conn.execute("SELECT * FROM pay_contracts WHERE id=?", (cid,)).fetchone())}, 201)
+    finally:
+        conn.close()
+
+
+def patch_contract(h, m, q):
+    if not h.require_auth():
+        return
+    data = h.body()
+    if data is None:
+        return h.json({"error": "datos invalidos"}, 400)
+    vals, err = _parse_contract(data)
+    if err:
+        return h.json({"error": err}, 400)
+    conn = h.db()
+    try:
+        row = conn.execute("SELECT * FROM pay_contracts WHERE id=? AND empleado_id=?", (m.group(2), m.group(1))).fetchone()
+        if not row:
+            return h.json({"error": "contrato no encontrado"}, 404)
+        conn.execute("""UPDATE pay_contracts SET salario_cents=?, puesto=?, inicio=?, fin=?,
+            tipo_salida=?, motivo_salida=?, nota=?, updated_at=? WHERE id=?""",
+                     (vals["salario_cents"], vals["puesto"], vals["inicio"], vals["fin"],
+                      vals["tipo_salida"], vals["motivo_salida"], vals["nota"], now_iso(), row["id"]))
+        conn.commit()
+        h.json({"contract": public_contract(conn.execute("SELECT * FROM pay_contracts WHERE id=?", (row["id"],)).fetchone())})
+    finally:
+        conn.close()
+
+
+def delete_contract(h, m, q):
+    if not h.require_auth():
+        return
+    conn = h.db()
+    try:
+        row = conn.execute("SELECT * FROM pay_contracts WHERE id=? AND empleado_id=?", (m.group(2), m.group(1))).fetchone()
+        if not row:
+            return h.json({"error": "contrato no encontrado"}, 404)
+        conn.execute("DELETE FROM pay_contracts WHERE id=?", (row["id"],))
+        conn.commit()
+        h.json({"ok": True})
     finally:
         conn.close()
 
@@ -854,7 +1019,7 @@ def get_period(h, m, q):
         lines = []
         for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall():
             c = calc_pay(conn, row, e, s)
-            c["empleado"] = public_employee(e)
+            c["empleado"] = public_employee(e, conn, row)
             lines.append(c)
         entries = [{"id": r["id"], "period_id": r["period_id"], "empleado_id": r["empleado_id"],
                     "fecha": r["fecha"], "extra35": r["extra35"], "extra100": r["extra100"],
@@ -1188,7 +1353,7 @@ def get_vacation_balances(h, m, q):
             if not show_inactive and e["estado"] == "inactivo":
                 continue
             b = vacation_balance(conn, ctx, e)
-            out.append({"empleado": public_employee(e), "years": b["years"], "accrued": b["accrued"],
+            out.append({"empleado": public_employee(e, conn), "years": b["years"], "accrued": b["accrued"],
                         "taken": b["taken"], "paid": b["paid"], "balance": b["balance"]})
         h.json({"balances": out})
     finally:
@@ -1217,7 +1382,7 @@ def get_vacation_detail(h, m, q):
             item = public_payout(p)
             item["status"] = vacation_status(p["fecha"], p["fecha"], p["dias"])
             pays.append(item)
-        h.json({"empleado": public_employee(emp), "balance": b, "vacations": vacs, "payouts": pays})
+        h.json({"empleado": public_employee(emp, conn), "balance": b, "vacations": vacs, "payouts": pays})
     finally:
         conn.close()
 
@@ -1319,7 +1484,7 @@ def post_payout(h, m, q):
         if dias > b["balance"]:
             return h.json({"error": "Solo tiene %s dia(s) disponibles" % b["balance"]}, 400)
         s = pay_settings(conn, ctx)
-        diario_cents = (emp["salario_cents"] / 100) / s["dias_mes"] * 100
+        diario_cents = (emp_eff(conn, emp)[0] / 100) / s["dias_mes"] * 100
         monto_cents = int(round(dias * diario_cents))
         fecha = iso_from_any(clean_str(data.get("fecha"), 20)) or now_iso()[:10]
         pid, ts = new_id("vp_"), now_iso()
@@ -1352,7 +1517,7 @@ def patch_payout(h, m, q):
         if dias > available:
             return h.json({"error": "Solo tiene %s dia(s) disponibles" % available}, 400)
         s = pay_settings(conn, ctx)
-        diario_cents = (emp["salario_cents"] / 100) / s["dias_mes"] * 100
+        diario_cents = (emp_eff(conn, emp)[0] / 100) / s["dias_mes"] * 100
         monto_cents = int(round(dias * diario_cents))
         fecha = iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"]
         conn.execute("UPDATE pay_vacation_payouts SET fecha=?, dias=?, monto_cents=?, nota=?, updated_at=? WHERE id=?",
@@ -1379,9 +1544,10 @@ def _period_label(row):
     return "%s %02d/%d" % ("1ra Quincena" if row["half"] == 1 else "2da Quincena", int(row["month"]), int(row["year"]))
 
 
-def _rates_for(conn, ctx, emp):
+def _rates_for(conn, ctx, emp, period=None):
     s = pay_settings(conn, ctx)
-    hora = ((emp["salario_cents"] / 100) / s["dias_mes"] / s["horas_jornada"]) if s["dias_mes"] and s["horas_jornada"] else 0.0
+    _sal, _pue, _ct = emp_eff(conn, emp, period)
+    hora = ((_sal / 100) / s["dias_mes"] / s["horas_jornada"]) if s["dias_mes"] and s["horas_jornada"] else 0.0
     return s, {"vExtra": hora * (1 + s["rec_extra"] / 100), "v100": hora * (1 + s["rec_100"] / 100), "vNoct": hora * (1 + s["rec_noct"] / 100), "hora": hora}
 
 
@@ -1409,7 +1575,8 @@ def get_volante_pdf(h, m, q):
         emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
         if not row or not emp:
             return h.json({"error": "quincena o empleado no encontrado"}, 404)
-        s, rates = _rates_for(conn, ctx, emp)
+        s, rates = _rates_for(conn, ctx, emp, row)
+        _sal, _pue, _ct = emp_eff(conn, emp, row)
         c = calc_pay(conn, row, emp, s)
         manual = [{"concepto": (d["nota"] or "Descuento"), "monto": -d["monto_cents"] / 100}
                   for d in conn.execute("SELECT * FROM pay_deductions WHERE period_id=? AND empleado_id=? ORDER BY created_at", (row["id"], emp["id"])).fetchall()]
@@ -1419,7 +1586,7 @@ def get_volante_pdf(h, m, q):
                 "aus": c["horas"]["aus"], "mAus": c["m_aus_cents"] / 100, "manual": manual, "total": c["total_cents"] / 100}
         try:
             pdf = build_volante_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row),
-                                    {"nombre": emp["nombre"], "puesto": emp["puesto"]}, calc)
+                                    {"nombre": emp["nombre"], "puesto": _pue}, calc)
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
         h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"]))
@@ -1438,7 +1605,7 @@ def get_detalle_pdf(h, m, q):
         emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
         if not row or not emp:
             return h.json({"error": "quincena o empleado no encontrado"}, 404)
-        s, rates = _rates_for(conn, ctx, emp)
+        s, rates = _rates_for(conn, ctx, emp, row)
         holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
         WD = ["LUN", "MAR", "MIE", "JUE", "VIE", "SAB", "DOM"]
         det_rows = []
@@ -1517,6 +1684,10 @@ ROUTES = [
     ("POST", r"^/api/modules/nomina/employees$", post_employee),
     ("PATCH", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)$", patch_employee),
     ("DELETE", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)$", delete_employee),
+    ("GET", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts$", get_contracts),
+    ("POST", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts$", post_contract),
+    ("PATCH", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts/([A-Za-z0-9_]+)$", patch_contract),
+    ("DELETE", r"^/api/modules/nomina/employees/([A-Za-z0-9_]+)/contracts/([A-Za-z0-9_]+)$", delete_contract),
     ("GET", r"^/api/modules/nomina/periods$", get_periods),
     ("POST", r"^/api/modules/nomina/periods$", post_period),
     ("GET", r"^/api/modules/nomina/periods/([A-Za-z0-9_]+)$", get_period),
@@ -1571,7 +1742,7 @@ def tool_resumen(ctx, conn, user, args):
 
 def tool_empleados(ctx, conn, user, args):
     rows = conn.execute("SELECT * FROM pay_employees WHERE estado='activo' ORDER BY nombre").fetchall()
-    return {"empleados": [{"nombre": r["nombre"], "puesto": r["puesto"], "salario_mensual": _fmt_money(ctx, conn, r["salario_cents"]),
+    return {"empleados": [{"nombre": r["nombre"], "puesto": emp_eff(conn, r)[1], "salario_mensual": _fmt_money(ctx, conn, emp_eff(conn, r)[0]),
                             "banco": r["banco"]} for r in rows]}
 
 
@@ -1614,8 +1785,9 @@ def search(ctx, conn, user, q):
     items = []
     like = "%" + q + "%"
     for r in conn.execute("SELECT * FROM pay_employees WHERE nombre LIKE ? OR cedula LIKE ? ORDER BY nombre LIMIT 5", (like, like)).fetchall():
+        _sal, _pue, _ct = emp_eff(conn, r)
         items.append({"title": r["nombre"],
-                      "subtitle": "%s%s · %s" % (r["puesto"] or "Sin puesto", ((" · " + _fmt_money(ctx, conn, r["salario_cents"]) + "/mes") if r["salario_cents"] else ""), r["estado"]),
+                      "subtitle": "%s%s · %s" % (_pue or "Sin puesto", ((" · " + _fmt_money(ctx, conn, _sal) + "/mes") if _sal else ""), r["estado"]),
                       "icon": "users", "url": "/erp/modules/nomina/?accion=empleados&q=" + _q(q)})
     meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
     ql = q.lower()
