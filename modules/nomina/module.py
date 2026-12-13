@@ -2167,7 +2167,7 @@ def _fmt_money(ctx, conn, cents):
 def tool_resumen(ctx, conn, user, args):
     activos = conn.execute("SELECT COUNT(*) c FROM pay_employees WHERE estado='activo'").fetchone()["c"]
     pend = conn.execute("SELECT COUNT(*) c FROM pay_periods WHERE pagada=0").fetchone()["c"]
-    last = conn.execute("SELECT * FROM pay_periods ORDER BY year DESC, month DESC, half DESC LIMIT 1").fetchone()
+    last = conn.execute("SELECT * FROM pay_periods WHERE tipo='nomina' ORDER BY year DESC, month DESC, half DESC LIMIT 1").fetchone()
     ultima = None
     if last:
         s = pay_settings(conn, ctx)
@@ -2175,7 +2175,9 @@ def tool_resumen(ctx, conn, user, args):
                     for e in conn.execute("SELECT * FROM pay_employees WHERE estado='activo'").fetchall())
         ultima = {"periodo": "%s %02d/%d" % ("1ra Quincena" if last["half"] == 1 else "2da Quincena", last["month"], last["year"]),
                   "pagada": bool(last["pagada"]), "total": _fmt_money(ctx, conn, total)}
-    return {"empleados_activos": activos, "quincenas_pendientes": pend, "ultima_quincena": ultima}
+    esp = conn.execute("SELECT COUNT(*) c, COALESCE(SUM(monto_cents),0) t FROM pay_special_payments").fetchone()
+    return {"empleados_activos": activos, "quincenas_pendientes": pend, "ultima_quincena": ultima,
+            "pagos_especiales": {"cantidad": esp["c"], "total": _fmt_money(ctx, conn, esp["t"])}}
 
 
 def tool_empleados(ctx, conn, user, args):
@@ -2200,11 +2202,84 @@ def tool_crear_empleado(ctx, conn, user, args):
     return {"ok": True, "id": eid, "nombre": nombre, "salario_mensual": _fmt_money(ctx, conn, salario)}
 
 
+def tool_pagos_especiales(ctx, conn, user, args):
+    """Pagos especiales registrados en el ERP (regalia, bonificaciones...)."""
+    args = args or {}
+    tipo = clean_str(args.get("tipo"), 30)
+    sql = """SELECT sp.*, e.nombre AS emp_nombre FROM pay_special_payments sp
+             JOIN pay_employees e ON e.id=sp.empleado_id WHERE 1=1"""
+    params = []
+    if tipo in SPECIAL_TIPOS:
+        sql += " AND sp.tipo=?"
+        params.append(tipo)
+    try:
+        year = int(args.get("year") or 0) or None
+    except (TypeError, ValueError):
+        year = None
+    if year:
+        sql += " AND substr(sp.fecha,1,4)=?"
+        params.append(str(year))
+    emp_q = clean_str(args.get("empleado"), 80)
+    if emp_q:
+        sql += " AND e.nombre LIKE ?"
+        params.append("%" + emp_q + "%")
+    rows = conn.execute(sql + " ORDER BY sp.fecha DESC, sp.rowid DESC LIMIT 50", params).fetchall()
+    total = sum(r["monto_cents"] for r in rows)
+    return {"cantidad": len(rows), "total": _fmt_money(ctx, conn, total),
+            "pagos": [{"empleado": r["emp_nombre"], "tipo": r["tipo"], "concepto": r["concepto"],
+                       "fecha": r["fecha"], "monto": _fmt_money(ctx, conn, r["monto_cents"])} for r in rows]}
+
+
+def tool_regalia(ctx, conn, user, args):
+    """Regalia calculada desde contratos (promedio del año ponderado, prorrateada)
+    y lo que ya hay registrado para ese empleado/año."""
+    args = args or {}
+    emp_id = clean_str(args.get("empleado_id"), 40)
+    emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone() if emp_id else None
+    if not emp:
+        nombre = clean_str(args.get("empleado") or args.get("nombre"), 80)
+        if not nombre:
+            return {"error": "indica el empleado (nombre)"}
+        matches = conn.execute("SELECT * FROM pay_employees WHERE nombre LIKE ? ORDER BY nombre", ("%" + nombre + "%",)).fetchall()
+        if not matches:
+            return {"error": "empleado no encontrado: " + nombre}
+        if len(matches) > 1:
+            return {"error": "hay varios empleados con ese nombre", "nombres": [m["nombre"] for m in matches]}
+        emp = matches[0]
+    try:
+        year = int(args.get("year") or _date.today().year)
+    except (TypeError, ValueError):
+        year = _date.today().year
+    calc = salary_year(conn, emp, year)
+    reg = conn.execute("SELECT COALESCE(SUM(monto_cents),0) t, COUNT(*) c FROM pay_special_payments WHERE empleado_id=? AND tipo='regalia' AND substr(fecha,1,4)=?",
+                       (emp["id"], str(year))).fetchone()
+    return {"empleado": emp["nombre"], "year": year,
+            "promedio_salarial": _fmt_money(ctx, conn, calc["avg_cents"]),
+            "dias_trabajados": calc["days"], "dias_del_anio": calc["days_in_year"],
+            "prorrateado": calc["days"] < calc["days_in_year"],
+            "regalia_calculada": _fmt_money(ctx, conn, calc["regal_cents"]),
+            "regalia_registrada": _fmt_money(ctx, conn, reg["t"]) if reg["c"] else None,
+            "segmentos": [{"desde": sg["desde"], "hasta": sg["hasta"], "dias": sg["dias"],
+                           "salario": _fmt_money(ctx, conn, sg["salario_cents"])} for sg in calc["segments"]]}
+
+
 TOOLS = [
     {"name": "nomina_resumen", "label": "Resumen de nómina", "description": "Empleados activos, quincenas pendientes y total de la última quincena. Sin parametros.",
      "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
     {"name": "nomina_empleados", "label": "Listar empleados", "description": "Empleados activos con puesto, salario mensual y banco. Sin parametros.",
      "parameters": {"type": "object", "properties": {}}, "handler": tool_empleados},
+    {"name": "nomina_pagos_especiales", "label": "Pagos especiales", "description": "Lista los pagos especiales registrados en el ERP (regalia de Navidad, bonificaciones, gratificaciones y otros) con empleado, concepto, fecha y monto. Parametros opcionales: tipo (regalia|bonificacion|gratificacion|otro), year (ej. 2026), empleado (parte del nombre). Usala para responder cuanto se pago de regalia o bonificaciones; no calcules montos a mano.",
+     "parameters": {"type": "object", "properties": {
+         "tipo": {"type": "string", "description": "regalia, bonificacion, gratificacion u otro"},
+         "year": {"type": "integer", "description": "año, ej. 2026"},
+         "empleado": {"type": "string", "description": "parte del nombre del empleado"}}},
+     "handler": tool_pagos_especiales},
+    {"name": "nomina_regalia", "label": "Calcular regalía", "description": "Calcula la regalia de Navidad de un empleado desde el ERP: promedio salarial del año ponderado por sus contratos y prorrateado si trabajo menos del año. Tambien dice cuanto tiene ya registrado ese año. Parametros: empleado (nombre, puede ser parcial) y year opcional (por defecto el año actual). Usala siempre que pregunten cuanto le toca de regalia a alguien; no la calcules a mano.",
+     "parameters": {"type": "object", "properties": {
+         "empleado": {"type": "string", "description": "nombre del empleado (puede ser parcial)"},
+         "empleado_id": {"type": "string"},
+         "year": {"type": "integer", "description": "año, por defecto el actual"}}, "required": ["empleado"]},
+     "handler": tool_regalia},
     {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
      "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
      "parameters": {"type": "object", "properties": {
