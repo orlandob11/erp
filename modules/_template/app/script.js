@@ -493,13 +493,46 @@ function addChatMsg(role, text, ts) {
   chatScroll();
   return div;
 }
+const AI_KEY_LABELS = {empleado: "Empleado", nombre: "Nombre", fecha: "Fecha", monto: "Monto", salario: "Salario", tipo: "Tipo", tipo_horas: "Tipo de horas", horas: "Horas", concepto: "Concepto", titulo: "Título", year: "Año", month: "Mes", half: "Quincena", nota: "Nota", descripcion: "Descripción", lugar: "Lugar", cedula: "Cédula", banco: "Banco", cuenta: "Cuenta", puesto: "Puesto", pagada: "Pagada", fecha_ingreso: "Fecha de ingreso", fecha_pago: "Fecha de pago", aus_pagadas: "Ausencia pagada", modulo_id: "Módulo", enabled: "Activado", limite: "Cantidad", provider: "Proveedor", model: "Modelo", ok: "Listo"};
+function aiKeyLabel(k) { return AI_KEY_LABELS[k] || String(k).replace(/_/g, " ").replace(/^./, function (c) { return c.toUpperCase(); }); }
+function aiFmtValue(v) {
+  if (v === null || v === undefined || v === "") return "";
+  if (typeof v === "boolean") return v ? "Sí" : "No";
+  if (Array.isArray(v)) return v.map(aiFmtValue).filter(Boolean).join(", ");
+  if (typeof v === "object") return "";
+  const s = String(v);
+  return s.length > 120 ? s.slice(0, 117) + "..." : s;
+}
+function aiDescribeLines(obj) {
+  const lines = [];
+  if (!obj || typeof obj !== "object") return lines;
+  Object.keys(obj).forEach(function (k) {
+    const v = obj[k];
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      Object.keys(v).forEach(function (sk) {
+        const sv = aiFmtValue(v[sk]);
+        if (sv) lines.push(aiKeyLabel(k) + " - " + aiKeyLabel(sk) + ": " + sv);
+      });
+    } else {
+      const s = aiFmtValue(v);
+      if (s) lines.push(aiKeyLabel(k) + ": " + s);
+    }
+  });
+  return lines;
+}
+function aiFriendlySummary(result) {
+  return aiDescribeLines(result).filter(function (l) { return l.indexOf("Listo:") !== 0; }).join(" - ").slice(0, 300);
+}
 function renderChatPending(pa) {
   const box = $("#chatMessages");
   const div = document.createElement("div");
   div.className = "chat-pending";
-  div.innerHTML = "<strong>⚠️ Confirmar: " + esc(pa.label) + "</strong><pre>" + esc(JSON.stringify(pa.args || {}, null, 2)) + "</pre>" +
+  const _lines = aiDescribeLines(pa.args || {});
+  div.innerHTML = "<strong>" + icon("alert") + " Confirmar: " + esc(pa.label) + "</strong>" +
+    '<p class="chat-pending-q">¿Quieres que ejecute esta acción?</p>' +
+    (_lines.length ? '<div class="chat-pending-detail">' + _lines.map(function (l) { return '<div class="chat-pending-row">' + esc(l) + "</div>"; }).join("") + "</div>" : "") +
     '<div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn-ghost btn-sm" data-ai-cancel="' + esc(pa.token) + '">Cancelar</button>' +
-    '<button type="button" class="btn-primary btn-sm" data-ai-confirm="' + esc(pa.token) + '">Ejecutar</button></div>';
+    '<button type="button" class="btn-primary btn-sm" data-ai-confirm="' + esc(pa.token) + '">Sí, ejecutar</button></div>';
   box.appendChild(div);
   chatScroll();
   return div;
@@ -617,9 +650,10 @@ function initAIChat() {
       confirmBtn.disabled = true;
       try {
         const r = await api("/erp/api/ai/confirm", {method: "POST", body: {token: confirmBtn.dataset.aiConfirm}, quiet: true});
-        const summary = JSON.stringify(r.result).slice(0, 400);
-        card.innerHTML = "<strong>" + icon("check") + " " + esc(r.label || "Acción") + " ejecutada.</strong>";
-        chatHistory.push({role: "assistant", content: "Acción ejecutada (" + (r.label || r.tool) + "): " + summary});
+        const summary = aiFriendlySummary(r.result);
+        card.innerHTML = "<strong>" + icon("check") + " " + esc(r.label || "Acción") + " ejecutada.</strong>" +
+          (summary ? '<div class="chat-pending-row">' + esc(summary) + "</div>" : "");
+        chatHistory.push({role: "assistant", content: (r.label || "Acción") + " ejecutada." + (summary ? " " + summary : "")});
         saveChat();
       } catch (err) {
         card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
