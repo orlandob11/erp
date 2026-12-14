@@ -126,8 +126,9 @@ def _create_core_schema(conn):
     ]:
         conn.execute("INSERT OR IGNORE INTO plans (id,name,slug,price_cents,currency,max_users,description,active,created_at) VALUES (?,?,?,?,'RD$',?,?,1,?)",
                      (pid, pname, pslug, price, maxu, desc, _ts))
-    # Empresas existentes sin suscripcion (legado): plan Empresa activo, sin vencimiento
-    for crow in conn.execute("SELECT id FROM companies").fetchall():
+    # Solo la empresa legado migrada (slug default) sin suscripcion: plan Empresa activo, sin vencimiento.
+    # Las demas nacen siempre con suscripcion (setup / create_company); sin ella quedan bloqueadas.
+    for crow in conn.execute("SELECT id FROM companies WHERE slug='default'").fetchall():
         if not conn.execute("SELECT 1 FROM subscriptions WHERE company_id=? LIMIT 1", (crow["id"],)).fetchone():
             conn.execute("INSERT INTO subscriptions (id,company_id,plan_id,status,trial_end,period_end,created_at,updated_at) VALUES (?,?,?,'active','','',?,?)",
                          (new_id("sb_"), crow["id"], "pl_empresa", _ts, _ts))
@@ -260,30 +261,54 @@ def _latest_subscription(conn, cid):
         WHERE s.company_id=? ORDER BY s.rowid DESC LIMIT 1""", (cid,)).fetchone()
 
 
-def _access_block(conn, urow):
-    """'' si el usuario puede operar; mensaje (403) si su empresa/suscripcion no."""
+READONLY_GRACE_DAYS = 7  # dias de solo lectura tras vencer trial/periodo antes del bloqueo
+
+
+def _subscription_access(conn, urow):
+    """Modo de acceso segun empresa+suscripcion: ("full"|"readonly"|"blocked", mensaje).
+    Fail-closed: sin empresa o sin suscripcion se bloquea (el super-admin nunca)."""
     keys = urow.keys() if hasattr(urow, "keys") else []
     if "is_super" in keys and urow["is_super"]:
-        return ""
+        return "full", ""
     cid = urow["company_id"] if "company_id" in keys else ""
     if not cid:
-        return ""
+        return "blocked", "tu usuario no pertenece a ninguna empresa; contacta al administrador de la plataforma"
     crow = conn.execute("SELECT active FROM companies WHERE id=?", (cid,)).fetchone()
     if crow and not crow["active"]:
-        return "esta empresa esta desactivada; contacta al administrador de la plataforma"
+        return "blocked", "esta empresa esta desactivada; contacta al administrador de la plataforma"
     sub = _latest_subscription(conn, cid)
     if not sub:
-        return ""  # sin suscripcion registrada no se bloquea (fail-open legado)
+        return "blocked", "esta empresa no tiene una suscripcion activa; contacta al administrador de la plataforma"
     st, now = sub["status"], now_iso()
-    if st == "trial" and sub["trial_end"] and now > sub["trial_end"]:
-        return "el periodo de prueba de esta empresa vencio; contacta al administrador de la plataforma para renovarlo"
-    if st == "active" and sub["period_end"] and now > sub["period_end"]:
-        return "la suscripcion de esta empresa vencio; contacta al administrador de la plataforma para renovarla"
+    if st in ("trial", "active"):
+        end = sub["trial_end"] if st == "trial" else sub["period_end"]
+        if not end or now <= end:
+            return "full", ""
+        if now <= _iso_add_days(end, READONLY_GRACE_DAYS):
+            que = "el periodo de prueba" if st == "trial" else "la suscripcion"
+            return "readonly", ("%s de esta empresa vencio: esta en solo lectura por %d dias. Renuevala en el panel de la plataforma para volver a operar." % (que.capitalize(), READONLY_GRACE_DAYS))
+        que = "el periodo de prueba" if st == "trial" else "la suscripcion"
+        return "blocked", ("%s de esta empresa vencio; contacta al administrador de la plataforma para renovarlo" % que)
     if st == "past_due":
-        return "la suscripcion de esta empresa tiene un pago pendiente; contacta al administrador de la plataforma"
+        end = sub["period_end"] or sub["updated_at"]
+        if end and now > _iso_add_days(end, READONLY_GRACE_DAYS):
+            return "blocked", "la suscripcion de esta empresa tiene un pago pendiente vencido; contacta al administrador de la plataforma"
+        return "readonly", "la suscripcion de esta empresa tiene un pago pendiente: esta en solo lectura. Regulariza el pago en el panel de la plataforma."
     if st in ("canceled", "expired"):
-        return "la suscripcion de esta empresa esta cancelada; contacta al administrador de la plataforma"
-    return ""
+        return "blocked", "la suscripcion de esta empresa esta cancelada; contacta al administrador de la plataforma"
+    return "full", ""
+
+
+def _access_block(conn, urow):
+    """Mensaje si el acceso esta bloqueado (login/sesion); '' si entra (full o readonly)."""
+    mode, msg = _subscription_access(conn, urow)
+    return msg if mode == "blocked" else ""
+
+
+def _readonly_block(conn, urow):
+    """Mensaje si el usuario esta en solo lectura y no puede mutar."""
+    mode, msg = _subscription_access(conn, urow)
+    return msg if mode == "readonly" else ""
 
 
 SUB_STATUSES = ("trial", "active", "past_due", "canceled", "expired")
@@ -1375,10 +1400,23 @@ class Handler(BaseHTTPRequestHandler):
         self._serve_static_file(os.path.join(m["app_dir"], fname))
 
     # ---------- envoltorios: anti-crash + chequeo de Origin en mutaciones ----------
+    _MUTATION_EXEMPT = ("/api/logout", "/api/login", "/api/setup", "/api/track",
+                       "/api/change-password", "/api/ai/chat", "/api/ai/cancel")
+
     def _guarded(self, fn, mutating=False):
         _LOCAL.company_id = None  # cada peticion empieza sin empresa; la fija la sesion
         if mutating and not self._origin_ok():
             return self.json({"error": "origen no permitido"}, 403)
+        if mutating and _strip_prefix(urlparse(self.path).path) not in self._MUTATION_EXEMPT:
+            _u = self.session_user()
+            if _u:
+                _c = get_db()
+                try:
+                    _ro = _readonly_block(_c, _u)
+                finally:
+                    _c.close()
+                if _ro:
+                    return self.json({"error": _ro}, 403)
         try:
             fn()
         except (BrokenPipeError, ConnectionResetError):
@@ -1450,16 +1488,21 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self.json({"error": "no autenticado"}, 401)
                 return
+            _cdb = get_db()
+            try:
+                _mode, _amsg = _subscription_access(_cdb, user)
+            finally:
+                _cdb.close()
             if user.get("company_id"):
                 conn = self.tenant_conn(user)
                 try:
                     self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
-                               "company": get_setting(conn, "company", ""),
+                               "company": get_setting(conn, "company", ""), "access_mode": _mode, "access_message": _amsg,
                                "logo_url": APP_PREFIX + "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
                 finally:
                     conn.close()
             else:
-                self.json({"user": user, "currency": "RD$", "company": "", "logo_url": ""})
+                self.json({"user": user, "currency": "RD$", "company": "", "access_mode": _mode, "access_message": _amsg, "logo_url": ""})
             return
         if path == "/api/settings":
             if not self.require_auth():

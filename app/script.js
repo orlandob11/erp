@@ -272,6 +272,7 @@ $("#btnLogoRemove").addEventListener("click", async () => {
 });
 function enterApp(r) {
   me = r.user; currency = r.currency || "RD$"; company = r.company || ""; logoUrl = r.logo_url || "";
+  if (r.access_mode === "readonly") setTimeout(() => toast(r.access_message || "Tu empresa está en solo lectura por su suscripción.", true), 600);
   $("#authView").classList.add("hidden");
   $("#mainView").classList.remove("hidden");
   const inicial = (me.name || me.username || "?").trim().charAt(0).toUpperCase();
