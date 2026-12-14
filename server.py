@@ -1127,6 +1127,31 @@ def _ai_latest_conversation(conn, user_id):
     return None
 
 
+def _persist_ai_conversation(conn, user_id, conv_id, clean_msgs):
+    """Guarda la conversacion en el servidor (fuente de verdad al navegar).
+
+    Se usa al inicio de /api/ai/chat (mensaje del usuario) y antes de cada
+    respuesta (asistente/pendientes), para que el intercambio sobreviva
+    aunque el navegador se vaya a mitad de la peticion."""
+    clean_msgs = [m for m in (clean_msgs or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")]
+    cid = clean_str(conv_id, 40)
+    ts = now_iso()
+    payload = json.dumps(clean_msgs, ensure_ascii=False)
+    title = _ai_conv_title(clean_msgs)
+    if cid and conn.execute("SELECT id FROM ai_conversations WHERE id=? AND user_id=?", (cid, user_id)).fetchone():
+        conn.execute("UPDATE ai_conversations SET messages_json=?, title=?, updated_at=? WHERE id=?", (payload, title, ts, cid))
+    else:
+        cid = _ai_latest_conversation(conn, user_id)
+        if cid:
+            conn.execute("UPDATE ai_conversations SET messages_json=?, title=?, updated_at=? WHERE id=?", (payload, title, ts, cid))
+        else:
+            cid = new_id("chat_")
+            conn.execute("INSERT INTO ai_conversations (id,user_id,title,messages_json,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                         (cid, user_id, title, payload, ts, ts))
+    conn.commit()
+    return cid
+
+
 def _search_items(conn, user, q):
     """Resultados del buscador global (Ctrl+K): modulos + atajos + contenido
     (proveedor search de cada modulo) + acciones del nucleo. Nada se agrega
@@ -1491,6 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
                     history.append({"role": role, "content": content})
             if not history or history[-1]["role"] != "user":
                 return self.json({"error": "envía al menos un mensaje"}, 400)
+            conv_id = _persist_ai_conversation(conn, user["id"], data.get("conversation_id"), history)
             tools = all_tools(conn)
             by_name = {t["name"]: t for t in tools}
             for _step in range(5):
@@ -1499,7 +1525,9 @@ class Handler(BaseHTTPRequestHandler):
                 except AIError as e:
                     return self.json({"error": str(e)}, 502)
                 if not calls:
-                    return self.json({"reply": text or "(sin respuesta del modelo)"})
+                    _final = text or "(sin respuesta del modelo)"
+                    _persist_ai_conversation(conn, user["id"], conv_id, history + [{"role": "assistant", "content": _final}])
+                    return self.json({"reply": _final, "conversation_id": conv_id})
                 history.append({"role": "assistant_tool", "calls": calls})
                 pendientes = []
                 for call in calls:
@@ -1532,12 +1560,17 @@ class Handler(BaseHTTPRequestHandler):
                                      (token, user["id"], tool["name"], json.dumps(call["args"] or {}, ensure_ascii=False), time.time() + 600))
                         actions.append({"token": token, "tool": tool["name"], "label": tool["label"], "args": call["args"]})
                     conn.commit()
+                    _reply = text or ("Necesito tu confirmación para: " + ", ".join(a["label"] for a in actions) + ".")
+                    _persist_ai_conversation(conn, user["id"], conv_id, history + [{"role": "assistant", "content": _reply}])
                     return self.json({
-                        "reply": text or ("Necesito tu confirmación para: " + ", ".join(a["label"] for a in actions) + "."),
+                        "reply": _reply,
+                        "conversation_id": conv_id,
                         "pending_action": actions[0],
                         "pending_actions": actions,
                     })
-            return self.json({"reply": text or "No pude completar la acción en varios pasos. Intenta reformular la petición."})
+            _final = text or "No pude completar la acción en varios pasos. Intenta reformular la petición."
+            _persist_ai_conversation(conn, user["id"], conv_id, history + [{"role": "assistant", "content": _final}])
+            return self.json({"reply": _final, "conversation_id": conv_id})
         finally:
             conn.close()
 
@@ -1714,6 +1747,30 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             msgs = []
                 self.json({"messages": msgs, "conversation_id": cid, "title": title})
+            finally:
+                conn.close()
+            return
+        if path == "/api/ai/pending":
+            user = self.require_auth()
+            if not user:
+                return
+            conn = self.db()
+            try:
+                conn.execute("DELETE FROM ai_pending WHERE expires_at<?", (time.time(),))
+                conn.commit()
+                rows = conn.execute("SELECT * FROM ai_pending WHERE user_id=? ORDER BY rowid", (user["id"],)).fetchall()
+                by_name = {t["name"]: t for t in all_tools(conn)}
+                actions = []
+                for r in rows:
+                    tool = by_name.get(r["tool"])
+                    if not tool:
+                        continue
+                    try:
+                        args = json.loads(r["args_json"] or "{}")
+                    except Exception:
+                        args = {}
+                    actions.append({"token": r["token"], "tool": r["tool"], "label": tool["label"], "args": args})
+                self.json({"pending_actions": actions})
             finally:
                 conn.close()
             return

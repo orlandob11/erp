@@ -463,6 +463,7 @@ async function loadChatHistory() {
     }
   } catch (e) {}
   renderChatHistory();
+  try { const rp = await api("/erp/api/ai/pending", {quiet: true}); (rp.pending_actions || []).forEach(renderChatPending); } catch (e) {}
   updateAIStatusLine();
 }
 function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
@@ -547,12 +548,14 @@ function renderChatPending(pa) {
 function renderChatHistory() {
   const box = $("#chatMessages");
   if (!box) return;
+  const _pend = $$("#chatMessages .chat-pending");
   box.innerHTML = "";
   if (!chatHistory.length) {
     box.innerHTML = '<div class="empty" style="align-self:stretch"><p>Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
-    return;
+  } else {
+    chatHistory.forEach((m) => addChatMsg(m.role, m.content, m.ts));
   }
-  chatHistory.forEach((m) => addChatMsg(m.role, m.content, m.ts));
+  _pend.forEach((p) => box.appendChild(p));
 }
 async function sendChat(text) {
   text = (text || "").trim();
@@ -570,6 +573,7 @@ async function sendChat(text) {
       chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()});
     }
     (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
+    if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     saveChat();
   } catch (e) {
     typing.remove();
@@ -657,6 +661,7 @@ async function continueAIChat(label) {
     typing.remove();
     if (r.reply) { addChatMsg("assistant", r.reply); chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()}); }
     (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
+    if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     saveChat();
   } catch (e) { typing.remove(); }
 }
