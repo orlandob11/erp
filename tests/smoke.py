@@ -103,6 +103,10 @@ def main():
         _vers = {r[0] for r in _tc.execute("SELECT scope FROM schema_versions")}
         _tc.close()
         check("tenant: versiones de esquema registradas", _vers == {"core", "gastos", "nomina"}, _vers)
+        _c = _sq.connect(os.path.join(work, "erp.db"))
+        _tok = _c.execute("SELECT token FROM sessions LIMIT 1").fetchone()[0]
+        _c.close()
+        check("sesion: el token se guarda hasheado", _tok != cookies.get("session") and len(_tok) == 64, _tok[:12])
         s, _, j = req("POST", "/api/setup", {"name": "Otro", "username": "otro", "password": "admin12345"})
         check("setup repetido 409", s == 409, (s, j))
 

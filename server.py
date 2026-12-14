@@ -555,6 +555,12 @@ def set_setting(conn, key, value):
     conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
 
 
+def _token_hash(raw):
+    """Hash SHA-256 del token de sesion tal como se guarda en la BD
+    (la cookie lleva el token crudo; la BD solo guarda el hash)."""
+    return hashlib.sha256(str(raw or "").encode("utf-8")).hexdigest()
+
+
 def hash_pw(password):
     salt = secrets.token_bytes(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITER)
@@ -1252,10 +1258,17 @@ class Handler(BaseHTTPRequestHandler):
         conn = get_db()
         try:
             conn.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
-            srow = conn.execute("SELECT user_id FROM sessions WHERE token=?", (token,)).fetchone()
+            thash = _token_hash(token)
+            srow = conn.execute("SELECT user_id FROM sessions WHERE token=?", (thash,)).fetchone()
+            if not srow:
+                # Legado: tokens guardados en claro antes de este cambio; se migran al vuelo
+                srow = conn.execute("SELECT user_id FROM sessions WHERE token=?", (token,)).fetchone()
+                if srow:
+                    conn.execute("UPDATE sessions SET token=? WHERE token=?", (thash, token))
             if not srow:
                 conn.commit()
                 return None
+            token = thash
             urow = conn.execute("SELECT * FROM users WHERE id=?", (srow["user_id"],)).fetchone()
             if not urow or not urow["active"]:
                 conn.commit()
@@ -1309,7 +1322,7 @@ class Handler(BaseHTTPRequestHandler):
         conn = get_db()
         try:
             conn.execute("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)",
-                         (token, user_id, now_iso(), time.time() + SESSION_DAYS * 86400))
+                         (_token_hash(token), user_id, now_iso(), time.time() + SESSION_DAYS * 86400))
             conn.commit()
         finally:
             conn.close()
@@ -1938,7 +1951,7 @@ class Handler(BaseHTTPRequestHandler):
             if token:
                 conn = get_db()
                 try:
-                    conn.execute("DELETE FROM sessions WHERE token=?", (token,))
+                    conn.execute("DELETE FROM sessions WHERE token=? OR token=?", (_token_hash(token), token))
                     conn.commit()
                 finally:
                     conn.close()
@@ -1961,7 +1974,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "clave actual incorrecta"}, 400)
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(new_pw), user["id"]))
                 token = self._cookies().get("session", "")
-                conn.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user["id"], token))
+                conn.execute("DELETE FROM sessions WHERE user_id=? AND token NOT IN (?,?)", (user["id"], _token_hash(token), token))
                 conn.commit()
                 self.json({"ok": True})
             finally:
