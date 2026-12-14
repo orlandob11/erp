@@ -1369,6 +1369,10 @@ def patch_period(h, m, q):
         fecha = (iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"]) if period_tipo(row) != "nomina" else row["fecha"]
         conn.execute("UPDATE pay_periods SET pagada=?, fecha_pago=?, titulo=?, fecha=? WHERE id=?", (pagada, fecha_pago, titulo, fecha, row["id"]))
         conn.commit()
+        if "pagada" in data:
+            h.audit("nomina.period_paid" if pagada else "nomina.period_reopened", row["id"], {"tipo": period_tipo(row)})
+        else:
+            h.audit("nomina.period_update", row["id"], {"titulo": titulo, "fecha": fecha})
         r2 = conn.execute("SELECT * FROM pay_periods WHERE id=?", (row["id"],)).fetchone()
         h.json({"period": public_period(r2, conn, _CTX[0])})
     finally:
@@ -1383,6 +1387,7 @@ def delete_period(h, m, q):
         conn.execute("DELETE FROM pay_special_payments WHERE period_id=?", (m.group(1),))
         conn.execute("DELETE FROM pay_periods WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.period_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1628,6 +1633,7 @@ def get_period_csv(h, m, q):
                         c["horas"]["noct"], "%.2f" % (c["m_noct_cents"] / 100), c["horas"]["aus"],
                         "%.2f" % (c["m_aus_cents"] / 100), "%.2f" % (c["otros_desc_cents"] / 100),
                         "%.2f" % (c["total_cents"] / 100), e["banco"], e["cuenta"]])
+        h.audit("nomina.export_csv", row["id"])
         h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
                      "nomina_%s%s_%s.csv" % (row["year"], str(row["month"]).zfill(2), row["half"]))
     finally:
@@ -1649,6 +1655,7 @@ def get_period_bhd(h, m, q):
                 continue
             c = calc_pay(conn, row, e, s)
             lines.append(";".join([e["cuenta"] or "", e["nombre"], "1", "%.2f" % (c["total_cents"] / 100), "Pago quincena"]))
+        h.audit("nomina.export_bhd", row["id"])
         h.send_bytes(("\r\n".join(lines) + ("\r\n" if lines else "")).encode("utf-8"),
                      "text/plain; charset=utf-8",
                      "nomina_bhd_%s%s_%s.txt" % (row["year"], str(row["month"]).zfill(2), row["half"]))
@@ -1682,6 +1689,7 @@ def get_special_csv(h, m, q):
             _pue = emp_eff(conn, _emp, row)[1] if _emp else r["emp_puesto"]
             w.writerow([r["emp_nombre"], _pue,
                         r["concepto"], _dmy(r["fecha"]), "%.2f" % (r["monto_cents"] / 100), r["emp_banco"], r["emp_cuenta"]])
+        h.audit("nomina.special_export_csv", row["id"], {"tipo": period_tipo(row)})
         h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
                      "pago_especial_%s.csv" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
     finally:
@@ -1703,6 +1711,7 @@ def get_special_bhd(h, m, q):
             a = agg.setdefault(r["empleado_id"], {"cuenta": r["emp_cuenta"] or "", "nombre": r["emp_nombre"], "monto": 0})
             a["monto"] += r["monto_cents"]
         lines = [";".join([a["cuenta"], a["nombre"], "1", "%.2f" % (a["monto"] / 100), (_period_label(row)[:40])]) for a in agg.values()]
+        h.audit("nomina.special_export_bhd", row["id"], {"tipo": period_tipo(row)})
         h.send_bytes(("\r\n".join(lines) + ("\r\n" if lines else "")).encode("utf-8"),
                      "text/plain; charset=utf-8",
                      "pago_especial_bhd_%s.txt" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
@@ -1726,6 +1735,7 @@ def get_special_pdf(h, m, q):
             a[7] += r["monto_cents"] / 100
         rows = [tuple(v) for v in agg.values()]
         pdf = build_nomina_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row), rows, s["rec_extra"])
+        h.audit("nomina.special_export_pdf", row["id"], {"tipo": period_tipo(row)})
         h.send_bytes(pdf, "application/pdf", "pago_especial_%s.pdf" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
     finally:
         conn.close()
@@ -1751,6 +1761,7 @@ def get_special_volante(h, m, q):
         pdf = build_volante_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row),
                                 {"nombre": emp["nombre"] if emp else "", "puesto": puesto}, calc,
                                 encabezado="VOLANTE DE PAGO ESPECIAL", mostrar_fijo=False, manual_prefix="")
+        h.audit("nomina.special_export_volante", row["id"], {"pago_id": sp["id"], "tipo": period_tipo(row)})
         h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"] if emp else "pago"))
     finally:
         conn.close()
@@ -2017,6 +2028,7 @@ def get_volante_pdf(h, m, q):
                                     {"nombre": emp["nombre"], "puesto": _pue}, calc)
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.audit("nomina.export_volante", row["id"], {"empleado_id": emp["id"]})
         h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"]))
     finally:
         conn.close()
@@ -2078,6 +2090,7 @@ def get_detalle_pdf(h, m, q):
                                     det_rows, totals, s["rec_extra"])
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.audit("nomina.export_detalle", row["id"], {"empleado_id": emp["id"]})
         h.send_bytes(pdf, "application/pdf", _pdf_filename("detalle", row, emp["nombre"]))
     finally:
         conn.close()
@@ -2102,6 +2115,7 @@ def get_nomina_pdf(h, m, q):
             pdf = build_nomina_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row), rows, s["rec_extra"])
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.audit("nomina.export_pdf", row["id"])
         h.send_bytes(pdf, "application/pdf", "nomina_%d%02d_Q%d.pdf" % (row["year"], row["month"], row["half"]))
     finally:
         conn.close()

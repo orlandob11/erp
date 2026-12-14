@@ -117,6 +117,11 @@ def _create_core_schema(conn):
         company_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
         meta TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS audit_events (
+        id TEXT PRIMARY KEY, company_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '{}', ip TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_company_created ON audit_events(company_id, created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_subs_company ON subscriptions(company_id)")
     _ts = now_iso()
     for pid, pname, pslug, price, maxu, desc in [
@@ -290,6 +295,15 @@ def _record_event(conn, kind, path="", referrer="", ip="", company_id="", user_i
     conn.execute("INSERT INTO events (id,kind,path,referrer,ip,company_id,user_id,meta,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                  (new_id("ev_"), kind, clean_str(path, 120), clean_str(referrer, 300), clean_str(ip, 45),
                   clean_str(company_id, 40), clean_str(user_id, 40), clean_str(meta, 200), now_iso()))
+
+
+def _audit(conn, user, action, resource="", detail=None, ip="", company_id=None):
+    """Registra un evento de auditoria en la central (sin datos sensibles)."""
+    u = user or {}
+    conn.execute("INSERT INTO audit_events (id,company_id,user_id,actor,action,resource,detail,ip,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (new_id("au_"), company_id if company_id is not None else (u.get("company_id") or ""),
+                  u.get("id") or "", u.get("username") or "", action, clean_str(resource, 120),
+                  json.dumps(detail or {}, ensure_ascii=False)[:500], clean_str(ip, 45), now_iso()))
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -1317,6 +1331,22 @@ class Handler(BaseHTTPRequestHandler):
     def _require_admin(self):
         return self.require_admin()
 
+    def audit(self, action, resource="", detail=None, company_id=None):
+        """Audita una accion sensible sin tumbar nunca la peticion."""
+        try:
+            user = self.session_user()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                _audit(conn, user, action, resource, detail,
+                       ip=self.client_address[0] if self.client_address else "", company_id=company_id)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
     def _new_session(self, user_id):
         token = secrets.token_hex(32)
         conn = get_db()
@@ -1754,6 +1784,29 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+        if path == "/api/super/audit":
+            if not self.require_super():
+                return
+            conn = get_db()
+            try:
+                try:
+                    lim = max(1, min(200, int((q.get("limit") or ["50"])[0])))
+                except (TypeError, ValueError):
+                    lim = 50
+                fcompany = clean_str((q.get("company_id") or [""])[0], 40)
+                sql = """SELECT a.*, co.name AS company_name FROM audit_events a
+                         LEFT JOIN companies co ON co.id=a.company_id WHERE 1=1"""
+                args = []
+                if fcompany:
+                    sql += " AND a.company_id=?"
+                    args.append(fcompany)
+                rows = conn.execute(sql + " ORDER BY a.rowid DESC LIMIT ?", args + [lim]).fetchall()
+                self.json({"events": [{"id": r["id"], "company_id": r["company_id"], "company_name": r["company_name"] or "",
+                                        "actor": r["actor"], "action": r["action"], "resource": r["resource"],
+                                        "detail": r["detail"], "ip": r["ip"], "created_at": r["created_at"]} for r in rows]})
+            finally:
+                conn.close()
+            return
         if path == "/api/companies":
             if not self.require_super():
                 return
@@ -1844,6 +1897,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("INSERT INTO plans (id,name,slug,price_cents,currency,max_users,description,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
                              (pid, pname, pslug, cents, clean_str(data.get("currency"), 8) or "RD$", maxu, clean_str(data.get("description"), 200), now_iso()))
                 conn.commit()
+                self.audit("plans.create", pid, {"slug": pslug, "price_cents": cents, "max_users": maxu})
                 self.json({"plan": _plan_public(conn.execute("SELECT * FROM plans WHERE id=?", (pid,)).fetchone())}, 201)
             finally:
                 conn.close()
@@ -1872,6 +1926,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "dias invalidos"}, 400)
                 sid = _create_subscription(conn, cid, plan_id, status, trial_days=td, period_days=pd_)
                 conn.commit()
+                self.audit("subscriptions.create", sid, {"plan_id": plan_id, "status": status}, company_id=cid)
                 row = conn.execute("""SELECT s.*, p.name AS plan_name FROM subscriptions s
                     LEFT JOIN plans p ON p.id=s.plan_id WHERE s.id=?""", (sid,)).fetchone()
                 d = _subscription_public(row)
@@ -1919,6 +1974,8 @@ class Handler(BaseHTTPRequestHandler):
                     conn.commit()
                 token = self._new_session(uid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+                _audit(conn, public_user(row), "auth.setup", cid, {"company": company}, ip=(self.client_address[0] if self.client_address else ""), company_id=cid)
+                conn.commit()
                 self.json({"user": public_user(row), "company": company}, 201, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
                 conn.close()
@@ -1937,16 +1994,21 @@ class Handler(BaseHTTPRequestHandler):
                 row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
                 if not row or not row["active"] or not check_pw(password, row["pw"]):
                     self._login_fail(key)
+                    _audit(conn, {"username": username}, "auth.login_failed", username, {}, ip=(self.client_address[0] if self.client_address else ""))
+                    conn.commit()
                     return self.json({"error": "usuario o clave incorrectos"}, 401)
                 _block = _access_block(conn, row)
                 if _block:
                     return self.json({"error": _block}, 403)
                 token = self._new_session(row["id"])
+                _audit(conn, public_user(row), "auth.login", row["id"], {}, ip=(self.client_address[0] if self.client_address else ""))
+                conn.commit()
                 self.json({"user": public_user(row)}, 200, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
                 conn.close()
             return
         if path == "/api/logout":
+            self.audit("auth.logout")
             token = self._cookies().get("session", "")
             if token:
                 conn = get_db()
@@ -1976,6 +2038,7 @@ class Handler(BaseHTTPRequestHandler):
                 token = self._cookies().get("session", "")
                 conn.execute("DELETE FROM sessions WHERE user_id=? AND token NOT IN (?,?)", (user["id"], _token_hash(token), token))
                 conn.commit()
+                self.audit("auth.password_change", user["id"])
                 self.json({"ok": True})
             finally:
                 conn.close()
@@ -1993,6 +2056,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "company" in data:
                     set_setting(conn, "company", clean_str(data.get("company"), 80))
                 conn.commit()
+                self.audit("settings.update", "", {"keys": sorted(data.keys())})
                 self.json({"ok": True})
             finally:
                 conn.close()
@@ -2023,6 +2087,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     tconn.close()
                 crow = conn.execute("SELECT * FROM companies WHERE id=?", (cid,)).fetchone()
+                self.audit("companies.create", cid, {"name": cname, "slug": crow["slug"]}, company_id=cid)
                 self.json({"company": _company_public(conn, crow)}, 201)
             finally:
                 conn.close()
@@ -2060,6 +2125,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,0)",
                              (uid, name, username, hash_pw(password), role, now_iso(), cid))
                 conn.commit()
+                self.audit("users.create", uid, {"username": username, "role": role}, company_id=cid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 self.json({"user": public_user(row)}, 201)
             finally:
@@ -2084,6 +2150,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(pw), m.group(1)))
                 conn.execute("DELETE FROM sessions WHERE user_id=?", (m.group(1),))
                 conn.commit()
+                self.audit("users.password_reset", m.group(1), {"company_id": target["company_id"]}, company_id=target["company_id"])
                 self.json({"ok": True})
             finally:
                 conn.close()
@@ -2103,6 +2170,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE installed_modules SET enabled=?, updated_at=? WHERE id=?",
                              (1 if data["enabled"] else 0, now_iso(), mid))
                 conn.commit()
+                self.audit("modules.toggle", mid, {"enabled": bool(data["enabled"])})
                 row = REGISTRY[mid]
                 self.json({"module": module_public(row, conn)})
             finally:
@@ -2139,6 +2207,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
+            self.audit("company.logo_upload")
             self.json({"ok": True, "logo_url": APP_PREFIX + "/api/company-logo"})
             return
 
@@ -2200,6 +2269,7 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("model") is not None:
                     set_setting(conn, "ai_model_" + use_prov, clean_str(data.get("model"), 80))
                 conn.commit()
+                self.audit("ai.settings_update", use_prov, {"provider": use_prov, "enabled": bool(data.get("enabled")) if "enabled" in data else None})
                 self.json(_ai_public_status(conn))
             finally:
                 conn.close()
@@ -2261,6 +2331,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self.json({"error": "la accion fallo: %s" % str(e)[:300]}, 500)
                 print("ERP-IA: accion confirmada %s ejecutada por %s" % (tool["name"], user["username"]), flush=True)
+                self.audit("ai.confirm", tool["name"], {"tool": tool["name"], "label": tool["label"], "args_keys": sorted((args or {}).keys())})
                 self.json({"ok": True, "tool": tool["name"], "label": tool["label"], "result": result})
             finally:
                 conn.close()
@@ -2311,6 +2382,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE plans SET name=?, price_cents=?, max_users=?, description=?, active=? WHERE id=?",
                              (name, cents, maxu, clean_str(data.get("description", prow["description"]), 200), active, prow["id"]))
                 conn.commit()
+                self.audit("plans.update", prow["id"], {"price_cents": cents, "max_users": maxu, "active": bool(active)})
                 self.json({"plan": _plan_public(conn.execute("SELECT * FROM plans WHERE id=?", (prow["id"],)).fetchone())})
             finally:
                 conn.close()
@@ -2347,6 +2419,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE subscriptions SET status=?, plan_id=?, trial_end=?, period_end=?, updated_at=? WHERE id=?",
                              (status, plan_id, trial_end, period_end, now_iso(), srow["id"]))
                 conn.commit()
+                self.audit("subscriptions.update", srow["id"], {"status": status, "plan_id": plan_id, "extend_days": data.get("extend_days")}, company_id=srow["company_id"])
                 row = conn.execute("""SELECT s.*, p.name AS plan_name FROM subscriptions s
                     LEFT JOIN plans p ON p.id=s.plan_id WHERE s.id=?""", (srow["id"],)).fetchone()
                 self.json({"subscription": _subscription_public(row)})
@@ -2370,6 +2443,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not active:
                     conn.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id=?)", (crow["id"],))
                 conn.commit()
+                self.audit("companies.update", crow["id"], {"active": bool(active)}, company_id=crow["id"])
                 r2 = conn.execute("SELECT * FROM companies WHERE id=?", (crow["id"],)).fetchone()
                 self.json({"company": _company_public(conn, r2)})
             finally:
@@ -2402,6 +2476,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not active:
                     conn.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
                 conn.commit()
+                self.audit("users.update", row["id"], {"role": role, "active": bool(active)}, company_id=row["company_id"] or "")
                 r2 = conn.execute("SELECT * FROM users WHERE id=?", (row["id"],)).fetchone()
                 self.json({"user": public_user(r2)})
             finally:
@@ -2461,6 +2536,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
+            self.audit("company.logo_delete")
             self.json({"ok": True})
             return
         if self._dispatch_module("DELETE", path, q):

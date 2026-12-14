@@ -181,6 +181,8 @@ def main():
         check("miembro: /api/users 403", s == 403, (s, j))
         s, _, j = req("GET", "/api/super/stats")
         check("miembro: /api/super/stats 403", s == 403, (s, j))
+        s, _, j = req("GET", "/api/super/audit")
+        check("miembro: /api/super/audit 403", s == 403, (s, j))
         cookies.clear(); cookies.update(admin_cookies)
 
         # Aislamiento: la empresa 2 no ve gastos/nomina/empresas de la 1
@@ -260,6 +262,17 @@ def main():
         s, _, j = req("POST", "/api/login", {"username": "admindos", "password": "admin12345"})
         check("sin suscripcion: login bloqueado (fail-closed)", s == 403 and "suscripcion" in (j.get("error") or ""), (s, j))
         cookies.clear(); cookies.update(saved2)
+        # Auditoria: login/setup ya registrados; pagar quincena y exportar CSV dejan evento
+        s, _, j = req("GET", "/api/super/audit?limit=50")
+        acts = {e["action"] for e in j.get("events", [])}
+        check("auditoria: login y setup registrados", s == 200 and "auth.login" in acts and "auth.setup" in acts, acts)
+        s, _, j = req("PATCH", "/api/modules/nomina/periods/" + per_id, {"pagada": True, "fecha_pago": "2026-12-16"})
+        check("nomina: marcar pagada (smoke)", s == 200, (s, j))
+        s, _, _raw = req("GET", "/api/modules/nomina/periods/" + per_id + "/csv", raw=True)
+        check("nomina: csv exportado", s == 200, s)
+        s, _, j = req("GET", "/api/super/audit?limit=50")
+        acts = {e["action"] for e in j.get("events", [])}
+        check("auditoria: pago y exportacion registrados", "nomina.period_paid" in acts and "nomina.export_csv" in acts, acts)
         with urllib.request.urlopen("http://127.0.0.1:%d/super/" % PORT) as resp:
             super_html = resp.read().decode("utf-8", "replace")
         check("pagina /super/ servida", "Panel de la plataforma" in super_html, super_html[:120])
