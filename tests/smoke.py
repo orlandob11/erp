@@ -91,9 +91,9 @@ def main():
         s, _, j = req("POST", "/api/login", {"username": "x", "password": "claveincorrecta"}, headers={"Origin": "https://evil.example"})
         check("anti-CSRF: Origin externo bloqueado", s == 403, (s, j))
 
-        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin", "password": "corta"})
+        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin@smoke.com", "password": "corta"})
         check("clave corta rechazada (min 8)", s == 400, (s, j))
-        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin", "password": "admin12345", "company": "Smoke SRL"})
+        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin@smoke.com", "password": "admin12345", "company": "Smoke SRL"})
         check("setup admin", s == 201, (s, j))
         check("setup: super de plataforma con empresa", j["user"]["is_super"] is True and bool(j["user"]["company_id"]), j)
         co1 = j["user"]["company_id"]
@@ -107,7 +107,7 @@ def main():
         _tok = _c.execute("SELECT token FROM sessions LIMIT 1").fetchone()[0]
         _c.close()
         check("sesion: el token se guarda hasheado", _tok != cookies.get("session") and len(_tok) == 64, _tok[:12])
-        s, _, j = req("POST", "/api/setup", {"name": "Otro", "username": "otro", "password": "admin12345"})
+        s, _, j = req("POST", "/api/setup", {"name": "Otro", "username": "otro@smoke.com", "password": "admin12345"})
         check("setup repetido 409", s == 409, (s, j))
 
         s, _, j = req("GET", "/api/dashboard")
@@ -168,13 +168,13 @@ def main():
         check("super crea empresa 2", s == 201 and j["company"]["slug"] == "empresa-dos", (s, j))
         co2 = j["company"]["id"]
         check("empresa 2: base del tenant creada", os.path.isfile(os.path.join(work, "tenants", co2 + ".db")))
-        s, _, j = req("POST", "/api/users", {"name": "Admin Dos", "username": "admindos", "password": "admin12345", "role": "admin", "company_id": co2})
+        s, _, j = req("POST", "/api/users", {"name": "Admin Dos", "username": "admindos@smoke.com", "password": "admin12345", "role": "admin", "company_id": co2})
         check("super crea admin en empresa 2", s == 201 and j["user"]["company_id"] == co2, (s, j))
-        s, _, j = req("POST", "/api/users", {"name": "Miembro Uno", "username": "miembro1", "password": "miembro123", "role": "member"})
+        s, _, j = req("POST", "/api/users", {"name": "Miembro Uno", "username": "miembro@smoke.com", "password": "miembro123", "role": "member"})
         check("admin crea miembro en su empresa", s == 201 and j["user"]["company_id"] == co1, (s, j))
 
         # Un miembro no toca la plataforma ni la gestion de usuarios
-        switch_to("miembro1", "miembro123")
+        switch_to("miembro@smoke.com", "miembro123")
         s, _, j = req("GET", "/api/companies")
         check("miembro: /api/companies 403", s == 403, (s, j))
         s, _, j = req("GET", "/api/users")
@@ -186,7 +186,7 @@ def main():
         cookies.clear(); cookies.update(admin_cookies)
 
         # Aislamiento: la empresa 2 no ve gastos/nomina/empresas de la 1
-        switch_to("admindos", "admin12345")
+        switch_to("admindos@smoke.com", "admin12345")
         s, _, j = req("GET", "/api/dashboard")
         check("empresa 2: modulos por defecto activos", sorted(m["id"] for m in j["modules"]) == ["gastos", "nomina"], j)
         s, _, j = req("GET", "/api/modules/gastos/expenses?scope=all")
@@ -196,12 +196,12 @@ def main():
         s, _, j = req("POST", "/api/modules/gastos/expenses", {"date": "2026-12-03", "description": "SmokeDos", "amount": 50})
         check("empresa 2: crea su gasto", s == 201, (s, j))
         s, _, j = req("GET", "/api/users")
-        check("empresa 2: usuarios solo de su empresa", [u["username"] for u in j["users"]] == ["admindos"], j)
+        check("empresa 2: usuarios solo de su empresa", [u["username"] for u in j["users"]] == ["admindos@smoke.com"], j)
         cookies.clear(); cookies.update(admin_cookies)
 
         # Y la empresa 1 no ve lo de la 2; su admin no lista usuarios de la 2
         s, _, j = req("GET", "/api/users")
-        check("empresa 1 (super): ve todas las empresas", sorted(u["username"] for u in j["users"]) == ["admin", "admindos", "miembro1"], j)
+        check("empresa 1 (super): ve todas las empresas", sorted(u["username"] for u in j["users"]) == ["admin@smoke.com", "admindos@smoke.com", "miembro@smoke.com"], j)
         s, _, j = req("GET", "/api/search?q=SmokeDos")
         check("empresa 1: no encuentra el gasto de la 2", not any("SmokeDos" in i["title"] for i in j["items"]), j)
         s, _, j = req("GET", "/api/search?q=Smoke")
@@ -210,7 +210,7 @@ def main():
         # Activacion de modulos por empresa: apagar nomina en la 1 no afecta a la 2
         s, _, j = req("POST", "/api/modules/nomina/toggle", {"enabled": False})
         check("empresa 1: nomina desactivada", j["module"]["enabled"] is False, j)
-        switch_to("admindos", "admin12345")
+        switch_to("admindos@smoke.com", "admin12345")
         s, _, j = req("GET", "/api/dashboard")
         check("empresa 2: nomina sigue activa", "nomina" in [m["id"] for m in j["modules"]], j)
         cookies.clear(); cookies.update(admin_cookies)
@@ -233,11 +233,11 @@ def main():
         s, _, j = req("POST", "/api/companies", {"name": "Vencida SRL", "trial_days": -1})
         vencida = j["company"]["id"]
         check("super: empresa con trial vencido", s == 201 and j["company"]["subscription"]["status"] == "trial", (s, j))
-        s, _, j = req("POST", "/api/users", {"name": "Admin Vencida", "username": "vencidaadmin", "password": "admin12345", "role": "admin", "company_id": vencida})
+        s, _, j = req("POST", "/api/users", {"name": "Admin Vencida", "username": "vencida@smoke.com", "password": "admin12345", "role": "admin", "company_id": vencida})
         check("super: usuario en empresa vencida", s == 201, (s, j))
         saved2 = dict(cookies)
         cookies.clear()
-        s, _, j = req("POST", "/api/login", {"username": "vencidaadmin", "password": "admin12345"})
+        s, _, j = req("POST", "/api/login", {"username": "vencida@smoke.com", "password": "admin12345"})
         check("trial vencido hace 1d: login permitido (gracia)", s == 200, (s, j))
         s, _, j = req("GET", "/api/dashboard")
         check("solo lectura: leer sigue", s == 200, (s, j))
@@ -247,10 +247,10 @@ def main():
         # Trial vencido hace 10 dias: fuera de la gracia -> bloqueado
         s, _, j = req("POST", "/api/companies", {"name": "Bloqueada SRL", "trial_days": -10})
         bloq = j["company"]["id"]
-        s, _, j = req("POST", "/api/users", {"name": "Admin Bloq", "username": "bloqadmin", "password": "admin12345", "role": "admin", "company_id": bloq})
+        s, _, j = req("POST", "/api/users", {"name": "Admin Bloq", "username": "bloq@smoke.com", "password": "admin12345", "role": "admin", "company_id": bloq})
         check("super: usuario en empresa bloqueada", s == 201, (s, j))
         cookies.clear()
-        s, _, j = req("POST", "/api/login", {"username": "bloqadmin", "password": "admin12345"})
+        s, _, j = req("POST", "/api/login", {"username": "bloq@smoke.com", "password": "admin12345"})
         check("trial vencido hace 10d: login bloqueado 403", s == 403 and "prueba" in (j.get("error") or ""), (s, j))
         cookies.clear(); cookies.update(saved2)
         # Fail-closed: empresa SIN ninguna suscripcion queda bloqueada (white-box: se borra el registro)
@@ -259,7 +259,7 @@ def main():
         _c.execute("DELETE FROM subscriptions WHERE company_id=?", (co2,))
         _c.commit(); _c.close()
         cookies.clear()
-        s, _, j = req("POST", "/api/login", {"username": "admindos", "password": "admin12345"})
+        s, _, j = req("POST", "/api/login", {"username": "admindos@smoke.com", "password": "admin12345"})
         check("sin suscripcion: login bloqueado (fail-closed)", s == 403 and "suscripcion" in (j.get("error") or ""), (s, j))
         cookies.clear(); cookies.update(saved2)
         # Auditoria: login/setup ya registrados; pagar quincena y exportar CSV dejan evento

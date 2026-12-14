@@ -99,14 +99,14 @@ def main():
             return 1
 
         # --- Empresa A (setup = super-admin) y empresa B con su admin ---
-        s, _, j = req("POST", "/api/setup", {"name": "Admin A", "username": "admina",
+        s, _, j = req("POST", "/api/setup", {"name": "Admin A", "username": "admina@test.com",
                                              "password": "admin12345", "company": "Empresa A"})
         check("setup A", s == 201, (s, j))
         admin_a = j["user"]["id"]
         s, _, j = req("POST", "/api/companies", {"name": "Empresa B"})
         check("super crea empresa B", s == 201, (s, j))
         co_b = j["company"]["id"]
-        s, _, j = req("POST", "/api/users", {"name": "Admin B", "username": "adminb",
+        s, _, j = req("POST", "/api/users", {"name": "Admin B", "username": "adminb@test.com",
                                              "password": "admin12345", "role": "admin", "company_id": co_b})
         check("crear admin B", s == 201, (s, j))
         cookies_a = dict(cookies)
@@ -162,7 +162,7 @@ def main():
         check("A: conversacion IA", s == 200 and conv_id, (s, conv))
 
         # ================= B intenta cruzar =================
-        switch_to("adminb", "admin12345")
+        switch_to("adminb@test.com", "admin12345")
 
         def blocked(name, method, path, body=None, expect=(400, 403, 404)):
             s, _, j = req(method, path, body)
@@ -217,7 +217,7 @@ def main():
         blocked("B: sin acceso a /super/stats", "GET", "/api/super/stats", expect=(403,))
         blocked("B: sin acceso a /super/plans", "GET", "/api/super/plans", expect=(403,))
         s, _, j = req("GET", "/api/users")
-        check("B: usuarios solo de su empresa", [u["username"] for u in j.get("users", [])] == ["adminb"], j)
+        check("B: usuarios solo de su empresa", [u["username"] for u in j.get("users", [])] == ["adminb@test.com"], j)
         blocked("B: editar usuario de A", "PATCH", "/api/users/%s" % admin_a, {"role": "member"})
         blocked("B: clave de usuario de A", "POST", "/api/users/%s/password" % admin_a, {"password": "hack12345"})
         blocked("B: conversacion IA de A", "GET", "/api/ai/conversations/%s" % conv_id)

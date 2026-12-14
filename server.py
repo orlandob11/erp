@@ -93,13 +93,27 @@ def _create_core_schema(conn):
         company_id TEXT NOT NULL DEFAULT '', is_super INTEGER NOT NULL DEFAULT 0)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
-        created_at TEXT NOT NULL, expires_at REAL NOT NULL)""")
+        company_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, expires_at REAL NOT NULL)""")
+    _scols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
+    if "company_id" not in _scols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
+    conn.execute("""CREATE TABLE IF NOT EXISTS memberships (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+        role TEXT NOT NULL DEFAULT 'member', active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL, UNIQUE(user_id, company_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_memberships_company ON memberships(company_id)")
     # Migracion de bases viejas (una sola empresa): columnas nuevas si faltan
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
     if "company_id" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
     if "is_super" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN is_super INTEGER NOT NULL DEFAULT 0")
+    # Backfill Fase 2: membresia desde la empresa/rol actuales de cada usuario (idempotente)
+    for _u in conn.execute("SELECT id, company_id, role, created_at FROM users WHERE company_id<>''").fetchall():
+        conn.execute("INSERT OR IGNORE INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                     (new_id("mb_"), _u["id"], _u["company_id"], _u["role"] or "member", _u["created_at"] or now_iso()))
     # Plataforma SaaS (panel /super/): planes, suscripciones y eventos de la landing
     conn.execute("""CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
@@ -377,6 +391,33 @@ def _readonly_block(conn, urow):
 SUB_STATUSES = ("trial", "active", "past_due", "canceled", "expired")
 
 
+def _memberships_of(conn, user_id):
+    return conn.execute("""SELECT m.*, co.name AS company_name FROM memberships m
+        LEFT JOIN companies co ON co.id=m.company_id WHERE m.user_id=? ORDER BY m.created_at, m.rowid""",
+                        (user_id,)).fetchall()
+
+
+def _active_membership(conn, user_id, cid):
+    if not cid:
+        return None
+    return conn.execute("SELECT * FROM memberships WHERE user_id=? AND company_id=? AND active=1", (user_id, cid)).fetchone()
+
+
+def _first_active_membership(conn, user_id):
+    return conn.execute("SELECT * FROM memberships WHERE user_id=? AND active=1 ORDER BY created_at, rowid LIMIT 1", (user_id,)).fetchone()
+
+
+def _default_company_id(conn, urow):
+    """Empresa por defecto de un usuario: su company_id legado si tiene membresia activa, o la primera activa."""
+    keys = urow.keys() if hasattr(urow, "keys") else []
+    uid = urow["id"] if "id" in keys else ""
+    legacy = urow["company_id"] if "company_id" in keys else ""
+    if legacy and _active_membership(conn, uid, legacy):
+        return legacy
+    first = _first_active_membership(conn, uid)
+    return first["company_id"] if first else (legacy or "")
+
+
 def _plan_public(row):
     return {"id": row["id"], "name": row["name"], "slug": row["slug"],
             "price_cents": row["price_cents"], "price": (row["price_cents"] or 0) / 100,
@@ -598,7 +639,12 @@ def public_user(row):
             "is_super": bool(row["is_super"]) if "is_super" in keys else False}
 
 
-USERNAME_RE = re.compile(r"^[a-z0-9_.\-]{3,30}$")
+USERNAME_RE = re.compile(r"^[a-z0-9_.\-]{3,30}$")  # legado: ya no se usa para login (correos)
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,80}\.[^@\s]{2,}$")
+
+
+def _clean_email(v):
+    return clean_str(v, 120).lower()
 
 
 class Ctx:
@@ -1188,11 +1234,14 @@ class Handler(BaseHTTPRequestHandler):
             self.session_user()
         return tenant_db()
 
-    def _visible_user(self, admin, row):
-        """Un admin de empresa solo toca usuarios de SU empresa; el super, todos."""
+    def _visible_user(self, admin, row, conn=None):
+        """Un admin solo toca usuarios con membresia en SU empresa activa; el super, todos."""
         if admin.get("is_super"):
             return True
-        return (row["company_id"] or "") == (admin.get("company_id") or "")
+        acid = admin.get("company_id") or ""
+        if not acid or conn is None:
+            return (row["company_id"] or "") == acid
+        return conn.execute("SELECT 1 FROM memberships WHERE user_id=? AND company_id=? LIMIT 1", (row["id"], acid)).fetchone() is not None
 
     def json(self, obj, status=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -1273,10 +1322,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
             thash = _token_hash(token)
-            srow = conn.execute("SELECT user_id FROM sessions WHERE token=?", (thash,)).fetchone()
+            srow = conn.execute("SELECT * FROM sessions WHERE token=?", (thash,)).fetchone()
             if not srow:
                 # Legado: tokens guardados en claro antes de este cambio; se migran al vuelo
-                srow = conn.execute("SELECT user_id FROM sessions WHERE token=?", (token,)).fetchone()
+                srow = conn.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
                 if srow:
                     conn.execute("UPDATE sessions SET token=? WHERE token=?", (thash, token))
             if not srow:
@@ -1291,8 +1340,21 @@ class Handler(BaseHTTPRequestHandler):
                          (time.time() + SESSION_DAYS * 86400, token))
             conn.commit()
             user = public_user(urow)
+            memberships = _memberships_of(conn, urow["id"])
+            user["memberships"] = [{"company_id": mm["company_id"], "name": mm["company_name"] or "",
+                                    "role": mm["role"], "active": bool(mm["active"])} for mm in memberships]
+            sess_cid = srow["company_id"] if "company_id" in srow.keys() else ""
+            memb = _active_membership(conn, urow["id"], sess_cid) or _active_membership(conn, urow["id"], user.get("company_id") or "")
+            if memb is None:
+                memb = memberships[0] if memberships and memberships[0]["active"] else _first_active_membership(conn, urow["id"])
+            if memb is None and not user.get("is_super"):
+                conn.commit()
+                return None  # sin membresia activa: la sesion no vale (fail-closed)
+            if memb is not None:
+                user["company_id"] = memb["company_id"]
+                user["role"] = memb["role"]
             cid = user.get("company_id") or ""
-            if _access_block(conn, urow):
+            if _access_block(conn, user):
                 conn.commit()
                 return None
             _LOCAL.company_id = cid or None
@@ -1347,12 +1409,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def _new_session(self, user_id):
+    def _new_session(self, user_id, company_id=""):
         token = secrets.token_hex(32)
         conn = get_db()
         try:
-            conn.execute("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)",
-                         (_token_hash(token), user_id, now_iso(), time.time() + SESSION_DAYS * 86400))
+            conn.execute("INSERT INTO sessions (token, user_id, company_id, created_at, expires_at) VALUES (?,?,?,?,?)",
+                         (_token_hash(token), user_id, company_id or "", now_iso(), time.time() + SESSION_DAYS * 86400))
             conn.commit()
         finally:
             conn.close()
@@ -1825,10 +1887,24 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if admin.get("is_super"):
                     rows = conn.execute("SELECT * FROM users ORDER BY created_at, username").fetchall()
+                    out = []
+                    for r in rows:
+                        u = public_user(r)
+                        u["memberships"] = [{"company_id": mm["company_id"], "role": mm["role"], "active": bool(mm["active"])} for mm in _memberships_of(conn, r["id"])]
+                        out.append(u)
                 else:
-                    rows = conn.execute("SELECT * FROM users WHERE company_id=? ORDER BY created_at, username",
-                                        (admin.get("company_id") or "",)).fetchall()
-                self.json({"users": [public_user(r) for r in rows]})
+                    acid = admin.get("company_id") or ""
+                    rows = conn.execute("""SELECT u.*, m.role AS m_role, m.active AS m_active FROM users u
+                        JOIN memberships m ON m.user_id=u.id AND m.company_id=?
+                        ORDER BY u.created_at, u.username""", (acid,)).fetchall()
+                    out = []
+                    for r in rows:
+                        u = public_user(r)
+                        u["role"] = r["m_role"]
+                        u["active"] = bool(r["m_active"])
+                        u["memberships"] = [{"company_id": mm["company_id"], "role": mm["role"], "active": bool(mm["active"])} for mm in _memberships_of(conn, r["id"])]
+                        out.append(u)
+                self.json({"users": out})
             finally:
                 conn.close()
             return
@@ -1940,10 +2016,10 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             name = clean_str(data.get("name"), 80)
-            username = clean_str(data.get("username"), 30).lower()
+            username = _clean_email(data.get("email") or data.get("username"))
             password = str(data.get("password") or "")
-            if not name or not USERNAME_RE.match(username) or len(password) < 8:
-                return self.json({"error": "datos invalidos: nombre, usuario (min. 3) y clave (min. 8)"}, 400)
+            if not name or not EMAIL_RE.match(username) or len(password) < 8:
+                return self.json({"error": "datos invalidos: nombre, correo electronico valido y clave (min. 8)"}, 400)
             company = clean_str(data.get("company"), 80)
             conn = get_db()
             try:
@@ -1959,6 +2035,8 @@ class Handler(BaseHTTPRequestHandler):
                 uid = new_id("u_")
                 conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,1)",
                              (uid, name, username, hash_pw(password), "admin", ts, cid))
+                conn.execute("INSERT INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                             (new_id("mb_"), uid, cid, "admin", ts))
                 conn.commit()
                 tconn = tenant_db(cid)
                 try:
@@ -1972,7 +2050,7 @@ class Handler(BaseHTTPRequestHandler):
                     _create_subscription(conn, cid, _pro["id"], "trial", trial_days=14)
                     _record_event(conn, "company_created", meta=company, company_id=cid)
                     conn.commit()
-                token = self._new_session(uid)
+                token = self._new_session(uid, cid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 _audit(conn, public_user(row), "auth.setup", cid, {"company": company}, ip=(self.client_address[0] if self.client_address else ""), company_id=cid)
                 conn.commit()
@@ -1984,7 +2062,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
-            username = clean_str(data.get("username"), 30).lower()
+            username = _clean_email(data.get("email") or data.get("username"))
             password = str(data.get("password") or "")
             key = (self.client_address[0] if self.client_address else "?") + "|" + username
             if self._login_blocked(key):
@@ -1996,16 +2074,40 @@ class Handler(BaseHTTPRequestHandler):
                     self._login_fail(key)
                     _audit(conn, {"username": username}, "auth.login_failed", username, {}, ip=(self.client_address[0] if self.client_address else ""))
                     conn.commit()
-                    return self.json({"error": "usuario o clave incorrectos"}, 401)
-                _block = _access_block(conn, row)
+                    return self.json({"error": "correo o clave incorrectos"}, 401)
+                _eff = public_user(row)
+                _eff["company_id"] = _default_company_id(conn, row)
+                _block = _access_block(conn, _eff)
                 if _block:
                     return self.json({"error": _block}, 403)
-                token = self._new_session(row["id"])
+                token = self._new_session(row["id"], _eff["company_id"])
                 _audit(conn, public_user(row), "auth.login", row["id"], {}, ip=(self.client_address[0] if self.client_address else ""))
                 conn.commit()
                 self.json({"user": public_user(row)}, 200, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
                 conn.close()
+            return
+        if path == "/api/switch-company":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            cid = clean_str(data.get("company_id"), 40)
+            conn = get_db()
+            try:
+                memb = _active_membership(conn, user["id"], cid)
+                if not memb:
+                    return self.json({"error": "no tienes acceso a esa empresa"}, 403)
+                token = self._cookies().get("session", "")
+                conn.execute("UPDATE sessions SET company_id=? WHERE token=? OR token=?", (cid, _token_hash(token), token))
+                conn.commit()
+            finally:
+                conn.close()
+            _LOCAL.company_id = cid
+            self.audit("companies.switch", cid, {"role": memb["role"]}, company_id=cid)
+            self.json({"ok": True, "company_id": cid})
             return
         if path == "/api/logout":
             self.audit("auth.logout")
@@ -2100,11 +2202,11 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             name = clean_str(data.get("name"), 80)
-            username = clean_str(data.get("username"), 30).lower()
+            email = _clean_email(data.get("email") or data.get("username"))
             password = str(data.get("password") or "")
             role = data.get("role") if data.get("role") in ("admin", "member") else "member"
-            if not name or not USERNAME_RE.match(username) or len(password) < 8:
-                return self.json({"error": "datos invalidos"}, 400)
+            if not EMAIL_RE.match(email):
+                return self.json({"error": "correo electronico invalido"}, 400)
             conn = get_db()
             try:
                 cid = admin.get("company_id") or ""
@@ -2116,16 +2218,32 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "indica la empresa del usuario"}, 400)
                 _sub = _latest_subscription(conn, cid)
                 if _sub and _sub["plan_max_users"]:
-                    _nact = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND active=1", (cid,)).fetchone()["c"]
+                    _nact = conn.execute("""SELECT COUNT(*) c FROM memberships m JOIN users u ON u.id=m.user_id
+                        WHERE m.company_id=? AND m.active=1 AND u.active=1""", (cid,)).fetchone()["c"]
                     if _nact >= _sub["plan_max_users"]:
                         return self.json({"error": "el plan %s permite hasta %d usuarios activos; sube de plan en el panel de la plataforma" % (_sub["plan_name"] or "", _sub["plan_max_users"])}, 400)
-                if conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
-                    return self.json({"error": "ese usuario ya existe"}, 400)
+                existing = conn.execute("SELECT * FROM users WHERE username=?", (email,)).fetchone()
+                ts = now_iso()
+                if existing:
+                    # Identidad global existente: se le agrega membresia en esta empresa (sin tocar su clave)
+                    if conn.execute("SELECT 1 FROM memberships WHERE user_id=? AND company_id=?", (existing["id"], cid)).fetchone():
+                        return self.json({"error": "ese correo ya pertenece a esta empresa"}, 400)
+                    conn.execute("INSERT INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                                 (new_id("mb_"), existing["id"], cid, role, ts))
+                    conn.commit()
+                    self.audit("users.membership_add", existing["id"], {"username": email, "role": role}, company_id=cid)
+                    u = public_user(existing)
+                    u["memberships"] = [{"company_id": mm["company_id"], "role": mm["role"], "active": bool(mm["active"])} for mm in _memberships_of(conn, existing["id"])]
+                    return self.json({"user": u}, 201)
+                if not name or len(password) < 8:
+                    return self.json({"error": "datos invalidos: nombre y clave (min. 8) para usuarios nuevos"}, 400)
                 uid = new_id("u_")
                 conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,0)",
-                             (uid, name, username, hash_pw(password), role, now_iso(), cid))
+                             (uid, name, email, hash_pw(password), role, ts, cid))
+                conn.execute("INSERT INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                             (new_id("mb_"), uid, cid, role, ts))
                 conn.commit()
-                self.audit("users.create", uid, {"username": username, "role": role}, company_id=cid)
+                self.audit("users.create", uid, {"username": email, "role": role}, company_id=cid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 self.json({"user": public_user(row)}, 201)
             finally:
@@ -2145,7 +2263,7 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 target = conn.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
-                if not target or not self._visible_user(admin, target):
+                if not target or not self._visible_user(admin, target, conn):
                     return self.json({"error": "usuario no encontrado"}, 404)
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(pw), m.group(1)))
                 conn.execute("DELETE FROM sessions WHERE user_id=?", (m.group(1),))
@@ -2460,23 +2578,32 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 row = conn.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
-                if not row or not self._visible_user(admin, row):
+                if not row or not self._visible_user(admin, row, conn):
                     return self.json({"error": "usuario no encontrado"}, 404)
-                role = data.get("role", row["role"]) if data.get("role") in ("admin", "member") else row["role"]
-                active = int(bool(data.get("active", row["active"])))
-                if row["id"] == admin["id"] and not active:
-                    return self.json({"error": "no puedes desactivar tu propia cuenta"}, 400)
-                if row["role"] == "admin" and row["active"] and (not active or role != "admin"):
-                    otros = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND role='admin' AND active=1 AND id<>?",
-                                         (row["company_id"] or "", row["id"])).fetchone()["c"]
+                cid = clean_str(data.get("company_id"), 40) if admin.get("is_super") else (admin.get("company_id") or "")
+                if not cid:
+                    cid = row["company_id"] or ""
+                memb = conn.execute("SELECT * FROM memberships WHERE user_id=? AND company_id=?", (row["id"], cid)).fetchone()
+                if not memb:
+                    return self.json({"error": "usuario no encontrado en esta empresa"}, 404)
+                role = data.get("role", memb["role"]) if data.get("role") in ("admin", "member") else memb["role"]
+                active = int(bool(data.get("active", memb["active"])))
+                if row["id"] == admin["id"] and not active and cid == (admin.get("company_id") or ""):
+                    return self.json({"error": "no puedes desactivar tu propia membresia"}, 400)
+                if memb["role"] == "admin" and memb["active"] and (not active or role != "admin"):
+                    otros = conn.execute("""SELECT COUNT(*) c FROM memberships m JOIN users u ON u.id=m.user_id
+                        WHERE m.company_id=? AND m.role='admin' AND m.active=1 AND u.active=1 AND m.user_id<>?""",
+                                         (cid, row["id"])).fetchone()["c"]
                     if not otros and not row["is_super"]:
                         return self.json({"error": "esta empresa necesita al menos un administrador activo"}, 400)
-                conn.execute("UPDATE users SET name=?, role=?, active=? WHERE id=?",
-                             (clean_str(data.get("name", row["name"]), 80), role, active, row["id"]))
+                conn.execute("UPDATE users SET name=? WHERE id=?", (clean_str(data.get("name", row["name"]), 80), row["id"]))
+                conn.execute("UPDATE memberships SET role=?, active=? WHERE id=?", (role, active, memb["id"]))
+                if "global_active" in data:
+                    conn.execute("UPDATE users SET active=? WHERE id=?", (1 if data["global_active"] else 0, row["id"]))
                 if not active:
-                    conn.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
+                    conn.execute("DELETE FROM sessions WHERE user_id=? AND company_id=?", (row["id"], cid))
                 conn.commit()
-                self.audit("users.update", row["id"], {"role": role, "active": bool(active)}, company_id=row["company_id"] or "")
+                self.audit("users.update", row["id"], {"role": role, "active": bool(active), "company_id": cid}, company_id=cid)
                 r2 = conn.execute("SELECT * FROM users WHERE id=?", (row["id"],)).fetchone()
                 self.json({"user": public_user(r2)})
             finally:
