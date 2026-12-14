@@ -583,6 +583,11 @@ table.data .total-cell{font-weight:800;color:var(--brand-dark)}
 .vac-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
 .vac-amount{font-weight:800;color:var(--brand-dark);white-space:nowrap}
 .vac-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.vac-btns{display:flex;gap:6px;flex:none;align-self:flex-start}
+.icon-btn-act{min-width:40px;min-height:40px;padding:6px 10px;border-radius:20px}
+.vac-status{flex:none}
+.section-head{flex-wrap:wrap}
+@media(max-width:640px){.vac-card{flex-wrap:wrap}.vac-btns{margin-left:auto}.vac-top .report-title{overflow-wrap:anywhere}}
 /* chat IA flotante (mismo bloque en nucleo y modulos) */
 .ai-fab{position:fixed;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);z-index:34;
   width:54px;height:54px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
