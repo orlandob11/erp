@@ -590,12 +590,12 @@ table.data .total-cell{font-weight:800;color:var(--brand-dark)}
 @media(max-width:640px){.vac-card{flex-wrap:wrap}.vac-btns{margin-left:auto}.vac-top .report-title{overflow-wrap:anywhere}}
 /* chat IA flotante (mismo bloque en nucleo y modulos) */
 .ai-fab{position:fixed;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);z-index:34;
-  width:54px;height:54px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
+  width:58px;height:58px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
   background:linear-gradient(145deg,#c084fc,#0f766e);color:#fff;font-size:1.4rem;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 24px rgba(16,40,36,.3);
   display:flex;align-items:center;justify-content:center;-webkit-touch-callout:none}
 .ai-fab:active{transform:scale(.94)}
-@media(max-width:899px){.ai-fab{bottom:calc(env(safe-area-inset-bottom,0px) + 86px)}}
+@media(max-width:899px){.ai-fab{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 28px)}}
 .chat-messages{display:flex;flex-direction:column;gap:10px;max-height:46dvh;overflow-y:auto;padding-right:2px}
 .chat-msg{max-width:88%;padding:10px 14px;border-radius:18px;font-size:.95rem;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45}
 .chat-msg.user{align-self:flex-end;background:linear-gradient(180deg,#16a08f,#0f766e);color:#fff;border-bottom-right-radius:6px}
