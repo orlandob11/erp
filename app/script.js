@@ -938,6 +938,7 @@ function renderChatHistory() {
   const box = $("#chatMessages");
   if (!box) return;
   const _pend = $$("#chatMessages .chat-pending");
+  const _trows = $$("#chatMessages .chat-row").filter((r) => r.querySelector(".chat-msg.typing"));
   box.innerHTML = "";
   if (!chatHistory.length) {
     box.innerHTML = '<div class="empty" style="align-self:stretch"><p>Hola, soy el asistente del ERP.</p><p>Puedo consultar tus módulos y, con tu confirmación, crear gastos o empleados, activar módulos y más.</p></div>';
@@ -945,6 +946,7 @@ function renderChatHistory() {
     chatHistory.forEach((m) => addChatMsg(m.role, m.content, m.ts));
   }
   _pend.forEach((p) => box.appendChild(p));
+  _trows.forEach((r) => box.appendChild(r));
 }
 async function sendChat(text) {
   text = (text || "").trim();
@@ -956,7 +958,7 @@ async function sendChat(text) {
   const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   try {
     const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
-    typing.remove();
+    const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
       chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()});
@@ -965,7 +967,7 @@ async function sendChat(text) {
     if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     saveChat();
   } catch (e) {
-    typing.remove();
+    const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (e.data && e.data.code === "ai_not_configured") {
       const div = addChatMsg("system", e.message);
       const b = document.createElement("button");
@@ -1053,12 +1055,12 @@ async function continueAIChat(label) {
   const sysMsg = {role: "user", content: "[Sistema: la acción \"" + label + "\" ya fue confirmada y ejecutada por el usuario. Si la petición original aún tenía acciones pendientes, hazlas ahora (las de escritura volverán a pedir confirmación). No repitas la acción ya ejecutada. Si ya terminaste todo, responde con un resumen breve.]"};
   try {
     const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg])}, quiet: true});
-    typing.remove();
+    const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (r.reply) { addChatMsg("assistant", r.reply); chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()}); }
     (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
     if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     saveChat();
-  } catch (e) { typing.remove(); }
+  } catch (e) { const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove(); }
   aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
 }
 function initAIChat() {
