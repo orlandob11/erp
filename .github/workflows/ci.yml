@@ -20,3 +20,5 @@ jobs:
         run: python tests/smoke.py
       - name: Aislamiento entre tenants
         run: python tests/tenant_isolation.py
+      - name: FIFO de vacaciones
+        run: python tests/vacation_fifo.py

@@ -949,29 +949,56 @@ def _round_half(x):
     return round(float(x or 0) * 2) / 2
 
 
-def vacation_assignments(emp, taken_rows, payout_rows, holidays):
-    """FIFO por año de servicio (14 dias/ano): devuelve balances por año."""
+def _fifo_allocate(emp, taken_rows, payout_rows, holidays):
+    """Asignacion FIFO acumulativa de dias de vacaciones por año de servicio.
+
+    Parte de los saldos devengados (14/ano) y procesa TODOS los movimientos
+    (disfrutados y pagados) en orden cronologico ascendente (desempate por id):
+    cada movimiento descuenta primero del año mas antiguo con saldo y sigue
+    con los siguientes al agotarlo. Ningun dia se asigna dos veces; lo que
+    excede el saldo total queda como sin_asignar.
+    Devuelve (asignaciones, balances): asignaciones = {(kind,id): {"asignaciones":[{year,days}], "sin_asignar": float}},
+    balances = [{year, accrued, taken, balance, start, end}] (estado final)."""
+    from datetime import timedelta
     ing = _date_of(emp["fecha_ingreso"]) if emp else None
     if not ing:
-        return []
+        return {}, []
     years = service_years(emp["fecha_ingreso"])
-    used = 0.0
-    for v in taken_rows:
-        used += vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
-    for p in payout_rows:
-        used += _round_half(p["dias"])
-    out = []
-    remaining = used
+    buckets = []
     for y in range(years):
-        from datetime import timedelta
         start = _date(ing.year + y, ing.month, ing.day)
         end = _date(ing.year + y + 1, ing.month, ing.day) - timedelta(days=1)
-        take = min(14.0, remaining)
-        remaining -= take
-        out.append({"year": y + 1, "accrued": 14.0, "taken": _round_half(take),
-                    "balance": _round_half(14.0 - take), "start": start.isoformat(), "end": end.isoformat()})
-    return out
+        buckets.append({"year": y + 1, "accrued": 14.0, "remaining": 14.0,
+                        "start": start.isoformat(), "end": end.isoformat()})
+    movs = []
+    for v in taken_rows or []:
+        dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+        movs.append((v["inicio"] or "", str(v["id"]), "vacation", v["id"], float(dias or 0)))
+    for p in payout_rows or []:
+        movs.append((p["fecha"] or "", str(p["id"]), "payout", p["id"], float(_round_half(p["dias"]))))
+    movs.sort(key=lambda t: (t[0], t[1]))
+    alloc = {}
+    for _fecha, _sid, kind, rid, dias in movs:
+        rem = _round_half(dias)
+        parts = []
+        for b in buckets:
+            if rem <= 0:
+                break
+            take = _round_half(min(b["remaining"], rem))
+            if take > 0:
+                parts.append({"year": b["year"], "days": take})
+                b["remaining"] = _round_half(b["remaining"] - take)
+                rem = _round_half(rem - take)
+        alloc[(kind, rid)] = {"asignaciones": parts, "sin_asignar": _round_half(rem)}
+    balances = [{"year": b["year"], "accrued": 14.0, "taken": _round_half(14.0 - b["remaining"]),
+                 "balance": _round_half(b["remaining"]), "start": b["start"], "end": b["end"]} for b in buckets]
+    return alloc, balances
 
+
+def vacation_assignments(emp, taken_rows, payout_rows, holidays):
+    """Balances por año tras consumir todos los movimientos en FIFO (ver _fifo_allocate)."""
+    _alloc, balances = _fifo_allocate(emp, taken_rows, payout_rows, holidays)
+    return balances
 
 def vacation_balance(conn, ctx, emp):
     holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
@@ -1006,20 +1033,6 @@ def vacation_status(inicio_iso, fin_iso, dias):
 def _fmt_days(n):
     n = float(n or 0)
     return str(int(n)) if float(n).is_integer() else ("%g" % n)
-
-
-def _vac_assignments(year_balances, days):
-    """Reparte los dias de un registro contra los saldos por año (FIFO), como la original."""
-    remaining = float(days or 0)
-    out = []
-    for b in year_balances or []:
-        if remaining <= 0:
-            break
-        take = min(float(b.get("balance") or 0), remaining)
-        if take > 0:
-            out.append({"year": b["year"], "days": _round_half(take)})
-            remaining -= take
-    return out
 
 
 def public_vacation(row):
@@ -2026,18 +2039,25 @@ def get_vacation_detail(h, m, q):
             return h.json({"error": "empleado no encontrado"}, 404)
         holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
         b = vacation_balance(conn, ctx, emp)
+        taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio, id", (emp["id"],)).fetchall()
+        payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha, id", (emp["id"],)).fetchall()
+        alloc, _yb = _fifo_allocate(emp, taken_rows, payout_rows, holidays)
         vacs = []
-        for v in conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio", (emp["id"],)).fetchall():
+        for v in taken_rows:
             item = public_vacation(v)
             item["dias_taken"] = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
             item["status"] = vacation_status(v["inicio"], v["fin"], v["dias"])
-            item["asignaciones"] = _vac_assignments(b.get("year_balances"), item["dias_taken"])
+            _a = alloc.get(("vacation", v["id"]), {"asignaciones": [], "sin_asignar": item["dias_taken"]})
+            item["asignaciones"] = _a["asignaciones"]
+            item["sin_asignar"] = _a["sin_asignar"]
             vacs.append(item)
         pays = []
-        for p in conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha", (emp["id"],)).fetchall():
+        for p in payout_rows:
             item = public_payout(p)
             item["status"] = vacation_status(p["fecha"], p["fecha"], p["dias"])
-            item["asignaciones"] = _vac_assignments(b.get("year_balances"), p["dias"])
+            _a = alloc.get(("payout", p["id"]), {"asignaciones": [], "sin_asignar": _round_half(p["dias"])})
+            item["asignaciones"] = _a["asignaciones"]
+            item["sin_asignar"] = _a["sin_asignar"]
             pays.append(item)
         h.json({"empleado": public_employee(emp, conn), "balance": b, "vacations": vacs, "payouts": pays})
     finally:

@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Pruebas de la asignacion FIFO de vacaciones por ano de servicio.
+
+Cubre el ejemplo obligatorio (14/14/14, movimientos de 20 y 5 dias),
+consumo exacto, varios anos, orden cronologico, desempate por id,
+exceso de saldo, y coherencia PDF/CSV con los balances.
+
+Uso:  python3 tests/vacation_fifo.py
+Sale con codigo 0 si todo pasa.
+"""
+import importlib.util
+import os
+import sqlite3
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+spec = importlib.util.spec_from_file_location("nommod", os.path.join(ROOT, "modules", "nomina", "module.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else " :: " + str(extra)[:300]))
+    if not cond:
+        fails.append(name)
+
+
+def emp(ingreso):
+    return {"id": "e1", "fecha_ingreso": ingreso}
+
+
+def vac(vid, inicio, dias, fin=""):
+    return {"id": vid, "inicio": inicio, "fin": fin, "dias": dias}
+
+
+def pay(pid, fecha, dias):
+    return {"id": pid, "fecha": fecha, "dias": dias}
+
+
+def parts(alloc, kind, rid):
+    return [(a["year"], a["days"]) for a in alloc[(kind, rid)]["asignaciones"]]
+
+
+# 1. Un solo ano de saldo
+alloc, bals = mod._fifo_allocate(emp("2025-01-15"), [vac("v1", "2026-03-02", 10)], [], set())
+check("1. un ano: asigna al ano 1", parts(alloc, "vacation", "v1") == [(1, 10.0)], alloc)
+check("1. un ano: saldo restante 4", bals[0]["balance"] == 4.0 and bals[0]["taken"] == 10.0, bals)
+
+# 2. Consumo exacto del saldo de un ano
+alloc, bals = mod._fifo_allocate(emp("2025-01-15"), [vac("v1", "2026-03-02", 14)], [], set())
+check("2. exacto: ano completo sin resto", parts(alloc, "vacation", "v1") == [(1, 14.0)] and alloc[("vacation", "v1")]["sin_asignar"] == 0.0 and bals[0]["balance"] == 0.0, (alloc, bals))
+
+# 3+4. Ejemplo obligatorio: 20 dias (14→año1, 6→año2) y luego 5 dias (→año2)
+alloc, bals = mod._fifo_allocate(emp("2023-01-01"),
+                                 [vac("v1", "2026-02-01", 20), vac("v2", "2026-06-01", 5)], [], set())
+check("3. ejemplo: mov1 14/6/0", parts(alloc, "vacation", "v1") == [(1, 14.0), (2, 6.0)], alloc)
+check("4. ejemplo: mov2 solo año 2 (5)", parts(alloc, "vacation", "v2") == [(2, 5.0)], alloc)
+check("3/4. ejemplo: saldos finales 0/3/14 (suma 17)", [b["balance"] for b in bals] == [0.0, 3.0, 14.0] and sum(b["balance"] for b in bals) == 17.0, bals)
+
+# 5. Orden cronologico aunque la lista venga al reves
+alloc2, bals2 = mod._fifo_allocate(emp("2023-01-01"),
+                                   [vac("v2", "2026-06-01", 5), vac("v1", "2026-02-01", 20)], [], set())
+check("5. orden por fecha, no por lista", parts(alloc2, "vacation", "v1") == [(1, 14.0), (2, 6.0)] and parts(alloc2, "vacation", "v2") == [(2, 5.0)], alloc2)
+
+# 6. Misma fecha: desempate determinista por id
+alloc, bals = mod._fifo_allocate(emp("2025-01-15"),
+                                 [vac("b_mov", "2026-03-02", 10), vac("a_mov", "2026-03-02", 10)], [], set())
+check("6. misma fecha: a_mov primero (10), b_mov resto (4+sin 6)",
+      parts(alloc, "vacation", "a_mov") == [(1, 10.0)] and parts(alloc, "vacation", "b_mov") == [(1, 4.0)] and alloc[("vacation", "b_mov")]["sin_asignar"] == 6.0, alloc)
+
+# 7. Movimiento que supera el saldo total
+alloc, bals = mod._fifo_allocate(emp("2023-01-01"), [vac("v1", "2026-03-02", 50)], [], set())
+check("7. excede: 42 asignados, 8 sin asignar", parts(alloc, "vacation", "v1") == [(1, 14.0), (2, 14.0), (3, 14.0)] and alloc[("vacation", "v1")]["sin_asignar"] == 8.0 and all(b["balance"] == 0.0 for b in bals), (alloc, bals))
+
+# 8. Anos con y sin saldo mezclados (pagado consume año 1; disfrute va al año 2)
+alloc, bals = mod._fifo_allocate(emp("2024-06-01"), [vac("v1", "2026-08-03", 3)], [pay("p1", "2026-01-10", 14)], set())
+check("8. pagado agota año 1; disfrute va al año 2", parts(alloc, "payout", "p1") == [(1, 14.0)] and parts(alloc, "vacation", "v1") == [(2, 3.0)], alloc)
+
+# 9+10. Coherencia con balances/exportaciones y sin doble conteo (BD real en memoria)
+import tempfile as _tf
+_dbpath = os.path.join(_tf.mkdtemp(prefix="vacfifo-"), "t.db")
+conn = sqlite3.connect(_dbpath)
+conn.row_factory = sqlite3.Row
+mod.init_db(conn)
+ts = mod.now_iso()
+
+
+class Ctx:
+    def setting(self, c, k, d=""):
+        return {"company": "Vac SRL", "currency": "RD$"}.get(k, d)
+
+    def logo_dataurl(self, c):
+        return ""
+
+
+mod._CTX[0] = Ctx()
+conn.execute("""INSERT INTO pay_employees (id,nombre,cedula,telefono,puesto,salario_cents,banco,cuenta,fecha_nacimiento,fecha_ingreso,estado,created_at,updated_at)
+    VALUES ('e1','Trabajador Vac','','','',3600000,'','','','2023-01-01','activo',?,?)""", (ts, ts))
+conn.execute("INSERT INTO pay_vacations (id,empleado_id,inicio,fin,dias,nota,created_at,updated_at) VALUES ('v1','e1','2026-02-01','',20,'',?,?)", (ts, ts))
+conn.execute("INSERT INTO pay_vacations (id,empleado_id,inicio,fin,dias,nota,created_at,updated_at) VALUES ('v2','e1','2026-06-01','',5,'',?,?)", (ts, ts))
+conn.commit()
+emp_row = conn.execute("SELECT * FROM pay_employees WHERE id='e1'").fetchone()
+bal = mod.vacation_balance(conn, Ctx(), emp_row)
+check("9/10. balance total = 42 - 25 = 17 (sin doble conteo)",
+      bal["accrued"] == 42.0 and bal["taken"] == 25.0 and bal["balance"] == 17.0, bal)
+alloc, yb = mod._fifo_allocate(emp_row, conn.execute("SELECT * FROM pay_vacations WHERE empleado_id='e1'").fetchall(), [], set())
+check("9/10. asignaciones suman lo consumido por registro",
+      sum(a["days"] for a in alloc[("vacation", "v1")]["asignaciones"]) == 20.0 and sum(a["days"] for a in alloc[("vacation", "v2")]["asignaciones"]) == 5.0, alloc)
+alloc_again, _ = mod._fifo_allocate(emp_row, conn.execute("SELECT * FROM pay_vacations WHERE empleado_id='e1'").fetchall(), [], set())
+check("10. determinista: repetir la asignacion da lo mismo", alloc == alloc_again)
+
+captured = {}
+
+
+class StubH:
+    def require_auth(self):
+        return {"id": "u1", "username": "t@test.com", "role": "admin", "company_id": "co_x", "is_super": True}
+
+    def db(self):
+        c = sqlite3.connect(_dbpath)
+        c.row_factory = sqlite3.Row
+        return c
+
+    def json(self, obj, status=200, headers=None):
+        captured["json"] = (status, obj)
+
+    def send_bytes(self, body, ctype, fname=None, status=200):
+        captured["bytes"] = body
+        captured["fname"] = fname
+
+    def audit(self, *a, **k):
+        pass
+
+
+class M:
+    def group(self, i):
+        return ""
+
+
+h = StubH()
+mod.get_vacations_pdf(h, M(), {"empleado_id": ["e1"]})
+pdf = captured.get("bytes", b"")
+check("9. PDF detalle por empleado generado", pdf.startswith(b"%PDF") and b"VACACIONES" in pdf and b"Trabajador Vac" in pdf, pdf[:40])
+mod.get_vacations_pdf(h, M(), {})
+pdf = captured.get("bytes", b"")
+check("9. PDF balance general generado", pdf.startswith(b"%PDF") and b"BALANCE DE VACACIONES" in pdf and b"Trabajador Vac" in pdf, pdf[:40])
+mod.get_vacations_csv(h, M(), {"empleado_id": ["e1"]})
+csv_text = captured.get("bytes", b"").decode("utf-8-sig")
+check("9. CSV con los mismos registros", "Disfrutadas" in csv_text and "Trabajador Vac" in csv_text and "20" in csv_text and "5" in csv_text, csv_text[:200])
+
+print("\nFALLOS:", fails if fails else "ninguno")
+raise SystemExit(1 if fails else 0)
