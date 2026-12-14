@@ -33,6 +33,8 @@ def req(method, path, body=None, raw=False, headers=None):
     r = urllib.request.Request(BASE + path, data=data, method=method)
     if data:
         r.add_header("Content-Type", "application/json")
+    if method not in ("GET", "HEAD"):
+        r.add_header("X-ERP-Request", "1")
     if cookies:
         r.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in cookies.items()))
     for k, v in (headers or {}).items():

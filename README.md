@@ -215,6 +215,11 @@ usuario que ejecutó la acción.
   HTTPS, pon `COOKIE_SECURE=1` en el entorno del servicio.
 - Los usuarios de una empresa comparten los datos de su empresa; las
   empresas no se ven entre sí.
-- Respaldo completo: copia `erp.db` (central) + `tenants/` (una BD por
+- Respaldo cifrado automatizable: `ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py`
+  (copia consistente de la central + todos los tenants + uploads, manifiesto con
+  sha256, AES-256 y rotación; ver el docstring del script para restaurar).
+- Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
+  actives: la cookie no viajaría por HTTP).
+- Respaldo completo manual: copia `erp.db` (central) + `tenants/` (una BD por
   empresa) + `uploads/` (logos por empresa) + `modules/*/uploads/`
   (archivos por empresa dentro de cada módulo).

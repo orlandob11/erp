@@ -39,7 +39,7 @@ APP_PREFIX = "/erp"  # el ERP vive bajo /erp/; la raiz (/) es la landing del Saa
 LANDING_DIR = os.path.join(BASE, "landing")
 MODULES_DIR = os.path.join(BASE, "modules")
 SESSION_DAYS = 30
-PBKDF2_ITER = 200_000
+PBKDF2_ITER = 600_000  # OWASP para PBKDF2-HMAC-SHA256; hashes viejos se rehashean al login
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "") == "1"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,30}$")
 SETTING_DEFS = {"currency": "RD$", "company": ""}
@@ -136,6 +136,9 @@ def _create_core_schema(conn):
         actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '',
         detail TEXT NOT NULL DEFAULT '{}', ip TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_company_created ON audit_events(company_id, created_at)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS login_attempts (
+        key TEXT NOT NULL, ts REAL NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_login_attempts_key_ts ON login_attempts(key, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_subs_company ON subscriptions(company_id)")
     _ts = now_iso()
     for pid, pname, pslug, price, maxu, desc in [
@@ -1205,16 +1208,21 @@ class Handler(BaseHTTPRequestHandler):
             "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
         }
 
-    def _origin_ok(self):
-        """Anti-CSRF: en mutaciones, si el navegador manda Origin debe ser el nuestro."""
+    def _mutation_ok(self):
+        """Anti-CSRF explicito para mutaciones: exige al menos una senal confiable.
+        1) Origin presente y coincidente con Host; 2) Sec-Fetch-Site same-origin/none;
+        3) header propio X-ERP-Request=1 (lo manda siempre nuestro frontend)."""
         origin = self.headers.get("Origin", "")
-        if not origin:
-            return True
-        try:
-            host = urlparse(origin).netloc
-        except Exception:
-            return False
-        return bool(host) and host == (self.headers.get("Host") or "")
+        if origin:
+            try:
+                host = urlparse(origin).netloc
+            except Exception:
+                return False
+            return bool(host) and host == (self.headers.get("Host") or "")
+        sfs = self.headers.get("Sec-Fetch-Site", "")
+        if sfs:
+            return sfs in ("same-origin", "none")
+        return self.headers.get("X-ERP-Request", "") == "1"
 
     # ---- helpers para el nucleo y para los modulos ----
     def db(self):
@@ -1420,19 +1428,23 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
         return token
 
-    _login_fails = {}
-    _login_lock = threading.Lock()
-
     def _login_blocked(self, key):
-        now = time.time()
-        with self._login_lock:
-            hits = [t for t in self._login_fails.get(key, []) if now - t < 600]
-            self._login_fails[key] = hits
-            return len(hits) >= 10
+        conn = get_db()
+        try:
+            conn.execute("DELETE FROM login_attempts WHERE ts<?", (time.time() - 600,))
+            conn.commit()
+            n = conn.execute("SELECT COUNT(*) c FROM login_attempts WHERE key=?", (key,)).fetchone()["c"]
+            return n >= 10
+        finally:
+            conn.close()
 
     def _login_fail(self, key):
-        with self._login_lock:
-            self._login_fails.setdefault(key, []).append(time.time())
+        conn = get_db()
+        try:
+            conn.execute("INSERT INTO login_attempts (key, ts) VALUES (?,?)", (key, time.time()))
+            conn.commit()
+        finally:
+            conn.close()
 
     # ---- despacho a modulos ----
     def _dispatch_module(self, method, path, query):
@@ -1565,7 +1577,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guarded(self, fn, mutating=False):
         _LOCAL.company_id = None  # cada peticion empieza sin empresa; la fija la sesion
-        if mutating and not self._origin_ok():
+        if mutating and not self._mutation_ok():
             return self.json({"error": "origen no permitido"}, 403)
         if mutating and _strip_prefix(urlparse(self.path).path) not in self._MUTATION_EXEMPT:
             _u = self.session_user()
@@ -2080,6 +2092,13 @@ class Handler(BaseHTTPRequestHandler):
                 _block = _access_block(conn, _eff)
                 if _block:
                     return self.json({"error": _block}, 403)
+                try:
+                    _iters = int(str(row["pw"]).split("$")[1])
+                except Exception:
+                    _iters = PBKDF2_ITER
+                if _iters < PBKDF2_ITER:
+                    conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(password), row["id"]))
+                    conn.commit()
                 token = self._new_session(row["id"], _eff["company_id"])
                 _audit(conn, public_user(row), "auth.login", row["id"], {}, ip=(self.client_address[0] if self.client_address else ""))
                 conn.commit()

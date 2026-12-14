@@ -54,7 +54,7 @@ async function api(path, opts) {
   try {
     const res = await fetch(path, {
       method: opts.method || "GET",
-      headers: opts.body !== undefined ? {"Content-Type": "application/json"} : undefined,
+      headers: Object.assign({"X-ERP-Request": "1"}, opts.body !== undefined ? {"Content-Type": "application/json"} : {}),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
     });
