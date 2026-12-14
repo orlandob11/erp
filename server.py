@@ -93,13 +93,27 @@ def _create_core_schema(conn):
         company_id TEXT NOT NULL DEFAULT '', is_super INTEGER NOT NULL DEFAULT 0)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
-        created_at TEXT NOT NULL, expires_at REAL NOT NULL)""")
+        company_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, expires_at REAL NOT NULL)""")
+    _scols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
+    if "company_id" not in _scols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
+    conn.execute("""CREATE TABLE IF NOT EXISTS memberships (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+        role TEXT NOT NULL DEFAULT 'member', active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL, UNIQUE(user_id, company_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_memberships_company ON memberships(company_id)")
     # Migracion de bases viejas (una sola empresa): columnas nuevas si faltan
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
     if "company_id" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN company_id TEXT NOT NULL DEFAULT ''")
     if "is_super" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN is_super INTEGER NOT NULL DEFAULT 0")
+    # Backfill Fase 2: membresia desde la empresa/rol actuales de cada usuario (idempotente)
+    for _u in conn.execute("SELECT id, company_id, role, created_at FROM users WHERE company_id<>''").fetchall():
+        conn.execute("INSERT OR IGNORE INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                     (new_id("mb_"), _u["id"], _u["company_id"], _u["role"] or "member", _u["created_at"] or now_iso()))
     # Plataforma SaaS (panel /super/): planes, suscripciones y eventos de la landing
     conn.execute("""CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
@@ -117,6 +131,11 @@ def _create_core_schema(conn):
         company_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
         meta TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS audit_events (
+        id TEXT PRIMARY KEY, company_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '{}', ip TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_company_created ON audit_events(company_id, created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_subs_company ON subscriptions(company_id)")
     _ts = now_iso()
     for pid, pname, pslug, price, maxu, desc in [
@@ -126,8 +145,9 @@ def _create_core_schema(conn):
     ]:
         conn.execute("INSERT OR IGNORE INTO plans (id,name,slug,price_cents,currency,max_users,description,active,created_at) VALUES (?,?,?,?,'RD$',?,?,1,?)",
                      (pid, pname, pslug, price, maxu, desc, _ts))
-    # Empresas existentes sin suscripcion (legado): plan Empresa activo, sin vencimiento
-    for crow in conn.execute("SELECT id FROM companies").fetchall():
+    # Solo la empresa legado migrada (slug default) sin suscripcion: plan Empresa activo, sin vencimiento.
+    # Las demas nacen siempre con suscripcion (setup / create_company); sin ella quedan bloqueadas.
+    for crow in conn.execute("SELECT id FROM companies WHERE slug='default'").fetchall():
         if not conn.execute("SELECT 1 FROM subscriptions WHERE company_id=? LIMIT 1", (crow["id"],)).fetchone():
             conn.execute("INSERT INTO subscriptions (id,company_id,plan_id,status,trial_end,period_end,created_at,updated_at) VALUES (?,?,?,'active','','',?,?)",
                          (new_id("sb_"), crow["id"], "pl_empresa", _ts, _ts))
@@ -166,6 +186,64 @@ def tenant_path(cid):
     return os.path.join(TENANTS_DIR, cid + ".db")
 
 
+TENANT_SCHEMA_VERSION = 1
+
+
+def _schema_version(conn, scope):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_versions'").fetchone():
+        return 0
+    row = conn.execute("SELECT MAX(version) v FROM schema_versions WHERE scope=?", (scope,)).fetchone()
+    return (row["v"] or 0) if row else 0
+
+
+def _record_schema_version(conn, scope, version):
+    conn.execute("INSERT OR IGNORE INTO schema_versions (scope, version, applied_at) VALUES (?,?,?)",
+                 (scope, version, now_iso()))
+
+
+def _init_tenant(conn, cid):
+    """Inicializa la BD del tenant SOLO si todo el esquema queda aplicado.
+
+    Versiones en schema_versions (scope 'core' y por modulo): cada paso se
+    registra al terminar. Si algo falla, la excepcion sale (el tenant NO se
+    marca listo y el siguiente intento reintenta los pasos faltantes)."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS schema_versions (
+        scope TEXT NOT NULL, version INTEGER NOT NULL, applied_at TEXT NOT NULL,
+        PRIMARY KEY(scope, version))""")
+    conn.commit()
+    if _schema_version(conn, "core") < 1:
+        _create_tenant_schema(conn)
+        _record_schema_version(conn, "core", 1)
+        conn.commit()
+    _ts = now_iso()
+    for m in REGISTRY.values():
+        conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
+            VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at""",
+                     (m["id"], m.get("version", ""), 1, _ts, _ts))
+    conn.commit()
+    for m in REGISTRY.values():
+        steps = {}
+        if callable(m.get("init_db")):
+            steps[1] = m["init_db"]
+        for v, fn in (m.get("migrations") or {}).items():
+            steps[int(v)] = fn
+        if not steps:
+            continue
+        cur = _schema_version(conn, m["id"])
+        for v in sorted(steps):
+            if v <= cur:
+                continue
+            try:
+                steps[v](conn)
+            except Exception as e:
+                conn.rollback()
+                print("ERP: esquema del modulo %s fallo en tenant %s (v%d): %s" % (m["id"], cid, v, e), flush=True)
+                raise RuntimeError("tenant %s no listo: el modulo '%s' fallo al inicializar (v%d): %s" % (cid, m["id"], v, e)) from e
+            _record_schema_version(conn, m["id"], v)
+            conn.commit()
+            cur = v
+
+
 def tenant_db(cid=None):
     cid = cid or getattr(_LOCAL, "company_id", None)
     if not cid or not re.match(r"^[A-Za-z0-9_-]+$", str(cid)):
@@ -178,23 +256,14 @@ def tenant_db(cid=None):
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     if path not in _TENANT_READY:
-        with _TENANT_LOCK:
-            if path not in _TENANT_READY:
-                _create_tenant_schema(conn)
-                _ts = now_iso()
-                for m in REGISTRY.values():
-                    conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
-                        VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at""",
-                                 (m["id"], m.get("version", ""), 1, _ts, _ts))
-                conn.commit()
-                for m in REGISTRY.values():
-                    fn = m.get("init_db")
-                    if callable(fn):
-                        try:
-                            fn(conn)
-                        except Exception as e:
-                            print("ERP: init_db del modulo %s fallo en tenant %s: %s" % (m["id"], cid, e), flush=True)
-                _TENANT_READY.add(path)
+        try:
+            with _TENANT_LOCK:
+                if path not in _TENANT_READY:
+                    _init_tenant(conn, cid)
+                    _TENANT_READY.add(path)
+        except Exception:
+            conn.close()
+            raise
     return conn
 
 
@@ -242,6 +311,15 @@ def _record_event(conn, kind, path="", referrer="", ip="", company_id="", user_i
                   clean_str(company_id, 40), clean_str(user_id, 40), clean_str(meta, 200), now_iso()))
 
 
+def _audit(conn, user, action, resource="", detail=None, ip="", company_id=None):
+    """Registra un evento de auditoria en la central (sin datos sensibles)."""
+    u = user or {}
+    conn.execute("INSERT INTO audit_events (id,company_id,user_id,actor,action,resource,detail,ip,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (new_id("au_"), company_id if company_id is not None else (u.get("company_id") or ""),
+                  u.get("id") or "", u.get("username") or "", action, clean_str(resource, 120),
+                  json.dumps(detail or {}, ensure_ascii=False)[:500], clean_str(ip, 45), now_iso()))
+
+
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
     """Inserta una suscripcion (la mas reciente manda). No hace commit."""
     ts = now_iso()
@@ -260,33 +338,84 @@ def _latest_subscription(conn, cid):
         WHERE s.company_id=? ORDER BY s.rowid DESC LIMIT 1""", (cid,)).fetchone()
 
 
-def _access_block(conn, urow):
-    """'' si el usuario puede operar; mensaje (403) si su empresa/suscripcion no."""
+READONLY_GRACE_DAYS = 7  # dias de solo lectura tras vencer trial/periodo antes del bloqueo
+
+
+def _subscription_access(conn, urow):
+    """Modo de acceso segun empresa+suscripcion: ("full"|"readonly"|"blocked", mensaje).
+    Fail-closed: sin empresa o sin suscripcion se bloquea (el super-admin nunca)."""
     keys = urow.keys() if hasattr(urow, "keys") else []
     if "is_super" in keys and urow["is_super"]:
-        return ""
+        return "full", ""
     cid = urow["company_id"] if "company_id" in keys else ""
     if not cid:
-        return ""
+        return "blocked", "tu usuario no pertenece a ninguna empresa; contacta al administrador de la plataforma"
     crow = conn.execute("SELECT active FROM companies WHERE id=?", (cid,)).fetchone()
     if crow and not crow["active"]:
-        return "esta empresa esta desactivada; contacta al administrador de la plataforma"
+        return "blocked", "esta empresa esta desactivada; contacta al administrador de la plataforma"
     sub = _latest_subscription(conn, cid)
     if not sub:
-        return ""  # sin suscripcion registrada no se bloquea (fail-open legado)
+        return "blocked", "esta empresa no tiene una suscripcion activa; contacta al administrador de la plataforma"
     st, now = sub["status"], now_iso()
-    if st == "trial" and sub["trial_end"] and now > sub["trial_end"]:
-        return "el periodo de prueba de esta empresa vencio; contacta al administrador de la plataforma para renovarlo"
-    if st == "active" and sub["period_end"] and now > sub["period_end"]:
-        return "la suscripcion de esta empresa vencio; contacta al administrador de la plataforma para renovarla"
+    if st in ("trial", "active"):
+        end = sub["trial_end"] if st == "trial" else sub["period_end"]
+        if not end or now <= end:
+            return "full", ""
+        if now <= _iso_add_days(end, READONLY_GRACE_DAYS):
+            que = "el periodo de prueba" if st == "trial" else "la suscripcion"
+            return "readonly", ("%s de esta empresa vencio: esta en solo lectura por %d dias. Renuevala en el panel de la plataforma para volver a operar." % (que.capitalize(), READONLY_GRACE_DAYS))
+        que = "el periodo de prueba" if st == "trial" else "la suscripcion"
+        return "blocked", ("%s de esta empresa vencio; contacta al administrador de la plataforma para renovarlo" % que)
     if st == "past_due":
-        return "la suscripcion de esta empresa tiene un pago pendiente; contacta al administrador de la plataforma"
+        end = sub["period_end"] or sub["updated_at"]
+        if end and now > _iso_add_days(end, READONLY_GRACE_DAYS):
+            return "blocked", "la suscripcion de esta empresa tiene un pago pendiente vencido; contacta al administrador de la plataforma"
+        return "readonly", "la suscripcion de esta empresa tiene un pago pendiente: esta en solo lectura. Regulariza el pago en el panel de la plataforma."
     if st in ("canceled", "expired"):
-        return "la suscripcion de esta empresa esta cancelada; contacta al administrador de la plataforma"
-    return ""
+        return "blocked", "la suscripcion de esta empresa esta cancelada; contacta al administrador de la plataforma"
+    return "full", ""
+
+
+def _access_block(conn, urow):
+    """Mensaje si el acceso esta bloqueado (login/sesion); '' si entra (full o readonly)."""
+    mode, msg = _subscription_access(conn, urow)
+    return msg if mode == "blocked" else ""
+
+
+def _readonly_block(conn, urow):
+    """Mensaje si el usuario esta en solo lectura y no puede mutar."""
+    mode, msg = _subscription_access(conn, urow)
+    return msg if mode == "readonly" else ""
 
 
 SUB_STATUSES = ("trial", "active", "past_due", "canceled", "expired")
+
+
+def _memberships_of(conn, user_id):
+    return conn.execute("""SELECT m.*, co.name AS company_name FROM memberships m
+        LEFT JOIN companies co ON co.id=m.company_id WHERE m.user_id=? ORDER BY m.created_at, m.rowid""",
+                        (user_id,)).fetchall()
+
+
+def _active_membership(conn, user_id, cid):
+    if not cid:
+        return None
+    return conn.execute("SELECT * FROM memberships WHERE user_id=? AND company_id=? AND active=1", (user_id, cid)).fetchone()
+
+
+def _first_active_membership(conn, user_id):
+    return conn.execute("SELECT * FROM memberships WHERE user_id=? AND active=1 ORDER BY created_at, rowid LIMIT 1", (user_id,)).fetchone()
+
+
+def _default_company_id(conn, urow):
+    """Empresa por defecto de un usuario: su company_id legado si tiene membresia activa, o la primera activa."""
+    keys = urow.keys() if hasattr(urow, "keys") else []
+    uid = urow["id"] if "id" in keys else ""
+    legacy = urow["company_id"] if "company_id" in keys else ""
+    if legacy and _active_membership(conn, uid, legacy):
+        return legacy
+    first = _first_active_membership(conn, uid)
+    return first["company_id"] if first else (legacy or "")
 
 
 def _plan_public(row):
@@ -481,6 +610,12 @@ def set_setting(conn, key, value):
     conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
 
 
+def _token_hash(raw):
+    """Hash SHA-256 del token de sesion tal como se guarda en la BD
+    (la cookie lleva el token crudo; la BD solo guarda el hash)."""
+    return hashlib.sha256(str(raw or "").encode("utf-8")).hexdigest()
+
+
 def hash_pw(password):
     salt = secrets.token_bytes(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITER)
@@ -504,7 +639,12 @@ def public_user(row):
             "is_super": bool(row["is_super"]) if "is_super" in keys else False}
 
 
-USERNAME_RE = re.compile(r"^[a-z0-9_.\-]{3,30}$")
+USERNAME_RE = re.compile(r"^[a-z0-9_.\-]{3,30}$")  # legado: ya no se usa para login (correos)
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,80}\.[^@\s]{2,}$")
+
+
+def _clean_email(v):
+    return clean_str(v, 120).lower()
 
 
 class Ctx:
@@ -621,6 +761,12 @@ def discover_modules(conn):
             reg = mod.register(Ctx()) or {}
             if callable(reg.get("init_db")):
                 entry_rec["init_db"] = reg["init_db"]  # se ejecuta por tenant en tenant_db()
+            try:
+                entry_rec["schema_version"] = max(1, int(reg.get("schema_version") or 1))
+            except (TypeError, ValueError):
+                entry_rec["schema_version"] = 1
+            entry_rec["migrations"] = {int(k): v for k, v in (reg.get("migrations") or {}).items()
+                                       if isinstance(k, (int, str)) and str(k).isdigit() and callable(v)}
             for method, pattern, func in reg.get("routes") or []:
                 entry_rec["routes"].append((str(method).upper(), re.compile(pattern), func))
             if callable(reg.get("dashboard")):
@@ -1088,11 +1234,14 @@ class Handler(BaseHTTPRequestHandler):
             self.session_user()
         return tenant_db()
 
-    def _visible_user(self, admin, row):
-        """Un admin de empresa solo toca usuarios de SU empresa; el super, todos."""
+    def _visible_user(self, admin, row, conn=None):
+        """Un admin solo toca usuarios con membresia en SU empresa activa; el super, todos."""
         if admin.get("is_super"):
             return True
-        return (row["company_id"] or "") == (admin.get("company_id") or "")
+        acid = admin.get("company_id") or ""
+        if not acid or conn is None:
+            return (row["company_id"] or "") == acid
+        return conn.execute("SELECT 1 FROM memberships WHERE user_id=? AND company_id=? LIMIT 1", (row["id"], acid)).fetchone() is not None
 
     def json(self, obj, status=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -1172,10 +1321,17 @@ class Handler(BaseHTTPRequestHandler):
         conn = get_db()
         try:
             conn.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
-            srow = conn.execute("SELECT user_id FROM sessions WHERE token=?", (token,)).fetchone()
+            thash = _token_hash(token)
+            srow = conn.execute("SELECT * FROM sessions WHERE token=?", (thash,)).fetchone()
+            if not srow:
+                # Legado: tokens guardados en claro antes de este cambio; se migran al vuelo
+                srow = conn.execute("SELECT * FROM sessions WHERE token=?", (token,)).fetchone()
+                if srow:
+                    conn.execute("UPDATE sessions SET token=? WHERE token=?", (thash, token))
             if not srow:
                 conn.commit()
                 return None
+            token = thash
             urow = conn.execute("SELECT * FROM users WHERE id=?", (srow["user_id"],)).fetchone()
             if not urow or not urow["active"]:
                 conn.commit()
@@ -1184,8 +1340,21 @@ class Handler(BaseHTTPRequestHandler):
                          (time.time() + SESSION_DAYS * 86400, token))
             conn.commit()
             user = public_user(urow)
+            memberships = _memberships_of(conn, urow["id"])
+            user["memberships"] = [{"company_id": mm["company_id"], "name": mm["company_name"] or "",
+                                    "role": mm["role"], "active": bool(mm["active"])} for mm in memberships]
+            sess_cid = srow["company_id"] if "company_id" in srow.keys() else ""
+            memb = _active_membership(conn, urow["id"], sess_cid) or _active_membership(conn, urow["id"], user.get("company_id") or "")
+            if memb is None:
+                memb = memberships[0] if memberships and memberships[0]["active"] else _first_active_membership(conn, urow["id"])
+            if memb is None and not user.get("is_super"):
+                conn.commit()
+                return None  # sin membresia activa: la sesion no vale (fail-closed)
+            if memb is not None:
+                user["company_id"] = memb["company_id"]
+                user["role"] = memb["role"]
             cid = user.get("company_id") or ""
-            if _access_block(conn, urow):
+            if _access_block(conn, user):
                 conn.commit()
                 return None
             _LOCAL.company_id = cid or None
@@ -1224,12 +1393,28 @@ class Handler(BaseHTTPRequestHandler):
     def _require_admin(self):
         return self.require_admin()
 
-    def _new_session(self, user_id):
+    def audit(self, action, resource="", detail=None, company_id=None):
+        """Audita una accion sensible sin tumbar nunca la peticion."""
+        try:
+            user = self.session_user()
+            if not user:
+                return
+            conn = get_db()
+            try:
+                _audit(conn, user, action, resource, detail,
+                       ip=self.client_address[0] if self.client_address else "", company_id=company_id)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    def _new_session(self, user_id, company_id=""):
         token = secrets.token_hex(32)
         conn = get_db()
         try:
-            conn.execute("INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)",
-                         (token, user_id, now_iso(), time.time() + SESSION_DAYS * 86400))
+            conn.execute("INSERT INTO sessions (token, user_id, company_id, created_at, expires_at) VALUES (?,?,?,?,?)",
+                         (_token_hash(token), user_id, company_id or "", now_iso(), time.time() + SESSION_DAYS * 86400))
             conn.commit()
         finally:
             conn.close()
@@ -1375,10 +1560,23 @@ class Handler(BaseHTTPRequestHandler):
         self._serve_static_file(os.path.join(m["app_dir"], fname))
 
     # ---------- envoltorios: anti-crash + chequeo de Origin en mutaciones ----------
+    _MUTATION_EXEMPT = ("/api/logout", "/api/login", "/api/setup", "/api/track",
+                       "/api/change-password", "/api/ai/chat", "/api/ai/cancel")
+
     def _guarded(self, fn, mutating=False):
         _LOCAL.company_id = None  # cada peticion empieza sin empresa; la fija la sesion
         if mutating and not self._origin_ok():
             return self.json({"error": "origen no permitido"}, 403)
+        if mutating and _strip_prefix(urlparse(self.path).path) not in self._MUTATION_EXEMPT:
+            _u = self.session_user()
+            if _u:
+                _c = get_db()
+                try:
+                    _ro = _readonly_block(_c, _u)
+                finally:
+                    _c.close()
+                if _ro:
+                    return self.json({"error": _ro}, 403)
         try:
             fn()
         except (BrokenPipeError, ConnectionResetError):
@@ -1450,16 +1648,21 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self.json({"error": "no autenticado"}, 401)
                 return
+            _cdb = get_db()
+            try:
+                _mode, _amsg = _subscription_access(_cdb, user)
+            finally:
+                _cdb.close()
             if user.get("company_id"):
                 conn = self.tenant_conn(user)
                 try:
                     self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
-                               "company": get_setting(conn, "company", ""),
+                               "company": get_setting(conn, "company", ""), "access_mode": _mode, "access_message": _amsg,
                                "logo_url": APP_PREFIX + "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
                 finally:
                     conn.close()
             else:
-                self.json({"user": user, "currency": "RD$", "company": "", "logo_url": ""})
+                self.json({"user": user, "currency": "RD$", "company": "", "access_mode": _mode, "access_message": _amsg, "logo_url": ""})
             return
         if path == "/api/settings":
             if not self.require_auth():
@@ -1643,6 +1846,29 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+        if path == "/api/super/audit":
+            if not self.require_super():
+                return
+            conn = get_db()
+            try:
+                try:
+                    lim = max(1, min(200, int((q.get("limit") or ["50"])[0])))
+                except (TypeError, ValueError):
+                    lim = 50
+                fcompany = clean_str((q.get("company_id") or [""])[0], 40)
+                sql = """SELECT a.*, co.name AS company_name FROM audit_events a
+                         LEFT JOIN companies co ON co.id=a.company_id WHERE 1=1"""
+                args = []
+                if fcompany:
+                    sql += " AND a.company_id=?"
+                    args.append(fcompany)
+                rows = conn.execute(sql + " ORDER BY a.rowid DESC LIMIT ?", args + [lim]).fetchall()
+                self.json({"events": [{"id": r["id"], "company_id": r["company_id"], "company_name": r["company_name"] or "",
+                                        "actor": r["actor"], "action": r["action"], "resource": r["resource"],
+                                        "detail": r["detail"], "ip": r["ip"], "created_at": r["created_at"]} for r in rows]})
+            finally:
+                conn.close()
+            return
         if path == "/api/companies":
             if not self.require_super():
                 return
@@ -1661,10 +1887,24 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if admin.get("is_super"):
                     rows = conn.execute("SELECT * FROM users ORDER BY created_at, username").fetchall()
+                    out = []
+                    for r in rows:
+                        u = public_user(r)
+                        u["memberships"] = [{"company_id": mm["company_id"], "role": mm["role"], "active": bool(mm["active"])} for mm in _memberships_of(conn, r["id"])]
+                        out.append(u)
                 else:
-                    rows = conn.execute("SELECT * FROM users WHERE company_id=? ORDER BY created_at, username",
-                                        (admin.get("company_id") or "",)).fetchall()
-                self.json({"users": [public_user(r) for r in rows]})
+                    acid = admin.get("company_id") or ""
+                    rows = conn.execute("""SELECT u.*, m.role AS m_role, m.active AS m_active FROM users u
+                        JOIN memberships m ON m.user_id=u.id AND m.company_id=?
+                        ORDER BY u.created_at, u.username""", (acid,)).fetchall()
+                    out = []
+                    for r in rows:
+                        u = public_user(r)
+                        u["role"] = r["m_role"]
+                        u["active"] = bool(r["m_active"])
+                        u["memberships"] = [{"company_id": mm["company_id"], "role": mm["role"], "active": bool(mm["active"])} for mm in _memberships_of(conn, r["id"])]
+                        out.append(u)
+                self.json({"users": out})
             finally:
                 conn.close()
             return
@@ -1733,6 +1973,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("INSERT INTO plans (id,name,slug,price_cents,currency,max_users,description,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
                              (pid, pname, pslug, cents, clean_str(data.get("currency"), 8) or "RD$", maxu, clean_str(data.get("description"), 200), now_iso()))
                 conn.commit()
+                self.audit("plans.create", pid, {"slug": pslug, "price_cents": cents, "max_users": maxu})
                 self.json({"plan": _plan_public(conn.execute("SELECT * FROM plans WHERE id=?", (pid,)).fetchone())}, 201)
             finally:
                 conn.close()
@@ -1761,6 +2002,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "dias invalidos"}, 400)
                 sid = _create_subscription(conn, cid, plan_id, status, trial_days=td, period_days=pd_)
                 conn.commit()
+                self.audit("subscriptions.create", sid, {"plan_id": plan_id, "status": status}, company_id=cid)
                 row = conn.execute("""SELECT s.*, p.name AS plan_name FROM subscriptions s
                     LEFT JOIN plans p ON p.id=s.plan_id WHERE s.id=?""", (sid,)).fetchone()
                 d = _subscription_public(row)
@@ -1774,10 +2016,10 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             name = clean_str(data.get("name"), 80)
-            username = clean_str(data.get("username"), 30).lower()
+            username = _clean_email(data.get("email") or data.get("username"))
             password = str(data.get("password") or "")
-            if not name or not USERNAME_RE.match(username) or len(password) < 8:
-                return self.json({"error": "datos invalidos: nombre, usuario (min. 3) y clave (min. 8)"}, 400)
+            if not name or not EMAIL_RE.match(username) or len(password) < 8:
+                return self.json({"error": "datos invalidos: nombre, correo electronico valido y clave (min. 8)"}, 400)
             company = clean_str(data.get("company"), 80)
             conn = get_db()
             try:
@@ -1793,6 +2035,8 @@ class Handler(BaseHTTPRequestHandler):
                 uid = new_id("u_")
                 conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,1)",
                              (uid, name, username, hash_pw(password), "admin", ts, cid))
+                conn.execute("INSERT INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                             (new_id("mb_"), uid, cid, "admin", ts))
                 conn.commit()
                 tconn = tenant_db(cid)
                 try:
@@ -1806,8 +2050,10 @@ class Handler(BaseHTTPRequestHandler):
                     _create_subscription(conn, cid, _pro["id"], "trial", trial_days=14)
                     _record_event(conn, "company_created", meta=company, company_id=cid)
                     conn.commit()
-                token = self._new_session(uid)
+                token = self._new_session(uid, cid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+                _audit(conn, public_user(row), "auth.setup", cid, {"company": company}, ip=(self.client_address[0] if self.client_address else ""), company_id=cid)
+                conn.commit()
                 self.json({"user": public_user(row), "company": company}, 201, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
                 conn.close()
@@ -1816,7 +2062,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
-            username = clean_str(data.get("username"), 30).lower()
+            username = _clean_email(data.get("email") or data.get("username"))
             password = str(data.get("password") or "")
             key = (self.client_address[0] if self.client_address else "?") + "|" + username
             if self._login_blocked(key):
@@ -1826,21 +2072,50 @@ class Handler(BaseHTTPRequestHandler):
                 row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
                 if not row or not row["active"] or not check_pw(password, row["pw"]):
                     self._login_fail(key)
-                    return self.json({"error": "usuario o clave incorrectos"}, 401)
-                _block = _access_block(conn, row)
+                    _audit(conn, {"username": username}, "auth.login_failed", username, {}, ip=(self.client_address[0] if self.client_address else ""))
+                    conn.commit()
+                    return self.json({"error": "correo o clave incorrectos"}, 401)
+                _eff = public_user(row)
+                _eff["company_id"] = _default_company_id(conn, row)
+                _block = _access_block(conn, _eff)
                 if _block:
                     return self.json({"error": _block}, 403)
-                token = self._new_session(row["id"])
+                token = self._new_session(row["id"], _eff["company_id"])
+                _audit(conn, public_user(row), "auth.login", row["id"], {}, ip=(self.client_address[0] if self.client_address else ""))
+                conn.commit()
                 self.json({"user": public_user(row)}, 200, self._session_cookie(token, SESSION_DAYS * 86400))
             finally:
                 conn.close()
             return
+        if path == "/api/switch-company":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            cid = clean_str(data.get("company_id"), 40)
+            conn = get_db()
+            try:
+                memb = _active_membership(conn, user["id"], cid)
+                if not memb:
+                    return self.json({"error": "no tienes acceso a esa empresa"}, 403)
+                token = self._cookies().get("session", "")
+                conn.execute("UPDATE sessions SET company_id=? WHERE token=? OR token=?", (cid, _token_hash(token), token))
+                conn.commit()
+            finally:
+                conn.close()
+            _LOCAL.company_id = cid
+            self.audit("companies.switch", cid, {"role": memb["role"]}, company_id=cid)
+            self.json({"ok": True, "company_id": cid})
+            return
         if path == "/api/logout":
+            self.audit("auth.logout")
             token = self._cookies().get("session", "")
             if token:
                 conn = get_db()
                 try:
-                    conn.execute("DELETE FROM sessions WHERE token=?", (token,))
+                    conn.execute("DELETE FROM sessions WHERE token=? OR token=?", (_token_hash(token), token))
                     conn.commit()
                 finally:
                     conn.close()
@@ -1863,8 +2138,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "clave actual incorrecta"}, 400)
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(new_pw), user["id"]))
                 token = self._cookies().get("session", "")
-                conn.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user["id"], token))
+                conn.execute("DELETE FROM sessions WHERE user_id=? AND token NOT IN (?,?)", (user["id"], _token_hash(token), token))
                 conn.commit()
+                self.audit("auth.password_change", user["id"])
                 self.json({"ok": True})
             finally:
                 conn.close()
@@ -1882,6 +2158,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "company" in data:
                     set_setting(conn, "company", clean_str(data.get("company"), 80))
                 conn.commit()
+                self.audit("settings.update", "", {"keys": sorted(data.keys())})
                 self.json({"ok": True})
             finally:
                 conn.close()
@@ -1912,6 +2189,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     tconn.close()
                 crow = conn.execute("SELECT * FROM companies WHERE id=?", (cid,)).fetchone()
+                self.audit("companies.create", cid, {"name": cname, "slug": crow["slug"]}, company_id=cid)
                 self.json({"company": _company_public(conn, crow)}, 201)
             finally:
                 conn.close()
@@ -1924,11 +2202,11 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
             name = clean_str(data.get("name"), 80)
-            username = clean_str(data.get("username"), 30).lower()
+            email = _clean_email(data.get("email") or data.get("username"))
             password = str(data.get("password") or "")
             role = data.get("role") if data.get("role") in ("admin", "member") else "member"
-            if not name or not USERNAME_RE.match(username) or len(password) < 8:
-                return self.json({"error": "datos invalidos"}, 400)
+            if not EMAIL_RE.match(email):
+                return self.json({"error": "correo electronico invalido"}, 400)
             conn = get_db()
             try:
                 cid = admin.get("company_id") or ""
@@ -1940,15 +2218,32 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "indica la empresa del usuario"}, 400)
                 _sub = _latest_subscription(conn, cid)
                 if _sub and _sub["plan_max_users"]:
-                    _nact = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND active=1", (cid,)).fetchone()["c"]
+                    _nact = conn.execute("""SELECT COUNT(*) c FROM memberships m JOIN users u ON u.id=m.user_id
+                        WHERE m.company_id=? AND m.active=1 AND u.active=1""", (cid,)).fetchone()["c"]
                     if _nact >= _sub["plan_max_users"]:
                         return self.json({"error": "el plan %s permite hasta %d usuarios activos; sube de plan en el panel de la plataforma" % (_sub["plan_name"] or "", _sub["plan_max_users"])}, 400)
-                if conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
-                    return self.json({"error": "ese usuario ya existe"}, 400)
+                existing = conn.execute("SELECT * FROM users WHERE username=?", (email,)).fetchone()
+                ts = now_iso()
+                if existing:
+                    # Identidad global existente: se le agrega membresia en esta empresa (sin tocar su clave)
+                    if conn.execute("SELECT 1 FROM memberships WHERE user_id=? AND company_id=?", (existing["id"], cid)).fetchone():
+                        return self.json({"error": "ese correo ya pertenece a esta empresa"}, 400)
+                    conn.execute("INSERT INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                                 (new_id("mb_"), existing["id"], cid, role, ts))
+                    conn.commit()
+                    self.audit("users.membership_add", existing["id"], {"username": email, "role": role}, company_id=cid)
+                    u = public_user(existing)
+                    u["memberships"] = [{"company_id": mm["company_id"], "role": mm["role"], "active": bool(mm["active"])} for mm in _memberships_of(conn, existing["id"])]
+                    return self.json({"user": u}, 201)
+                if not name or len(password) < 8:
+                    return self.json({"error": "datos invalidos: nombre y clave (min. 8) para usuarios nuevos"}, 400)
                 uid = new_id("u_")
                 conn.execute("INSERT INTO users (id,name,username,pw,role,active,created_at,company_id,is_super) VALUES (?,?,?,?,?,1,?,?,0)",
-                             (uid, name, username, hash_pw(password), role, now_iso(), cid))
+                             (uid, name, email, hash_pw(password), role, ts, cid))
+                conn.execute("INSERT INTO memberships (id,user_id,company_id,role,active,created_at) VALUES (?,?,?,?,1,?)",
+                             (new_id("mb_"), uid, cid, role, ts))
                 conn.commit()
+                self.audit("users.create", uid, {"username": email, "role": role}, company_id=cid)
                 row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 self.json({"user": public_user(row)}, 201)
             finally:
@@ -1968,11 +2263,12 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 target = conn.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
-                if not target or not self._visible_user(admin, target):
+                if not target or not self._visible_user(admin, target, conn):
                     return self.json({"error": "usuario no encontrado"}, 404)
                 conn.execute("UPDATE users SET pw=? WHERE id=?", (hash_pw(pw), m.group(1)))
                 conn.execute("DELETE FROM sessions WHERE user_id=?", (m.group(1),))
                 conn.commit()
+                self.audit("users.password_reset", m.group(1), {"company_id": target["company_id"]}, company_id=target["company_id"])
                 self.json({"ok": True})
             finally:
                 conn.close()
@@ -1992,6 +2288,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE installed_modules SET enabled=?, updated_at=? WHERE id=?",
                              (1 if data["enabled"] else 0, now_iso(), mid))
                 conn.commit()
+                self.audit("modules.toggle", mid, {"enabled": bool(data["enabled"])})
                 row = REGISTRY[mid]
                 self.json({"module": module_public(row, conn)})
             finally:
@@ -2028,6 +2325,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
+            self.audit("company.logo_upload")
             self.json({"ok": True, "logo_url": APP_PREFIX + "/api/company-logo"})
             return
 
@@ -2089,6 +2387,7 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("model") is not None:
                     set_setting(conn, "ai_model_" + use_prov, clean_str(data.get("model"), 80))
                 conn.commit()
+                self.audit("ai.settings_update", use_prov, {"provider": use_prov, "enabled": bool(data.get("enabled")) if "enabled" in data else None})
                 self.json(_ai_public_status(conn))
             finally:
                 conn.close()
@@ -2150,6 +2449,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self.json({"error": "la accion fallo: %s" % str(e)[:300]}, 500)
                 print("ERP-IA: accion confirmada %s ejecutada por %s" % (tool["name"], user["username"]), flush=True)
+                self.audit("ai.confirm", tool["name"], {"tool": tool["name"], "label": tool["label"], "args_keys": sorted((args or {}).keys())})
                 self.json({"ok": True, "tool": tool["name"], "label": tool["label"], "result": result})
             finally:
                 conn.close()
@@ -2200,6 +2500,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE plans SET name=?, price_cents=?, max_users=?, description=?, active=? WHERE id=?",
                              (name, cents, maxu, clean_str(data.get("description", prow["description"]), 200), active, prow["id"]))
                 conn.commit()
+                self.audit("plans.update", prow["id"], {"price_cents": cents, "max_users": maxu, "active": bool(active)})
                 self.json({"plan": _plan_public(conn.execute("SELECT * FROM plans WHERE id=?", (prow["id"],)).fetchone())})
             finally:
                 conn.close()
@@ -2236,6 +2537,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE subscriptions SET status=?, plan_id=?, trial_end=?, period_end=?, updated_at=? WHERE id=?",
                              (status, plan_id, trial_end, period_end, now_iso(), srow["id"]))
                 conn.commit()
+                self.audit("subscriptions.update", srow["id"], {"status": status, "plan_id": plan_id, "extend_days": data.get("extend_days")}, company_id=srow["company_id"])
                 row = conn.execute("""SELECT s.*, p.name AS plan_name FROM subscriptions s
                     LEFT JOIN plans p ON p.id=s.plan_id WHERE s.id=?""", (srow["id"],)).fetchone()
                 self.json({"subscription": _subscription_public(row)})
@@ -2259,6 +2561,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not active:
                     conn.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id=?)", (crow["id"],))
                 conn.commit()
+                self.audit("companies.update", crow["id"], {"active": bool(active)}, company_id=crow["id"])
                 r2 = conn.execute("SELECT * FROM companies WHERE id=?", (crow["id"],)).fetchone()
                 self.json({"company": _company_public(conn, r2)})
             finally:
@@ -2275,22 +2578,32 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_db()
             try:
                 row = conn.execute("SELECT * FROM users WHERE id=?", (m.group(1),)).fetchone()
-                if not row or not self._visible_user(admin, row):
+                if not row or not self._visible_user(admin, row, conn):
                     return self.json({"error": "usuario no encontrado"}, 404)
-                role = data.get("role", row["role"]) if data.get("role") in ("admin", "member") else row["role"]
-                active = int(bool(data.get("active", row["active"])))
-                if row["id"] == admin["id"] and not active:
-                    return self.json({"error": "no puedes desactivar tu propia cuenta"}, 400)
-                if row["role"] == "admin" and row["active"] and (not active or role != "admin"):
-                    otros = conn.execute("SELECT COUNT(*) c FROM users WHERE company_id=? AND role='admin' AND active=1 AND id<>?",
-                                         (row["company_id"] or "", row["id"])).fetchone()["c"]
+                cid = clean_str(data.get("company_id"), 40) if admin.get("is_super") else (admin.get("company_id") or "")
+                if not cid:
+                    cid = row["company_id"] or ""
+                memb = conn.execute("SELECT * FROM memberships WHERE user_id=? AND company_id=?", (row["id"], cid)).fetchone()
+                if not memb:
+                    return self.json({"error": "usuario no encontrado en esta empresa"}, 404)
+                role = data.get("role", memb["role"]) if data.get("role") in ("admin", "member") else memb["role"]
+                active = int(bool(data.get("active", memb["active"])))
+                if row["id"] == admin["id"] and not active and cid == (admin.get("company_id") or ""):
+                    return self.json({"error": "no puedes desactivar tu propia membresia"}, 400)
+                if memb["role"] == "admin" and memb["active"] and (not active or role != "admin"):
+                    otros = conn.execute("""SELECT COUNT(*) c FROM memberships m JOIN users u ON u.id=m.user_id
+                        WHERE m.company_id=? AND m.role='admin' AND m.active=1 AND u.active=1 AND m.user_id<>?""",
+                                         (cid, row["id"])).fetchone()["c"]
                     if not otros and not row["is_super"]:
                         return self.json({"error": "esta empresa necesita al menos un administrador activo"}, 400)
-                conn.execute("UPDATE users SET name=?, role=?, active=? WHERE id=?",
-                             (clean_str(data.get("name", row["name"]), 80), role, active, row["id"]))
+                conn.execute("UPDATE users SET name=? WHERE id=?", (clean_str(data.get("name", row["name"]), 80), row["id"]))
+                conn.execute("UPDATE memberships SET role=?, active=? WHERE id=?", (role, active, memb["id"]))
+                if "global_active" in data:
+                    conn.execute("UPDATE users SET active=? WHERE id=?", (1 if data["global_active"] else 0, row["id"]))
                 if not active:
-                    conn.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
+                    conn.execute("DELETE FROM sessions WHERE user_id=? AND company_id=?", (row["id"], cid))
                 conn.commit()
+                self.audit("users.update", row["id"], {"role": role, "active": bool(active), "company_id": cid}, company_id=cid)
                 r2 = conn.execute("SELECT * FROM users WHERE id=?", (row["id"],)).fetchone()
                 self.json({"user": public_user(r2)})
             finally:
@@ -2350,6 +2663,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
+            self.audit("company.logo_delete")
             self.json({"ok": True})
             return
         if self._dispatch_module("DELETE", path, q):

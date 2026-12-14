@@ -833,8 +833,10 @@ def get_report_export(h, m, q):
         cur = h.setting(conn, "currency", "RD$")
         base = re.sub(r"[^A-Za-z0-9]+", "_", row["title"] or "gastos")[:40]
         if m.group(2) == "csv":
+            h.audit("gastos.export_csv", row["id"])
             h.send_bytes(report_csv(row, exps, cur), "text/csv; charset=utf-8", "reporte_%s.csv" % base)
         else:
+            h.audit("gastos.export_txt", row["id"])
             h.send_bytes(report_text(row, exps, cur).encode("utf-8"), "text/plain; charset=utf-8", "reporte_%s.txt" % base)
     finally:
         conn.close()
@@ -854,6 +856,7 @@ def get_report_pdf(h, m, q):
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
         fname = "reporte_" + re.sub(r"[^A-Za-z0-9]+", "_", row["title"] or "gastos")[:40] + ".pdf"
+        h.audit("gastos.export_pdf", row["id"])
         h.send_bytes(pdf, "application/pdf", fname)
     finally:
         conn.close()
@@ -888,6 +891,7 @@ def get_report_zip(h, m, q):
                         n += 1
                         z.write(fpath, "fotos/foto_%03d%s" % (n, os.path.splitext(fn)[1].lower()))
         fname = "reporte_" + re.sub(r"[^A-Za-z0-9]+", "_", row["title"] or "gastos")[:40] + ".zip"
+        h.audit("gastos.export_zip", row["id"])
         h.send_bytes(buf.getvalue(), "application/zip", fname)
     finally:
         conn.close()
@@ -912,6 +916,7 @@ def post_report_status(h, m, q):
         else:
             conn.execute("UPDATE exp_reports SET status='draft', updated_at=? WHERE id=?", (ts, row["id"]))
         conn.commit()
+        h.audit("gastos.report_status", row["id"], {"status": data["status"]})
         r2 = conn.execute(REPORT_SELECT + " WHERE r.id=? GROUP BY r.id", (row["id"],)).fetchone()
         h.json({"report": public_report(r2)})
     finally:
@@ -938,6 +943,7 @@ def post_report_payment(h, m, q):
                      (new_id("p_"), row["id"], cents, paid_at, clean_str(data.get("note"), 300), user["id"], now_iso()))
         sync_paid(conn, row["id"])
         conn.commit()
+        h.audit("gastos.report_payment", row["id"], {"amount_cents": cents, "paid_at": paid_at})
         r2 = conn.execute(REPORT_SELECT + " WHERE r.id=? GROUP BY r.id", (row["id"],)).fetchone()
         h.json({"report": public_report(r2)}, 201)
     finally:
@@ -1036,6 +1042,7 @@ def delete_report(h, m, q):
         conn.execute("UPDATE exp_expenses SET report_id=NULL WHERE report_id=?", (row["id"],))
         conn.execute("DELETE FROM exp_reports WHERE id=?", (row["id"],))
         conn.commit()
+        h.audit("gastos.report_delete", row["id"])
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1165,4 +1172,4 @@ def search(ctx, conn, user, q):
 
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search, "schema_version": 1}

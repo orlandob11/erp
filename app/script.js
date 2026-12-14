@@ -272,11 +272,16 @@ $("#btnLogoRemove").addEventListener("click", async () => {
 });
 function enterApp(r) {
   me = r.user; currency = r.currency || "RD$"; company = r.company || ""; logoUrl = r.logo_url || "";
+  if (r.access_mode === "readonly") setTimeout(() => toast(r.access_message || "Tu empresa está en solo lectura por su suscripción.", true), 600);
   $("#authView").classList.add("hidden");
   $("#mainView").classList.remove("hidden");
   const inicial = (me.name || me.username || "?").trim().charAt(0).toUpperCase();
   $("#btnAvatar").textContent = inicial;
-  $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + (me.is_super ? ' <span class="badge badge-paid">plataforma</span>' : "") + "</div><div class='user-meta'>@" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + (company ? " · " + esc(company) : "") + "</div></div></div>";
+  const _ts = $("#tenantSwitch");
+  const _mis = (me.memberships || []).filter((mm) => mm.active);
+  _ts.innerHTML = _mis.map((mm) => '<option value="' + esc(mm.company_id) + '"' + (mm.company_id === me.company_id ? " selected" : "") + ">" + esc(mm.name || mm.company_id) + "</option>").join("");
+  _ts.classList.toggle("hidden", _mis.length < 2);
+  $("#profileCard").innerHTML = '<div class="profile-row"><div class="profile-avatar">' + esc(inicial) + "</div><div><div style='font-weight:800'>" + esc(me.name) + (me.is_super ? ' <span class="badge badge-paid">plataforma</span>' : "") + "</div><div class='user-meta'>" + esc(me.username) + " · " + (me.role === "admin" ? "Administrador" : "Miembro") + (company ? " · " + esc(company) : "") + "</div></div></div>";
   $("#companyInput").value = company; $("#currencyInput").value = currency;
   refreshLogoPreview();
   $("#superCard").classList.toggle("hidden", !me.is_super);
@@ -295,7 +300,7 @@ $("#setupForm").addEventListener("submit", async (e) => {
   showErr("setupErr", null);
   try {
     const r = await api("/erp/api/setup", {method: "POST", body: {
-      name: $("#setupName").value.trim(), username: $("#setupUser").value.trim(),
+      name: $("#setupName").value.trim(), email: $("#setupUser").value.trim(), username: $("#setupUser").value.trim(),
       password: $("#setupPass").value, company: $("#setupCompany").value.trim()}});
     enterApp({user: r.user, currency: "RD$"});
   } catch (err) { showErr("setupErr", err); }
@@ -304,7 +309,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   showErr("loginErr", null);
   try {
-    await api("/erp/api/login", {method: "POST", body: {username: $("#loginUser").value.trim(), password: $("#loginPass").value}});
+    await api("/erp/api/login", {method: "POST", body: {email: $("#loginUser").value.trim(), username: $("#loginUser").value.trim(), password: $("#loginPass").value}});
     enterApp(await api("/erp/api/me"));
   } catch (err) { showErr("loginErr", err); $("#loginPass").value = ""; }
 });
@@ -345,6 +350,10 @@ function showView(v) {
 }
 $("#btnHome").addEventListener("click", () => { showView("inicio"); loadDashboard().catch(() => {}); });
 $("#btnAvatar").addEventListener("click", () => showView("cuenta"));
+$("#tenantSwitch").addEventListener("change", async (e) => {
+  try { await api("/erp/api/switch-company", {method: "POST", body: {company_id: e.target.value}}); location.reload(); }
+  catch (err) { toast(err.message, true); }
+});
 $("#btnRefresh").addEventListener("click", () => {
   if (currentView === "inicio") loadDashboard().catch((e) => toast(e.message, true));
   else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); }
@@ -549,7 +558,7 @@ async function loadUsers() {
   box.innerHTML = users.map((u) => {
     const self = u.id === me.id;
     return '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(u.name) + (self ? ' <span class="badge badge-paid">tú</span>' : "") +
-      '</div><div class="user-meta">@' + esc(u.username) + " · " + (u.role === "admin" ? "Administrador" : "Miembro") + (me.is_super && companiesById[u.company_id] ? " · " + esc(companiesById[u.company_id].name) : "") + (u.active ? "" : " · desactivado") + "</div></div>" +
+      '</div><div class="user-meta">' + esc(u.username) + " · " + (u.role === "admin" ? "Administrador" : "Miembro") + (me.is_super && companiesById[u.company_id] ? " · " + esc(companiesById[u.company_id].name) : "") + (u.active ? "" : " · desactivado") + "</div></div>" +
       (self ? "" : '<button type="button" class="btn-mini" data-user-role="' + u.id + '">' + (u.role === "admin" ? "Hacer miembro" : "Hacer admin") + "</button>") +
       (self ? "" : '<button type="button" class="btn-mini" data-user-active="' + u.id + '">' + (u.active ? "Desactivar" : "Activar") + "</button>") +
       (self ? "" : '<button type="button" class="btn-mini danger" data-user-pass="' + u.id + '">Clave</button>') +
@@ -590,7 +599,7 @@ async function loadUsers() {
 $("#createUserForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    const body = {name: $("#nuName").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value};
+    const body = {name: $("#nuName").value.trim(), email: $("#nuUser").value.trim(), username: $("#nuUser").value.trim(), password: $("#nuPass").value, role: $("#nuRole").value};
     if (me.is_super && $("#nuCompany").value) body.company_id = $("#nuCompany").value;
     await api("/erp/api/users", {method: "POST", body});
     e.target.reset(); toast("Usuario creado."); loadUsers();

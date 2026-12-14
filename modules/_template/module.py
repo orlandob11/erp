@@ -5,6 +5,8 @@ empiezan con _ se ignoran).
 Contrato con el nucleo:
   register(ctx) -> {
     "init_db":   fn(conn),                     # crea tus tablas (prefijo propio)
+    "schema_version": 1,                       # version de tu esquema (sube al agregar pasos)
+    "migrations": {2: fn(conn), ...},          # opcional: pasos v2, v3... (init_db es el paso v1)
     "routes":    [(metodo, regex, fn), ...],   # fn(h, match, query)
     "dashboard": fn(conn, ctx) -> {"badge": int, "sub": str}  (opcional)
     "search":    fn(ctx, conn, user, q) -> [{"title","subtitle","icon","url"}]  (opcional, buscador Ctrl+K)

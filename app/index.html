@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
-<link rel="stylesheet" href="/erp/app/style.css?v=24">
+<link rel="stylesheet" href="/erp/app/style.css?v=25">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -28,7 +28,7 @@
     <form id="setupForm" class="hidden" autocomplete="off">
       <h2>Crea tu cuenta</h2>
       <label>Tu nombre<input id="setupName" required maxlength="80" placeholder="Ej.: María Pérez" autocomplete="name"></label>
-      <label>Usuario<input id="setupUser" required maxlength="30" placeholder="ej.: maria" autocomplete="username"></label>
+      <label>Correo electrónico<input id="setupUser" type="email" required maxlength="120" placeholder="ej.: maria@empresa.com" autocomplete="email"></label>
       <label>Clave<input id="setupPass" type="password" required minlength="8" placeholder="Mínimo 6 caracteres" autocomplete="new-password"></label>
       <label>Empresa (opcional)<input id="setupCompany" maxlength="80" placeholder="Nombre de tu empresa" autocomplete="organization"></label>
       <p class="form-err hidden" id="setupErr"></p>
@@ -36,7 +36,7 @@
       <p class="auth-note">Serás el administrador: solo tú (y quien crees como usuario) podrá entrar al ERP.</p>
     </form>
     <form id="loginForm" autocomplete="off">
-      <label>Usuario<input id="loginUser" required maxlength="30" placeholder="Tu usuario" autocomplete="username"></label>
+      <label>Correo electrónico<input id="loginUser" type="email" required maxlength="120" placeholder="Tu correo" autocomplete="email"></label>
       <label>Clave<input id="loginPass" type="password" required placeholder="Tu clave" autocomplete="current-password"></label>
       <p class="form-err hidden" id="loginErr"></p>
       <button class="btn-primary btn-big" type="submit">Entrar</button>
@@ -60,6 +60,7 @@
     <button id="btnAIChat" class="icon-btn" title="Asistente IA" aria-label="Abrir asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
     <button id="btnPalette" class="icon-btn" title="Buscar módulo o acción (Ctrl+K)" aria-label="Buscar (Ctrl+K)">⌘</button>
     <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    <select id="tenantSwitch" class="tenant-switch hidden" aria-label="Cambiar de empresa" title="Empresa activa"></select>
     <button id="btnAvatar" class="avatar" title="Mi cuenta" aria-label="Mi cuenta">?</button>
   </header>
 
@@ -165,7 +166,7 @@
         <form id="createUserForm">
           <h4>Nuevo usuario</h4>
           <label>Nombre<input id="nuName" required maxlength="80" autocomplete="off"></label>
-          <label>Usuario<input id="nuUser" required maxlength="30" placeholder="mín. 3 caracteres" autocomplete="off"></label>
+          <label>Correo electrónico<input id="nuUser" type="email" required maxlength="120" placeholder="nombre@empresa.com" autocomplete="off"></label>
           <label>Clave temporal<input id="nuPass" type="password" required minlength="8" autocomplete="new-password"></label>
           <label id="nuCompanyRow" class="hidden">Empresa<select id="nuCompany"></select></label>
           <label>Rol<select id="nuRole">
@@ -212,6 +213,6 @@
 </div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/app/script.js?v=29"></script>
+<script src="/erp/app/script.js?v=31"></script>
 </body>
 </html>

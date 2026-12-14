@@ -88,9 +88,11 @@ configuración de cada ERP-empresa:
   de usuarios se aplica al crear usuarios.
 - **Suscripciones** (`subscriptions`): una empresa nueva nace en
   **prueba** (14 días en Pro por defecto). Estados: `trial`, `active`,
-  `past_due`, `canceled`, `expired`. Si la prueba o el periodo vence,
-  o la suscripción se cancela, los usuarios de esa empresa no pueden
-  entrar (el súper-admin nunca se bloquea). La empresa migrada
+  `past_due`, `canceled`, `expired`. **Fail-closed**: sin suscripción no
+  hay acceso (el súper-admin nunca se bloquea). Al vencer la prueba o el
+  periodo hay **7 días de solo lectura** (se puede entrar y consultar,
+  pero toda mutación responde 403); después, y si se cancela, el acceso
+  se bloquea. La empresa migrada
   (ADVIBOARD) quedó con plan Empresa activo sin vencimiento.
 - **Estadísticas**: MRR, empresas/usuarios, suscripciones por estado
   y plan, y embudo de la landing — visitas (`GET /`), clics en
