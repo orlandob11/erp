@@ -2736,6 +2736,35 @@ def tool_agregar_feriado(ctx, conn, user, args):
     return {"ok": True, "fecha": fecha, "nombre": nombre}
 
 
+def tool_vacaciones(ctx, conn, user, args):
+    """Saldos de vacaciones calculados (FIFO por año de servicio, como la app)."""
+    args = args or {}
+    def resumen(emp):
+        b = vacation_balance(conn, ctx, emp)
+        return {"empleado": emp["nombre"], "estado": emp["estado"],
+                "anios_cumplidos": b["years"], "corresponde": _fmt_days(b["accrued"]),
+                "tomados": _fmt_days(b["taken"]), "pagados": _fmt_days(b["paid"]),
+                "disponibles": _fmt_days(b["balance"]),
+                "por_anio": [{"anio": y["year"], "corresponde": _fmt_days(y["accrued"]),
+                              "tomados": _fmt_days(y["taken"]), "saldo": _fmt_days(y["balance"])} for y in b["year_balances"]]}
+    if args.get("empleado") or args.get("empleado_id") or args.get("nombre"):
+        emp, err = _find_emp_tool(conn, args)
+        if err:
+            return err
+        out = resumen(emp)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        out["vacaciones_recientes"] = [
+            {"desde": v["inicio"], "hasta": v["fin"] or None, "dias": _fmt_days(vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"]))}
+            for v in conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio DESC LIMIT 5", (emp["id"],)).fetchall()]
+        out["pagos_recientes"] = [
+            {"fecha": p["fecha"], "dias": _fmt_days(p["dias"]), "monto": _fmt_money(ctx, conn, p["monto_cents"])}
+            for p in conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha DESC LIMIT 5", (emp["id"],)).fetchall()]
+        return out
+    incluir = bool(args.get("incluir_inactivos"))
+    emps = conn.execute("SELECT * FROM pay_employees ORDER BY nombre").fetchall()
+    return {"empleados": [resumen(e) for e in emps if incluir or e["estado"] == "activo"]}
+
+
 TOOLS = [
     {"name": "nomina_resumen", "label": "Resumen de nómina", "description": "Empleados activos, quincenas pendientes y total de la última quincena. Sin parametros.",
      "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
@@ -2804,6 +2833,12 @@ TOOLS = [
          "fecha": {"type": "string", "description": "AAAA-MM-DD"},
          "nombre": {"type": "string", "description": "nombre del feriado"}}, "required": ["fecha"]},
      "handler": tool_agregar_feriado},
+    {"name": "nomina_vacaciones", "label": "Vacaciones y saldo", "description": "Consulta los dias de vacaciones del ERP: saldo disponible por empleado (corresponde, tomados, pagados y disponibles, calculado por año de servicio con la misma logica de la app), con desglose por año y movimientos recientes. Sin parametros lista a los empleados activos; con empleado (nombre parcial) o empleado_id da el detalle de esa persona. Usala siempre que pregunten cuantos dias de vacaciones tiene alguien o quien tiene saldo pendiente; no calcules a mano.",
+     "parameters": {"type": "object", "properties": {
+         "empleado": {"type": "string", "description": "nombre del empleado (puede ser parcial)"},
+         "empleado_id": {"type": "string"},
+         "incluir_inactivos": {"type": "boolean", "description": "incluir empleados inactivos en el listado (por defecto solo activos)"}}},
+     "handler": tool_vacaciones},
     {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
      "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
      "parameters": {"type": "object", "properties": {
