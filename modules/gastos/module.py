@@ -1165,4 +1165,4 @@ def search(ctx, conn, user, q):
 
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search, "schema_version": 1}

@@ -167,6 +167,64 @@ def tenant_path(cid):
     return os.path.join(TENANTS_DIR, cid + ".db")
 
 
+TENANT_SCHEMA_VERSION = 1
+
+
+def _schema_version(conn, scope):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_versions'").fetchone():
+        return 0
+    row = conn.execute("SELECT MAX(version) v FROM schema_versions WHERE scope=?", (scope,)).fetchone()
+    return (row["v"] or 0) if row else 0
+
+
+def _record_schema_version(conn, scope, version):
+    conn.execute("INSERT OR IGNORE INTO schema_versions (scope, version, applied_at) VALUES (?,?,?)",
+                 (scope, version, now_iso()))
+
+
+def _init_tenant(conn, cid):
+    """Inicializa la BD del tenant SOLO si todo el esquema queda aplicado.
+
+    Versiones en schema_versions (scope 'core' y por modulo): cada paso se
+    registra al terminar. Si algo falla, la excepcion sale (el tenant NO se
+    marca listo y el siguiente intento reintenta los pasos faltantes)."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS schema_versions (
+        scope TEXT NOT NULL, version INTEGER NOT NULL, applied_at TEXT NOT NULL,
+        PRIMARY KEY(scope, version))""")
+    conn.commit()
+    if _schema_version(conn, "core") < 1:
+        _create_tenant_schema(conn)
+        _record_schema_version(conn, "core", 1)
+        conn.commit()
+    _ts = now_iso()
+    for m in REGISTRY.values():
+        conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
+            VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at""",
+                     (m["id"], m.get("version", ""), 1, _ts, _ts))
+    conn.commit()
+    for m in REGISTRY.values():
+        steps = {}
+        if callable(m.get("init_db")):
+            steps[1] = m["init_db"]
+        for v, fn in (m.get("migrations") or {}).items():
+            steps[int(v)] = fn
+        if not steps:
+            continue
+        cur = _schema_version(conn, m["id"])
+        for v in sorted(steps):
+            if v <= cur:
+                continue
+            try:
+                steps[v](conn)
+            except Exception as e:
+                conn.rollback()
+                print("ERP: esquema del modulo %s fallo en tenant %s (v%d): %s" % (m["id"], cid, v, e), flush=True)
+                raise RuntimeError("tenant %s no listo: el modulo '%s' fallo al inicializar (v%d): %s" % (cid, m["id"], v, e)) from e
+            _record_schema_version(conn, m["id"], v)
+            conn.commit()
+            cur = v
+
+
 def tenant_db(cid=None):
     cid = cid or getattr(_LOCAL, "company_id", None)
     if not cid or not re.match(r"^[A-Za-z0-9_-]+$", str(cid)):
@@ -179,23 +237,14 @@ def tenant_db(cid=None):
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     if path not in _TENANT_READY:
-        with _TENANT_LOCK:
-            if path not in _TENANT_READY:
-                _create_tenant_schema(conn)
-                _ts = now_iso()
-                for m in REGISTRY.values():
-                    conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
-                        VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, updated_at=excluded.updated_at""",
-                                 (m["id"], m.get("version", ""), 1, _ts, _ts))
-                conn.commit()
-                for m in REGISTRY.values():
-                    fn = m.get("init_db")
-                    if callable(fn):
-                        try:
-                            fn(conn)
-                        except Exception as e:
-                            print("ERP: init_db del modulo %s fallo en tenant %s: %s" % (m["id"], cid, e), flush=True)
-                _TENANT_READY.add(path)
+        try:
+            with _TENANT_LOCK:
+                if path not in _TENANT_READY:
+                    _init_tenant(conn, cid)
+                    _TENANT_READY.add(path)
+        except Exception:
+            conn.close()
+            raise
     return conn
 
 
@@ -646,6 +695,12 @@ def discover_modules(conn):
             reg = mod.register(Ctx()) or {}
             if callable(reg.get("init_db")):
                 entry_rec["init_db"] = reg["init_db"]  # se ejecuta por tenant en tenant_db()
+            try:
+                entry_rec["schema_version"] = max(1, int(reg.get("schema_version") or 1))
+            except (TypeError, ValueError):
+                entry_rec["schema_version"] = 1
+            entry_rec["migrations"] = {int(k): v for k, v in (reg.get("migrations") or {}).items()
+                                       if isinstance(k, (int, str)) and str(k).isdigit() and callable(v)}
             for method, pattern, func in reg.get("routes") or []:
                 entry_rec["routes"].append((str(method).upper(), re.compile(pattern), func))
             if callable(reg.get("dashboard")):

@@ -98,6 +98,11 @@ def main():
         check("setup: super de plataforma con empresa", j["user"]["is_super"] is True and bool(j["user"]["company_id"]), j)
         co1 = j["user"]["company_id"]
         check("setup: base del tenant creada", os.path.isfile(os.path.join(work, "tenants", co1 + ".db")))
+        import sqlite3 as _sq
+        _tc = _sq.connect(os.path.join(work, "tenants", co1 + ".db"))
+        _vers = {r[0] for r in _tc.execute("SELECT scope FROM schema_versions")}
+        _tc.close()
+        check("tenant: versiones de esquema registradas", _vers == {"core", "gastos", "nomina"}, _vers)
         s, _, j = req("POST", "/api/setup", {"name": "Otro", "username": "otro", "password": "admin12345"})
         check("setup repetido 409", s == 409, (s, j))
 
