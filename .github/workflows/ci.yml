@@ -18,3 +18,5 @@ jobs:
           node --check modules/_template/app/script.js
       - name: Smoke test
         run: python tests/smoke.py
+      - name: Aislamiento entre tenants
+        run: python tests/tenant_isolation.py
