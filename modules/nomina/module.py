@@ -934,15 +934,27 @@ def vacation_workdays(inicio_iso, fin_iso, holidays):
     return round(total * 2) / 2
 
 
+def _anniversary(ing, offset=1):
+    """Fecha en que se cumplen `offset` anos de servicio desde el ingreso.
+
+    Criterio 29 de febrero: en anos no bisiestos el aniversario es el 28 de
+    febrero (mismo criterio en devengo, disponibilidad y anos cumplidos)."""
+    y = ing.year + int(offset)
+    try:
+        return _date(y, ing.month, ing.day)
+    except ValueError:
+        return _date(y, 2, 28)  # solo posible si ing es 29-feb y el ano destino no es bisiesto
+
+
 def service_years(fecha_ingreso_iso, ref=None):
     a = _date_of(fecha_ingreso_iso)
     if not a:
         return 0
     t = ref or _date.today()
-    y = t.year - a.year
-    if (t.month, t.day) < (a.month, a.day):
-        y -= 1
-    return max(0, y)
+    n = 0
+    while _anniversary(a, n + 1) <= t:
+        n += 1
+    return n
 
 
 def _round_half(x):
@@ -955,35 +967,41 @@ def _fifo_allocate(emp, taken_rows, payout_rows, holidays):
     Parte de los saldos devengados (14/ano) y procesa TODOS los movimientos
     (disfrutados y pagados) en orden cronologico ascendente (desempate por id):
     cada movimiento descuenta primero del año mas antiguo con saldo y sigue
-    con los siguientes al agotarlo. Ningun dia se asigna dos veces; lo que
-    excede el saldo total queda como sin_asignar.
+    con los siguientes al agotarlo. Un ano solo es consumible desde su
+    aniversario (disponibilidad historica): los movimientos anteriores a ese
+    aniversario no tocan ese saldo. Ningun dia se asigna dos veces; lo que
+    excede el saldo efectivamente devengado en su fecha queda como sin_asignar.
     Devuelve (asignaciones, balances): asignaciones = {(kind,id): {"asignaciones":[{year,days}], "sin_asignar": float}},
     balances = [{year, accrued, taken, balance, start, end}] (estado final)."""
     from datetime import timedelta
-    ing = _date_of(emp["fecha_ingreso"]) if emp else None
-    if not ing:
-        return {}, []
-    years = service_years(emp["fecha_ingreso"])
-    buckets = []
-    for y in range(years):
-        start = _date(ing.year + y, ing.month, ing.day)
-        end = _date(ing.year + y + 1, ing.month, ing.day) - timedelta(days=1)
-        buckets.append({"year": y + 1, "accrued": 14.0, "remaining": 14.0,
-                        "start": start.isoformat(), "end": end.isoformat()})
     movs = []
     for v in taken_rows or []:
         dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
         movs.append((v["inicio"] or "", str(v["id"]), "vacation", v["id"], float(dias or 0)))
     for p in payout_rows or []:
         movs.append((p["fecha"] or "", str(p["id"]), "payout", p["id"], float(_round_half(p["dias"]))))
+    ing = _date_of(emp["fecha_ingreso"]) if emp else None
+    if not ing:
+        return {(k, r): {"asignaciones": [], "sin_asignar": _round_half(d)} for _f, _s, k, r, d in movs}, []
+    years = service_years(emp["fecha_ingreso"])
+    buckets = []
+    for y in range(years):
+        start = _anniversary(ing, y)
+        avail = _anniversary(ing, y + 1)
+        end = avail - timedelta(days=1)
+        buckets.append({"year": y + 1, "accrued": 14.0, "remaining": 14.0, "available_from": avail,
+                        "start": start.isoformat(), "end": end.isoformat()})
     movs.sort(key=lambda t: (t[0], t[1]))
     alloc = {}
     for _fecha, _sid, kind, rid, dias in movs:
+        fdate = _date_of(_fecha)
         rem = _round_half(dias)
         parts = []
         for b in buckets:
             if rem <= 0:
                 break
+            if fdate is None or b["available_from"] > fdate:
+                continue  # ese ano aun no se habia devengado en la fecha del movimiento
             take = _round_half(min(b["remaining"], rem))
             if take > 0:
                 parts.append({"year": b["year"], "days": take})
@@ -991,7 +1009,8 @@ def _fifo_allocate(emp, taken_rows, payout_rows, holidays):
                 rem = _round_half(rem - take)
         alloc[(kind, rid)] = {"asignaciones": parts, "sin_asignar": _round_half(rem)}
     balances = [{"year": b["year"], "accrued": 14.0, "taken": _round_half(14.0 - b["remaining"]),
-                 "balance": _round_half(b["remaining"]), "start": b["start"], "end": b["end"]} for b in buckets]
+                 "balance": _round_half(b["remaining"]), "start": b["start"], "end": b["end"],
+                 "available_from": b["available_from"].isoformat()} for b in buckets]
     return alloc, balances
 
 

@@ -150,5 +150,46 @@ mod.get_vacations_csv(h, M(), {"empleado_id": ["e1"]})
 csv_text = captured.get("bytes", b"").decode("utf-8-sig")
 check("9. CSV con los mismos registros", "Disfrutadas" in csv_text and "Trabajador Vac" in csv_text and "20" in csv_text and "5" in csv_text, csv_text[:200])
 
+# --- Disponibilidad historica por aniversario (correccion) ---
+# Antes del primer aniversario: nada devengado todavia
+alloc, bals = mod._fifo_allocate(emp("2024-01-15"), [vac("v1", "2024-06-01", 10)], [], set())
+check("H1. antes del 1er aniversario: todo sin asignar", parts(alloc, "vacation", "v1") == [] and alloc[("vacation", "v1")]["sin_asignar"] == 10.0, alloc)
+check("H1. el saldo del año 1 queda intacto para despues", bals[0]["balance"] == 14.0, bals)
+
+# Dia antes vs dia del aniversario (borde exacto)
+alloc, bals = mod._fifo_allocate(emp("2024-01-15"),
+                                 [vac("v0", "2025-01-14", 5), vac("v1", "2025-01-15", 5)], [], set())
+check("H2. un dia antes del aniversario: sin asignar", parts(alloc, "vacation", "v0") == [] and alloc[("vacation", "v0")]["sin_asignar"] == 5.0, alloc)
+check("H2. el dia del aniversario: ya disponible", parts(alloc, "vacation", "v1") == [(1, 5.0)], alloc)
+
+# Entre el 1er y el 2do aniversario solo existe el año 1
+alloc, bals = mod._fifo_allocate(emp("2025-01-15"), [vac("v1", "2026-06-01", 20)], [], set())
+check("H3. entre aniversarios solo hay 14 disponibles (resto sin asignar)",
+      parts(alloc, "vacation", "v1") == [(1, 14.0)] and alloc[("vacation", "v1")]["sin_asignar"] == 6.0, alloc)
+
+# Cruce de aniversarios con tipos mezclados en orden cronologico
+alloc, bals = mod._fifo_allocate(emp("2023-06-01"),
+                                 [vac("v1", "2024-07-01", 10), vac("v2", "2025-07-01", 10)],
+                                 [pay("p1", "2024-05-01", 10)], set())
+check("H4. pagado antes del 1er aniversario no consume", parts(alloc, "payout", "p1") == [] and alloc[("payout", "p1")]["sin_asignar"] == 10.0, alloc)
+check("H4. disfrute tras 1er aniversario toma año 1", parts(alloc, "vacation", "v1") == [(1, 10.0)], alloc)
+check("H4. disfrute tras 2do aniversario cruza año1->año2", parts(alloc, "vacation", "v2") == [(1, 4.0), (2, 6.0)], alloc)
+check("H4. saldos finales 0/8/14", [b["balance"] for b in bals] == [0.0, 8.0, 14.0], bals)
+
+# 29 de febrero: aniversario el 28-feb en anos no bisiestos (sin excepciones)
+check("H5. 29-feb: aniversario 2025 es 28-feb", mod._anniversary(mod._date(2024, 2, 29), 1).isoformat() == "2025-02-28")
+check("H5. 29-feb: aniversario 2028 (bisiesto) es 29-feb", mod._anniversary(mod._date(2024, 2, 29), 4).isoformat() == "2028-02-29")
+check("H5. service_years 29-feb al 27-feb-2025 = 0", mod.service_years("2024-02-29", ref=mod._date(2025, 2, 27)) == 0)
+check("H5. service_years 29-feb al 28-feb-2025 = 1", mod.service_years("2024-02-29", ref=mod._date(2025, 2, 28)) == 1)
+alloc, bals = mod._fifo_allocate(emp("2024-02-29"),
+                                 [vac("v0", "2025-02-27", 5), vac("v1", "2025-02-28", 5)], [], set())
+check("H5. 29-feb: antes del 28-feb-2025 nada; ese dia ya hay año 1",
+      parts(alloc, "vacation", "v0") == [] and parts(alloc, "vacation", "v1") == [(1, 5.0)], alloc)
+
+# Ingreso invalido o vacio: sin anos devengados, todo sin asignar (sin excepciones)
+for mal in ("", "2024-13-40", "no-es-fecha"):
+    alloc, bals = mod._fifo_allocate(emp(mal), [vac("v1", "2026-03-02", 10)], [], set())
+    check("H6. ingreso invalido %r: sin asignacion" % mal, alloc.get(("vacation", "v1"), {}).get("sin_asignar") == 10.0 and bals == [], (alloc, bals))
+
 print("\nFALLOS:", fails if fails else "ninguno")
 raise SystemExit(1 if fails else 0)
