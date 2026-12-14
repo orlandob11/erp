@@ -114,6 +114,8 @@ def main():
 
         s, _, j = req("GET", "/api/dashboard")
         check("dashboard con modulos", sorted(m["id"] for m in j["modules"]) == ["gastos", "nomina"], j)
+        s, _, j = req("GET", "/api/ai/history")
+        check("ai: history trae updated_at (no leido)", s == 200 and "updated_at" in j, (s, j))
 
         # Gastos: flujo minimo + PDF
         s, _, e = req("POST", "/api/modules/gastos/expenses", {"date": "2026-12-02", "description": "Smoke", "amount": 100})

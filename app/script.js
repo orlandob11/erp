@@ -814,6 +814,18 @@ function renderMarkdown(md) {
 }
 let chatHistory = [];
 let aiContinueDepth = 0; /* continuaciones automaticas tras confirmar (tope anti-bucle) */
+let aiInFlight = 0, aiUnread = false, aiConvUpdatedAt = "";
+function aiSheetOpen() { const bd = $("#aiChatSheet"); return !!(bd && !bd.classList.contains("hidden")); }
+function refreshAiFabBadge() {
+  const fab = $("#btnAIChatFloat"), badge = $("#aiFabBadge");
+  if (!fab) return;
+  fab.classList.toggle("working", aiInFlight > 0);
+  if (!badge) return;
+  const pend = $$("#chatMessages [data-ai-confirm]").length;
+  const show = !aiSheetOpen() && (pend > 0 || aiUnread);
+  badge.textContent = pend > 0 ? String(pend) : "";
+  badge.classList.toggle("hidden", !show);
+}
 let chatConvId = null;
 try { chatConvId = localStorage.getItem("erp-ai-chat-id") || null; } catch (e) {}
 try {
@@ -829,6 +841,8 @@ async function loadChatHistory() {
   try {
     const r = await api("/erp/api/ai/history", {quiet: true});
     if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
+    aiConvUpdatedAt = r.updated_at || aiConvUpdatedAt;
+    try { const _seen = localStorage.getItem("erp-ai-seen-ts") || ""; if (aiConvUpdatedAt && aiConvUpdatedAt > _seen) aiUnread = true; } catch (e) {}
     if (r.messages && r.messages.length) {
       chatHistory = r.messages.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content).slice(-40);
       try { localStorage.setItem("erp-ai-chat", JSON.stringify(chatHistory)); } catch (e) {}
@@ -838,6 +852,7 @@ async function loadChatHistory() {
   } catch (e) {}
   renderChatHistory();
   try { const rp = await api("/erp/api/ai/pending", {quiet: true}); (rp.pending_actions || []).forEach(renderChatPending); } catch (e) {}
+  refreshAiFabBadge();
   updateAIStatusLine();
 }
 function chatScroll() { const b = $("#chatMessages"); if (b) b.scrollTop = b.scrollHeight; }
@@ -938,7 +953,7 @@ async function sendChat(text) {
   addChatMsg("user", text);
   chatHistory.push({role: "user", content: text, ts: Date.now()});
   saveChat();
-  const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   try {
     const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
     typing.remove();
@@ -963,9 +978,15 @@ async function sendChat(text) {
       addChatMsg("system", "Error: " + e.message);
     }
   }
+  aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
   chatScroll();
 }
-function openAIChat() { renderChatHistory(); openSheet("aiChatSheet"); chatScrollBottom(); }
+function openAIChat() {
+  renderChatHistory(); openSheet("aiChatSheet"); chatScrollBottom();
+  aiUnread = false;
+  try { if (aiConvUpdatedAt) localStorage.setItem("erp-ai-seen-ts", aiConvUpdatedAt); } catch (e) {}
+  refreshAiFabBadge();
+}
 
 async function newChatConversation() {
   if (!chatHistory.length && !chatConvId) { toast("Ya estás en un chat nuevo."); return; }
@@ -1028,7 +1049,7 @@ async function updateAIStatusLine() {
 async function continueAIChat(label) {
   if (aiContinueDepth >= 5) return;
   aiContinueDepth++;
-  const typing = addChatMsg("assistant typing", ""); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
   const sysMsg = {role: "user", content: "[Sistema: la acción \"" + label + "\" ya fue confirmada y ejecutada por el usuario. Si la petición original aún tenía acciones pendientes, hazlas ahora (las de escritura volverán a pedir confirmación). No repitas la acción ya ejecutada. Si ya terminaste todo, responde con un resumen breve.]"};
   try {
     const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg])}, quiet: true});
@@ -1038,6 +1059,7 @@ async function continueAIChat(label) {
     if (r.conversation_id) { chatConvId = r.conversation_id; try { localStorage.setItem("erp-ai-chat-id", chatConvId); } catch (e) {} }
     saveChat();
   } catch (e) { typing.remove(); }
+  aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
 }
 function initAIChat() {
   if (!$("#chatMessages")) return;
@@ -1057,6 +1079,7 @@ function initAIChat() {
         chatHistory.push({role: "assistant", content: (r.label || "Acción") + " ejecutada." + (summary ? " " + summary : "")});
         saveChat();
         if (!$$("#chatMessages [data-ai-confirm]").length) continueAIChat(r.label || r.tool || "la acción");
+        refreshAiFabBadge();
       } catch (err) {
         card.innerHTML = "<strong>Error al ejecutar:</strong> " + esc(err.message) + ' <button type="button" class="btn-ghost btn-sm" data-ai-dismiss>Cerrar</button>';
       }
@@ -1067,6 +1090,7 @@ function initAIChat() {
       const card = cancelBtn.closest(".chat-pending");
       if (card) card.innerHTML = "<strong>Acción cancelada.</strong>";
       chatHistory.push({role: "assistant", content: "La acción propuesta fue cancelada por el usuario."});
+      refreshAiFabBadge();
       saveChat();
     }
     const dismiss = e.target.closest("[data-ai-dismiss]");

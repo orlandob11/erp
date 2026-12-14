@@ -1736,17 +1736,18 @@ class Handler(BaseHTTPRequestHandler):
             conn = self.db()
             try:
                 cid = _ai_latest_conversation(conn, user["id"])
-                msgs, title = [], ""
+                msgs, title, updated_at = [], "", ""
                 if cid:
-                    row = conn.execute("SELECT title, messages_json FROM ai_conversations WHERE id=?", (cid,)).fetchone()
+                    row = conn.execute("SELECT title, messages_json, updated_at FROM ai_conversations WHERE id=?", (cid,)).fetchone()
                     if row:
                         title = row["title"]
+                        updated_at = row["updated_at"] or ""
                         try:
                             parsed = json.loads(row["messages_json"] or "[]")
                             msgs = parsed if isinstance(parsed, list) else []
                         except Exception:
                             msgs = []
-                self.json({"messages": msgs, "conversation_id": cid, "title": title})
+                self.json({"messages": msgs, "conversation_id": cid, "title": title, "updated_at": updated_at})
             finally:
                 conn.close()
             return
