@@ -1465,17 +1465,17 @@ async function openVacationDetail(empId) {
     };
     const _asg = (arr) => (arr || []).map((a) => fmtDays(a.days) + "d \u2192 " + a.year + "\u00b0 a\u00f1o").join(" \u00b7 ");
     const vacCard = (v) =>
-      '<div class="report-card vac-card">' + badge(v.inicio) + '<div class="vac-main"><div class="vac-top"><span class="report-title">' + fmtDays(v.dias_taken) + " día(s)</span>" +
-      '<span class="vac-amount">' + esc(fmtC(Math.round(v.dias_taken * diarioCents))) + "</span></div>" +
-      '<div class="report-sub">' + esc(v.fin ? "desde " + dmy(v.inicio) + " → " + dmy(v.fin) : "desde " + dmy(v.inicio)) + (_asg(v.asignaciones) ? " · " + esc(_asg(v.asignaciones)) : "") + (v.nota ? " · " + esc(v.nota) : "") + "</div></div>" +
-      '<span class="badge vac-status" style="background:' + esc(v.status.color) + ';color:#fff">' + esc(v.status.label) + "</span>" +
-      '<span class="vac-btns"><button type="button" class="btn-mini icon-btn-act" data-vac-edit="' + v.id + '" aria-label="Editar" title="Editar">' + icon("edit") + '</button><button type="button" class="btn-mini icon-btn-act danger" data-vac-del="' + v.id + '" aria-label="Eliminar" title="Eliminar">' + icon("trash") + "</button></span></div>";
+      '<div class="report-card vac-card">' + badge(v.inicio) + '<div class="vac-main">' +
+      '<span class="report-title">' + fmtDays(v.dias_taken) + " día(s)" +
+      ' <span class="badge vac-status" style="background:' + esc(v.status.color) + ';color:#fff">' + esc(v.status.label) + "</span></span>" +
+      '<span class="report-sub" style="display:block">' + esc(v.fin ? "desde " + dmy(v.inicio) + " → " + dmy(v.fin) : "desde " + dmy(v.inicio)) + (_asg(v.asignaciones) ? " · " + esc(_asg(v.asignaciones)) : "") + (v.nota ? " · " + esc(v.nota) : "") + "</span>" +
+      '<span class="sp-foot"><span class="expense-amount vac-amount">' + esc(fmtC(Math.round(v.dias_taken * diarioCents))) + '</span><span class="vac-btns"><button type="button" class="btn-mini icon-btn-act" data-vac-edit="' + v.id + '" aria-label="Editar" title="Editar">' + icon("edit") + '</button><button type="button" class="btn-mini icon-btn-act danger" data-vac-del="' + v.id + '" aria-label="Eliminar" title="Eliminar">' + icon("trash") + "</button></span></span></div></div>";
     const payCard = (p) =>
-      '<div class="report-card vac-card">' + badge(p.fecha) + '<div class="vac-main"><div class="vac-top"><span class="report-title">' + fmtDays(p.dias) + " día(s)</span>" +
-      '<span class="vac-amount">' + esc(fmtC(p.monto_cents)) + "</span></div>" +
-      '<div class="report-sub">pagado ' + esc(dmy(p.fecha)) + (_asg(p.asignaciones) ? " · " + esc(_asg(p.asignaciones)) : "") + (p.nota ? " · " + esc(p.nota) : "") + "</div></div>" +
-      '<span class="badge vac-status" style="background:' + esc(p.status.color) + ';color:#fff">' + esc(p.status.label) + "</span>" +
-      '<span class="vac-btns"><button type="button" class="btn-mini icon-btn-act" data-pay-edit="' + p.id + '" aria-label="Editar" title="Editar">' + icon("edit") + '</button><button type="button" class="btn-mini icon-btn-act danger" data-pay-del="' + p.id + '" aria-label="Eliminar" title="Eliminar">' + icon("trash") + "</button></span></div>";
+      '<div class="report-card vac-card">' + badge(p.fecha) + '<div class="vac-main">' +
+      '<span class="report-title">' + fmtDays(p.dias) + " día(s)" +
+      ' <span class="badge vac-status" style="background:' + esc(p.status.color) + ';color:#fff">' + esc(p.status.label) + "</span></span>" +
+      '<span class="report-sub" style="display:block">pagado ' + esc(dmy(p.fecha)) + (_asg(p.asignaciones) ? " · " + esc(_asg(p.asignaciones)) : "") + (p.nota ? " · " + esc(p.nota) : "") + "</span>" +
+      '<span class="sp-foot"><span class="expense-amount vac-amount">' + esc(fmtC(p.monto_cents)) + '</span><span class="vac-btns"><button type="button" class="btn-mini icon-btn-act" data-pay-edit="' + p.id + '" aria-label="Editar" title="Editar">' + icon("edit") + '</button><button type="button" class="btn-mini icon-btn-act danger" data-pay-del="' + p.id + '" aria-label="Eliminar" title="Eliminar">' + icon("trash") + "</button></span></span></div></div>";
     $("#vacationDetail").innerHTML =
       '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(emp.nombre) + "</div>" +
       '<div class="report-period">Ingreso: ' + esc(emp.fecha_ingreso ? dmy(emp.fecha_ingreso) : "—") + (emp.fecha_ingreso ? " · " + b.years + " año(s) cumplidos" : " · sin fecha de ingreso") + "</div></div></div>" +
