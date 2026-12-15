@@ -781,7 +781,7 @@ async function openPeriod(id, keep) {
       }
     }));
     $$("#periodDetail [data-volante]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/volante-pdf?empleado_id=" + encodeURIComponent(b.dataset.volante))));
-    $$("#periodDetail [data-detalle]").forEach((b) => b.addEventListener("click", () => download(API + "/periods/" + p.id + "/detalle-pdf?empleado_id=" + encodeURIComponent(b.dataset.detalle))));
+    $$("#periodDetail [data-detalle]").forEach((b) => b.addEventListener("click", () => openDetalleModal(p.id, b.dataset.detalle)));
     $$("#periodDetail [data-hours]").forEach((b) => b.addEventListener("click", () => openEntrySheet(b.dataset.hours)));
     $$("#periodDetail [data-enedit]").forEach((b) => b.addEventListener("click", () => {
       const en = r.entries.find((x) => x.id === b.dataset.enedit);
@@ -1450,6 +1450,66 @@ function startInlineEdit(td, fecha, empId) {
   inp.addEventListener("blur", () => commit(true));
   inp.addEventListener("click", (e) => e.stopPropagation());
   inp.addEventListener("dblclick", (e) => e.stopPropagation());
+}
+/* ---------- detalle de horas por empleado (modal como en la app original) ---------- */
+let detPeriodId = "", detEmpId = "", detBound = false;
+function hideDetMenu() {
+  const m = $("#detMenu");
+  if (m) m.classList.add("hidden");
+  const b = $("#detActionsBtn");
+  if (b) b.setAttribute("aria-expanded", "false");
+}
+function bindDetalleSheet() {
+  if (detBound) return;
+  detBound = true;
+  const btn = $("#detActionsBtn");
+  if (btn) btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const m = $("#detMenu");
+    const willOpen = m.classList.contains("hidden");
+    hideDetMenu();
+    if (willOpen) { m.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); }
+  });
+  const v = $("#detVolante");
+  if (v) v.addEventListener("click", () => { hideDetMenu(); if (detPeriodId) download(API + "/periods/" + detPeriodId + "/volante-pdf?empleado_id=" + encodeURIComponent(detEmpId)); });
+  const dpdf = $("#detPdf");
+  if (dpdf) dpdf.addEventListener("click", () => { hideDetMenu(); if (detPeriodId) download(API + "/periods/" + detPeriodId + "/detalle-pdf?empleado_id=" + encodeURIComponent(detEmpId)); });
+  document.addEventListener("click", (e) => {
+    const m = $("#detMenu");
+    if (m && !m.classList.contains("hidden") && e.target.closest && !e.target.closest(".det-export-wrap")) hideDetMenu();
+  });
+}
+function openDetalleModal(periodId, empleadoId) {
+  const p = periodDetail;
+  const emp = employeesCache.find((e) => e.id === empleadoId) || null;
+  if (!p || !emp || !periodFull) return;
+  detPeriodId = periodId;
+  detEmpId = empleadoId;
+  const rates = _empRates(emp);
+  const rows = (periodFull.entries || []).filter((en) => en.empleado_id === empleadoId).map((en) => {
+    const e35 = Number(en.extra35) || 0, e100 = Number(en.extra100) || 0;
+    const nc = Number(en.noct) || 0, aus = Number(en.aus_horas) || 0;
+    const dbl = isDouble(en.fecha);
+    const parts = [];
+    if (e35) parts.push(e35 + "h" + (dbl ? "100" : " ext"));
+    if (e100) parts.push(e100 + "h100");
+    if (nc) parts.push(nc + "h" + (dbl ? "100" : " noct"));
+    if (aus) parts.push("aus. " + aus + "h");
+    const amt = dbl ? (e35 + e100 + nc) * rates.v100 : e35 * rates.vExtra + e100 * rates.v100 + nc * rates.vNoct;
+    return {fecha: en.fecha, parts: parts.join(" + ") || "—", amt: amt, nota: en.nota || ""};
+  }).sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0);
+  const tot = rows.reduce((sm, x) => sm + x.amt, 0);
+  $("#empDetalleSub").textContent = emp.nombre + " · " + periodLabel(p);
+  $("#empDetalleBody").innerHTML =
+    '<div style="overflow-x:auto;max-height:50vh;overflow-y:auto;margin-bottom:10px"><table class="emp-det-table"><thead><tr>' +
+    '<th>Fecha</th><th>Detalle</th><th class="r">Monto</th></tr></thead><tbody>' +
+    (rows.length ? rows.map((x) => "<tr><td style=\"white-space:nowrap\">" + esc(dmy(x.fecha)) + "</td><td>" + esc(x.parts) + (x.nota ? '<div style="font-size:11px;color:var(--ink-soft)">' + esc(x.nota) + "</div>" : "") + '</td><td class="r mono">' + esc(fmtC(Math.round(x.amt * 100))) + "</td></tr>").join("")
+      : '<tr><td colspan="3" style="padding:12px;text-align:center;color:var(--ink-soft)">Sin registros en esta quincena.</td></tr>') +
+    "</tbody></table></div>" +
+    '<div style="display:flex;justify-content:space-between;font-size:14px;padding:6px 0 2px"><b>Total horas extra</b><b style="font-family:ui-monospace,Menlo,Consolas,monospace">' + esc(fmtC(Math.round(tot * 100))) + "</b></div>";
+  hideDetMenu();
+  bindDetalleSheet();
+  openSheet("empDetalleSheet");
 }
 async function openDayDetail(iso) {
   const p = periodDetail;

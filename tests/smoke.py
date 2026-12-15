@@ -141,6 +141,7 @@ def main():
         with urllib.request.urlopen(BASE + "/modules/nomina/") as _resp:
             _nom_page = _resp.read().decode("utf-8", "replace")
         check("nomina: horas con empleados multiples (dropdown)", 'id="enMsBtn"' in _nom_page and 'id="enMsDrop"' in _nom_page and 'id="enMsList"' in _nom_page, _nom_page[:200])
+        check("nomina: modal detalle por empleado", 'id="empDetalleSheet"' in _nom_page and 'id="detMenu"' in _nom_page, _nom_page[:200])
         s, _, det = req("GET", "/api/modules/nomina/periods/" + per_id)
         line = [l for l in det["lines"] if l["empleado_id"] == emp_id][0]
         check("nomina: sueldo fijo quincena", line["fijo_cents"] == 1800000, line)

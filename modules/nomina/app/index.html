@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Nómina — ERP</title>
 <link rel="icon" href="/erp/modules/nomina/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/nomina/style.css?v=21">
+<link rel="stylesheet" href="/erp/modules/nomina/style.css?v=23">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -258,6 +258,27 @@
   </div>
 </div>
 
+<!-- ============ SHEET: DETALLE DE HORAS POR EMPLEADO ============ -->
+<div id="empDetalleSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="empDetalleTitle">Detalle de horas</h3>
+    <div id="empDetalleSub" class="hint"></div>
+    <div id="empDetalleBody"></div>
+    <div class="det-actions">
+      <div class="export-wrap det-export-wrap">
+        <button type="button" class="btn-primary" id="detActionsBtn" aria-haspopup="menu" aria-expanded="false">Descargar ▾</button>
+        <div class="export-menu det-menu hidden" id="detMenu" role="menu">
+          <button type="button" class="export-item" id="detVolante" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg></span><span class="ei-main"><span class="ei-title">Volante PDF (80mm)</span><span class="ei-sub">Desprendible para el empleado</span></span></button>
+          <button type="button" class="export-item" id="detPdf" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span><span class="ei-main"><span class="ei-title">Detalle PDF (carta)</span><span class="ei-sub">Horas día por día</span></span></button>
+        </div>
+      </div>
+      <button type="button" class="btn-ghost" data-sheet-close>Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ SHEET: HORAS ============ -->
 <div id="entrySheet" class="sheet-backdrop hidden">
   <div class="sheet" role="dialog" aria-modal="true">
@@ -417,6 +438,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/nomina/script.js?v=37"></script>
+<script src="/erp/modules/nomina/script.js?v=38"></script>
 </body>
 </html>

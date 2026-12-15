@@ -741,3 +741,13 @@ button .ico{vertical-align:-.2em}
   .ms-drop{background:#1c2422}
   .ms-searchrow input{background:#1c2422}
 }
+
+/* Detalle de horas por empleado (modal como en la app original) */
+.emp-det-table{border-collapse:collapse;font-size:12px;min-width:100%}
+.emp-det-table th{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
+.emp-det-table th.r,.emp-det-table td.r{text-align:right}
+.emp-det-table td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.emp-det-table td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}
+.det-actions{display:flex;gap:8px;margin-top:12px}
+.det-export-wrap{flex:1}
+.det-menu{top:auto;bottom:calc(100% + 6px);left:0;right:0}
