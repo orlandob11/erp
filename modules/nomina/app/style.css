@@ -751,3 +751,8 @@ button .ico{vertical-align:-.2em}
 .det-actions{display:flex;gap:8px;margin-top:12px}
 .det-export-wrap{flex:1}
 .det-menu{top:auto;bottom:calc(100% + 6px);left:0;right:0}
+
+/* Sin zoom automatico en iOS/Android: ningun input baja de 16px en movil */
+@media(max-width:899px){
+  input,select,textarea{font-size:16px!important}
+}

@@ -100,3 +100,8 @@ input:focus, select:focus { outline: 2px solid rgba(20,184,166,.45); outline-off
 .toast.err { background: var(--red); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(15,42,38,.07); padding: 1px 6px; border-radius: 6px; }
 </style>
+
+/* Sin zoom automatico en iOS/Android: ningun input baja de 16px en movil */
+@media(max-width:899px){
+  input,select,textarea{font-size:16px!important}
+}

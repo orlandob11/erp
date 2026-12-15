@@ -670,3 +670,8 @@ button .ico{vertical-align:-.2em}
 .chat-history-item.active{background:var(--brand-soft)}
 .chi-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .chi-meta{font-size:.72rem;color:var(--ink-soft);flex:none}
+
+/* Sin zoom automatico en iOS/Android: ningun input baja de 16px en movil */
+@media(max-width:899px){
+  input,select,textarea{font-size:16px!important}
+}
