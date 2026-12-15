@@ -2471,10 +2471,20 @@ document.addEventListener("DOMContentLoaded", () => {
   bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
   bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
   bindOnce("#btnNewRecordDesktop", "click", () => { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); });
+  const addMenu = $("#addInvoiceMenuSheet");
+  if (addMenu) addMenu.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-add-action]");
+    if (!b) return;
+    closeSheet("addInvoiceMenuSheet");
+    const act = b.dataset.addAction;
+    if (act === "manual") openRecordForm(null);
+    else if (act === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
+    else if (act === "import") openSheet("importSheet");
+  });
   bindOnce("#btnAddRecordFab", "click", () => {
     const det = $("#view606Detail");
     const inDetail = activeTabId === "606" && det && !det.classList.contains("hidden");
-    if (inDetail) { if (currentReport) openRecordForm(null); else createReportFlow(); }
+    if (inDetail) { if (currentReport) openSheet("addInvoiceMenuSheet"); else createReportFlow(); }
     else createReportFlow();
   });
   bindOnce("#btnOpenSettings606", "click", openSettings);
