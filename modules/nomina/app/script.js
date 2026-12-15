@@ -811,13 +811,72 @@ async function openPeriod(id, keep) {
 }
 $("#btnBackPeriods").addEventListener("click", () => { showListView(); setActiveTab("quincenas"); loadPeriods(); });
 let entryReturnDay = ""; // dia del registro diario al que volver al cerrar el sheet de horas
+let entryEmpSel = new Set();
+let entryEmpListIds = [];
+let entryEditingEmp = "";
 function entrySelectedEmps() {
-  return $$("#enEmpList [data-en-emp]:checked").map((el) => el.dataset.enEmp);
+  return employeesCache.filter((e) => entryEmpSel.has(e.id)).map((e) => e.id);
 }
-function updateEntryEmpCount() {
-  const n = entrySelectedEmps().length;
-  const el = $("#enEmpCount");
-  if (el) el.textContent = n ? (n + " empleado(s) seleccionado(s) — se guardarán las mismas horas y nota para todos") : "Selecciona uno o más empleados";
+function renderEntryEmpList(filter) {
+  const box = $("#enMsList");
+  if (!box) return;
+  const q = (filter || "").trim().toLowerCase();
+  const list = employeesCache.filter((e) => entryEmpListIds.indexOf(e.id) > -1 && (!q || e.nombre.toLowerCase().indexOf(q) > -1));
+  if (!list.length) { box.innerHTML = '<div class="ms-empty">Sin coincidencias.</div>'; return; }
+  box.innerHTML = list.map((e) => {
+    const on = entryEmpSel.has(e.id);
+    const dis = !!entryEditingEmp && e.id !== entryEditingEmp;
+    return '<button type="button" class="ms-row' + (on ? " on" : "") + '" data-msemp="' + e.id + '"' + (dis ? " disabled" : "") + ">" +
+      '<span class="ms-check">' + (on ? "✓" : "") + "</span>" +
+      '<span class="ms-main"><span class="ms-empname">' + esc(e.nombre) + '</span><span class="ms-rate">hora ' + esc(fmtC(Math.round(_empRates(e).hora * 100))) + "</span></span></button>";
+  }).join("");
+  box.querySelectorAll("[data-msemp]").forEach((b) => b.addEventListener("click", () => {
+    const id = b.getAttribute("data-msemp");
+    if (entryEmpSel.has(id)) entryEmpSel.delete(id); else entryEmpSel.add(id);
+    refreshEntryMs();
+  }));
+}
+function updateEntryPreview() {
+  const box = $("#enPreview");
+  if (!box) return;
+  const ids = entrySelectedEmps();
+  if (!ids.length) { box.textContent = "Selecciona al menos un empleado."; return; }
+  const e35 = parseFloat(($("#enE35") || {}).value) || 0;
+  const e100 = parseFloat(($("#enE100") || {}).value) || 0;
+  const noct = parseFloat(($("#enNoct") || {}).value) || 0;
+  const f = ($("#enFecha") || {}).value || "";
+  const dbl = f && isDouble(f);
+  let total = 0;
+  ids.forEach((id) => {
+    const emp = employeesCache.find((x) => x.id === id);
+    if (!emp) return;
+    const r = _empRates(emp);
+    total += dbl ? (e35 + e100 + noct) * r.v100 : e35 * r.vExtra + e100 * r.v100 + noct * r.vNoct;
+  });
+  box.textContent = "≈ " + fmtC(Math.round(total * 100)) + " en total (" + ids.length + " empleado(s))" + (dbl ? " · día doble: todo al 100%" : "");
+}
+function refreshEntryMs() {
+  const ids = entrySelectedEmps();
+  const cnt = $("#enMsCount");
+  if (cnt) cnt.textContent = ids.length;
+  const label = $("#enMsLabel");
+  if (label) {
+    const one = ids.length === 1 ? employeesCache.find((e) => e.id === ids[0]) : null;
+    label.textContent = !ids.length ? "Seleccionar empleados…" : (one ? one.nombre : ids.length + " seleccionados");
+  }
+  const srch = $("#enMsSearch");
+  renderEntryEmpList(srch ? srch.value : "");
+  updateEntryPreview();
+}
+function toggleEntryMsDrop() {
+  const drop = $("#enMsDrop");
+  if (!drop) return;
+  const willOpen = drop.classList.contains("hidden");
+  drop.classList.toggle("hidden", !willOpen);
+  if (willOpen) {
+    const srch = $("#enMsSearch");
+    if (srch) { srch.value = ""; renderEntryEmpList(""); setTimeout(() => { try { srch.focus(); } catch (e) {} }, 0); }
+  }
 }
 async function returnToDayDetail() {
   const iso = entryReturnDay;
@@ -835,14 +894,14 @@ function openEntrySheet(empId, existing, presetFecha) {
   const dailyEl = $("#dailySheet");
   const dailyOpen = !!(dailyEl && !dailyEl.classList.contains("hidden"));
   entryReturnDay = dailyOpen ? (existing ? existing.fecha : (presetFecha || "")) : "";
+  entryEditingEmp = existing ? existing.empleado_id : "";
   const activos = employeesCache.filter((e) => e.estado === "activo");
-  const list = activos.length ? activos : employeesCache;
-  $("#enEmpList").innerHTML = list.map((e) => {
-    const checked = existing ? (e.id === existing.empleado_id) : (entryEmpId ? e.id === entryEmpId : false);
-    const disabled = !!existing && e.id !== existing.empleado_id;
-    return '<label class="check-row emp-check"><input type="checkbox" data-en-emp="' + e.id + '"' + (checked ? " checked" : "") + (disabled ? " disabled" : "") + "><span>" + esc(e.nombre) + "</span></label>";
-  }).join("");
-  updateEntryEmpCount();
+  entryEmpListIds = (activos.length ? activos : employeesCache).map((e) => e.id);
+  entryEmpSel = new Set(existing ? [existing.empleado_id] : (entryEmpId ? [entryEmpId] : []));
+  const srch0 = $("#enMsSearch"); if (srch0) srch0.value = "";
+  const drop0 = $("#enMsDrop"); if (drop0) drop0.classList.add("hidden");
+  const allRow = $("#enMsAllRow"); if (allRow) allRow.style.display = existing ? "none" : "";
+  refreshEntryMs();
   const emp = employeesCache.find((e) => e.id === entryEmpId);
   $("#entryTitle").textContent = existing || entryEmpId ? ("Horas — " + (emp ? emp.nombre : "")) : "Registrar horas";
   const rg = periodDetail ? periodRange(periodDetail) : {from: todayISO(), to: todayISO()};
@@ -856,13 +915,23 @@ function openEntrySheet(empId, existing, presetFecha) {
   const updHint = () => {
     const f = $("#enFecha").value;
     $("#enDoubleHint").textContent = f && isDouble(f) ? "Día al 100% (domingo/feriado): toda hora trabajada se paga al 100%." : "";
+    updateEntryPreview();
   };
   $("#enFecha").onchange = updHint; updHint();
   showErr("enErr", null);
   if (dailyOpen) closeSheet("dailySheet");
   openSheet("entrySheet");
 }
-$("#enEmpList").addEventListener("change", updateEntryEmpCount);
+$("#enMsBtn").addEventListener("click", toggleEntryMsDrop);
+$("#enMsSearch").addEventListener("input", (e) => renderEntryEmpList(e.target.value));
+$("#enMsAll").addEventListener("click", () => { if (entryEditingEmp) return; entryEmpListIds.forEach((id) => entryEmpSel.add(id)); refreshEntryMs(); });
+$("#enMsNone").addEventListener("click", () => { if (entryEditingEmp) return; entryEmpSel.clear(); refreshEntryMs(); });
+$("#enMsDone").addEventListener("click", () => { const d = $("#enMsDrop"); if (d) d.classList.add("hidden"); });
+document.addEventListener("click", (e) => {
+  const d = $("#enMsDrop");
+  if (d && !d.classList.contains("hidden") && e.target.closest && !e.target.closest(".ms-wrap")) d.classList.add("hidden");
+});
+["enE35", "enE100", "enNoct"].forEach((id) => { const el = $("#" + id); if (el) el.addEventListener("input", updateEntryPreview); });
 $("#btnCancelEntry").addEventListener("click", () => closeSheet("entrySheet"));
 $("#entryForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("enErr", null);

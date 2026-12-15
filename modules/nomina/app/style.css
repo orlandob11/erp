@@ -705,3 +705,32 @@ button .ico{vertical-align:-.2em}
 .emp-check-list .check-row{margin:0 0 .3rem}
 .emp-check-list .check-row:last-child{margin-bottom:0}
 .emp-check-list input:disabled{opacity:.45}
+
+/* Dropdown multiple de empleados (mismo patron que la app original de Nomina) */
+.ms-wrap{position:relative;margin-bottom:4px}
+.ms-btn{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer;
+  margin-top:.35rem;padding:.72rem .8rem;border:1.5px solid var(--line);border-radius:12px;background:var(--card);
+  color:var(--ink);font:inherit;font-size:1rem;min-height:var(--tap)}
+.ms-btn #enMsLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-arrow{color:var(--ink-soft);flex:none}
+.ms-drop{position:absolute;left:0;right:0;top:100%;z-index:60;background:var(--card);border:1.5px solid var(--line);
+  border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);margin-top:4px;overflow:hidden}
+.ms-searchrow{padding:8px;border-bottom:1px solid var(--line)}
+.ms-searchrow input{width:100%;padding:.6rem .7rem;border:1.5px solid var(--line);border-radius:10px;
+  background:var(--card);color:var(--ink);font:inherit;min-height:44px}
+.ms-allrow{display:flex;gap:8px;padding:8px;border-bottom:1px solid var(--line)}
+.ms-allrow button{flex:1;min-height:40px;font-size:.82rem}
+.ms-list{max-height:220px;overflow-y:auto;padding:6px}
+.ms-empty{padding:14px;text-align:center;font-size:.85rem;color:var(--ink-soft)}
+.ms-row{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 10px;border:none;
+  border-radius:10px;background:none;color:var(--ink);cursor:pointer;text-align:left;font:inherit}
+.ms-row.on{background:var(--brand-soft)}
+.ms-row:disabled{opacity:.45;cursor:default}
+.ms-check{width:24px;height:24px;border-radius:50%;border:2px solid var(--line);background:none;color:#fff;
+  display:inline-flex;align-items:center;justify-content:center;font-size:.8rem;flex:none}
+.ms-row.on .ms-check{background:var(--brand);border-color:var(--brand)}
+.ms-main{flex:1;min-width:0;display:block}
+.ms-empname{display:block;font-weight:600;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-rate{display:block;font-size:.75rem;color:var(--ink-soft);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ms-done{width:calc(100% - 16px);margin:8px;min-height:44px}
+.en-preview{font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink-soft);margin-top:8px;min-height:1em}
