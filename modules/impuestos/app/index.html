@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Impuestos — ERP</title>
 <link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=7">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=8">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -104,7 +104,6 @@
         <input id="searchInput" type="search" placeholder="Buscar e-NCF, RNC…" autocomplete="off">
       </div>
       <button type="button" id="btnGlobalSearch" class="btn-ghost">Buscar</button>
-      <button type="button" id="btnSelectMode" class="btn-ghost">Seleccionar</button>
     </div>
 
     <div class="section-head only-desktop">
@@ -127,8 +126,29 @@
       <button type="button" id="btnCancelSelect" class="btn-ghost btn-sm">Cancelar</button>
     </div>
 
-    <div id="recordList"></div>
+    <div id="selectionTotals" class="selection-totals hidden"></div>
+    <div class="table-wrap" id="tableWrap">
+      <table class="inv-table" id="invTable">
+        <thead>
+          <tr>
+            <th class="c"><input type="checkbox" id="selectAll" title="Seleccionar todo"></th>
+            <th class="c">#</th>
+            <th>RNC Emisor</th>
+            <th>e-NCF</th>
+            <th>Fecha Emisión</th>
+            <th class="r">Monto Total</th>
+            <th class="r">ITBIS</th>
+            <th class="r">Subtotal</th>
+            <th class="c">Exento</th>
+            <th class="c">Retención</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="invTableBody"></tbody>
+      </table>
+    </div>
     <div id="recordEmpty" class="empty hidden"></div>
+    <p class="hint">Doble toque en una fila para editarla rápido · Shift+clic para seleccionar un rango.</p>
    </div>
   </section>
 </main>
@@ -230,6 +250,7 @@
     <div class="sheet-actions" style="margin-top:14px">
       <button type="button" class="btn-ghost btn-sm" id="btnDetailExtras">Datos 606</button>
       <button type="button" class="btn-ghost btn-sm" id="btnDetailEdit">Editar</button>
+      <button type="button" class="btn-ghost btn-sm" id="btnDetailQuick">Edición rápida</button>
       <button type="button" class="btn-mini danger" id="btnDetailDelete">Eliminar</button>
     </div>
   </div>
@@ -425,6 +446,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/impuestos/script.js?v=6"></script>
+<script src="/erp/modules/impuestos/script.js?v=7"></script>
 </body>
 </html>

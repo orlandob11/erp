@@ -284,6 +284,7 @@ def main():
         s, _, j = req("POST", rec_url, {"encf": "E430000000001", "rnc_emisor": TAX, "fecha": TODAY,
                                         "monto_total": 59, "itbis": 9})
         check("regla RNC: E43 permite RNC de la empresa", s == 201, (s, j))
+        rec_e43 = j["id"]
 
         s, _, j = req("POST", rec_url, {"encf": "A0200000001", "rnc_emisor": "101234567", "fecha": TODAY,
                                         "monto_total": 100, "itbis": 18})
@@ -315,6 +316,18 @@ def main():
         check("409: base_updated_at viejo", s == 409 and j.get("code") == "conflict" and j["record"]["id"] == rec1, (s, j))
         s, _, j = req("PATCH", API + "/records/" + rec1, {"itbis": 180, "base_updated_at": cur["updated_at"]})
         check("PATCH: con base vigente", s == 200, (s, j))
+
+        # Edicion rapida (tabla): sin _source aplica la regla RNC; con _source=quickedit no revalida (como saveEdit original)
+        s, _, j = req("PATCH", API + "/records/" + rec_e43, {"encf": "B0100000050"})
+        check("quickedit: PATCH manual sigue bloqueando RNC", s == 400 and j.get("code") == "rnc_blocked", (s, j))
+        s, _, j = req("PATCH", API + "/records/" + rec_e43, {"encf": "B0100000050", "_source": "quickedit"})
+        check("quickedit: _source=quickedit guarda", s == 200 and j.get("encf") == "B0100000050", (s, j))
+
+        # Toggle Exento/Retencion de la tabla (PATCH _source=toggle)
+        s, _, j = req("PATCH", API + "/records/" + rec1, {"exento": True, "itbis": 0, "_source": "toggle"})
+        check("toggle: exento se activa", s == 200 and j.get("exento") is True and j.get("itbis") == 0.0, (s, j))
+        s, _, j = req("PATCH", API + "/records/" + rec1, {"exento": False, "itbis": 180, "_source": "toggle"})
+        check("toggle: exento se revierte", s == 200 and j.get("exento") is False and j.get("itbis") == 180.0, (s, j))
 
         # Bulk extras sobre dos registros + borrado masivo
         s, _, j = req("POST", API + "/records/bulk", {"ids": [rec1, rec2], "fields": {"forma_pago": "02 - CHEQUES/TRANSFERENCIAS/DEPÓSITO"}})
@@ -416,6 +429,7 @@ def main():
               and 'id="view606Reports"' in page and 'id="btnBackReports"' in page
               and "‹ Volver a reportes" in page and "‹ Volver a impuestos" in page
               and 'id="btnNewReport"' not in page and 'id="btnAddRecordFab"' in page
+              and 'id="invTable"' in page and 'id="invTableBody"' in page and 'id="selectAll"' in page
               and 'id="addInvoiceMenuSheet"' in page and 'data-add-action="manual"' in page
               and 'data-add-action="scan"' in page and 'data-add-action="import"' in page, page[:200])
 

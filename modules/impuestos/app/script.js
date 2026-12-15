@@ -780,8 +780,9 @@ let meta = null;              // settings + catalogos DGII
 let reportsCache = [];
 let currentReport = null;     // reporte abierto (con records)
 let searchQ = "";
-let selectMode = false;
-const selected = new Set();
+let selected = new Set();
+let editingId = "";
+let lastExentoIdx = -1, lastRetIdx = -1;
 let lastCheckedIdx = -1;
 const pendingDeleteIds = new Set();
 let editingRecord = null;     // registro abriendo en el form (o null = nuevo)
@@ -1108,70 +1109,81 @@ function tipoBienShort(s) {
   const m = s.match(/^\d{2}/);
   return m ? m[0] : (s.split(" ")[0] || "");
 }
-function recordCardHTML(r, idx) {
-  const sel = selectMode && selected.has(r.id);
-  return '<div class="item rec-card' + (sel ? " sel" : "") + '" data-rec="' + esc(r.id) + '" data-idx="' + idx + '">' +
-    (selectMode ? '<label class="rec-check"><input type="checkbox" data-rec-check="' + esc(r.id) + '"' + (sel ? " checked" : "") + '></label>' : "") +
-    '<div class="item-main"><div class="item-title">' + esc(r.encf || "s/N") +
-    (r.exento ? ' <span class="badge badge-draft">Exento</span>' : "") + "</div>" +
-    '<div class="item-meta">' + esc(r.rnc_emisor || "—") + " · " + esc(r.fecha_display || "") + " · " + esc(tipoBienShort(r.tipo_bien)) + "</div></div>" +
-    '<div class="item-side"><span class="item-amount">' + esc(money(r.monto_total)) + "</span>" +
-    '<span class="item-sub">' + esc(money(r.itbis)) + " ITBIS</span></div>" +
-    '<button type="button" class="icon-btn rec-menu" data-rec-menu="' + esc(r.id) + '" aria-label="Acciones">⋮</button></div>';
+function invoiceRowHTML(r, idx) {
+  const sel = selected.has(r.id);
+  const warn = !!(meta && meta.settings && digitsOnly(meta.settings.tax_id) && digitsOnly(r.rnc_emisor) === digitsOnly(meta.settings.tax_id) && !/^E43/i.test(r.encf || ""));
+  const cls = (sel ? " selected" : "") + (warn ? " rnc-warn-row" : "");
+  const numTd = '<td class="idx">' + (idx + 1) + "</td>";
+  if (editingId === r.id) {
+    return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '" class="editing' + cls + '">' +
+      '<td class="c"><input type="checkbox" disabled' + (sel ? " checked" : "") + "></td>" + numTd +
+      '<td class="edit-input"><input data-field="rnc_emisor" inputmode="numeric" maxlength="11" value="' + esc(r.rnc_emisor) + '"></td>' +
+      '<td class="edit-input"><input data-field="encf" maxlength="13" value="' + esc(r.encf) + '"></td>' +
+      '<td class="edit-input"><input data-field="fecha" value="' + esc(r.fecha_display || r.fecha || "") + '" placeholder="DD/MM/AAAA"></td>' +
+      '<td class="edit-input"><input data-field="monto_total" inputmode="decimal" style="text-align:right" value="' + esc(r.monto_total) + '"></td>' +
+      '<td class="edit-input"><input data-field="itbis" inputmode="decimal" style="text-align:right" value="' + esc(r.exento ? 0 : r.itbis) + '"></td>' +
+      '<td class="num" data-subtotal-cell style="color:var(--ink-soft)">' + esc(money(effectiveSubtotal(r))) + "</td>" +
+      '<td class="c"><input type="checkbox" data-field="exento"' + (r.exento ? " checked" : "") + "></td>" +
+      '<td class="c"><input type="checkbox" data-field="retencion"' + (r.itbis_retenido !== null && r.itbis_retenido !== undefined ? " checked" : "") + "></td>" +
+      '<td><div class="row-actions"><button type="button" class="btn-primary btn-sm" data-save-edit="' + esc(r.id) + '">Guardar</button>' +
+      '<button type="button" class="btn-ghost btn-sm" data-cancel-edit>Cancelar</button></div></td></tr>';
+  }
+  return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '"' + (cls ? ' class="' + cls.trim() + '"' : "") + ">" +
+    '<td class="c"><input type="checkbox" data-cb="' + esc(r.id) + '" data-idx="' + idx + '"' + (sel ? " checked" : "") + "></td>" + numTd +
+    "<td>" + esc(r.rnc_emisor || "—") + "</td>" +
+    "<td>" + esc(r.encf || "s/N") + "</td>" +
+    "<td>" + esc(r.fecha_display || "") + "</td>" +
+    '<td class="num">' + esc(money(r.monto_total)) + "</td>" +
+    '<td class="num">' + esc(money(r.exento ? 0 : r.itbis)) + "</td>" +
+    '<td class="num" style="color:var(--ink-soft)">' + esc(money(effectiveSubtotal(r))) + "</td>" +
+    '<td class="c"><input type="checkbox" data-ex="' + esc(r.id) + '" data-idx="' + idx + '" title="Exento"' + (r.exento ? " checked" : "") + "></td>" +
+    '<td class="c"><input type="checkbox" data-ret="' + esc(r.id) + '" data-idx="' + idx + '" title="Retención de ITBIS"' + (r.itbis_retenido !== null && r.itbis_retenido !== undefined ? " checked" : "") + "></td>" +
+    '<td><div class="row-actions">' +
+    '<button type="button" class="icon-btn" data-quick="' + esc(r.id) + '" aria-label="Edición rápida" title="Edición rápida">' + icon("edit") + "</button>" +
+    '<button type="button" class="icon-btn" data-rec-menu="' + esc(r.id) + '" aria-label="Acciones" title="Acciones"><svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>' +
+    "</div></td></tr>";
 }
 function renderRecords() {
-  const list = $("#recordList"); if (!list) return;
+  const body = $("#invTableBody");
+  if (!body) return;
   const recs = visibleRecords();
-  list.innerHTML = recs.map(recordCardHTML).join("");
-  const empty = $("#recordEmpty");
+  if (currentReport && currentReport.records) {
+    const ids = new Set(currentReport.records.map((r) => r.id));
+    selected = new Set(Array.from(selected).filter((id) => ids.has(id)));
+  }
+  if (editingId && !recs.some((r) => r.id === editingId)) editingId = "";
+  body.innerHTML = recs.map(invoiceRowHTML).join("");
+  const empty = $("#recordEmpty"), wrap = $("#tableWrap");
   if (!recs.length) {
+    if (wrap) wrap.classList.add("hidden");
     empty.classList.remove("hidden");
     empty.innerHTML = currentReport
-      ? "<p>Sin facturas" + (searchQ ? " para “" + esc(searchQ) + "”" : "") + ".</p><p class='hint'>Toca ＋ para agregar manual o usa Escanear QR.</p>"
+      ? "<p>Sin facturas" + (searchQ ? " para “" + esc(searchQ) + "”" : "") + ".</p><p class='hint'>Toca ＋ para agregar (manual, escanear o importar).</p>"
       : "<p>Sin reporte seleccionado.</p><p class='hint'>Crea un reporte para empezar.</p>";
-  } else empty.classList.add("hidden");
+  } else {
+    empty.classList.add("hidden");
+    if (wrap) wrap.classList.remove("hidden");
+  }
+  const sa = $("#selectAll");
+  if (sa) sa.checked = recs.length > 0 && recs.every((r) => selected.has(r.id));
   updateSelectInfo();
   renderSummary();
 }
-function renderReportsList() {
-  const box = $("#reportList"); if (!box) return;
-  box.innerHTML = reportsCache.map((r) =>
-    '<div class="item" data-report-card="' + esc(r.id) + '"><div class="item-main">' +
-    '<div class="item-title">' + esc(periodLabel(r.period)) + "</div>" +
-    '<div class="item-meta">' + esc(r.name || "") + " · " + (r.count || 0) + " factura(s) · ITBIS " + esc(money(r.itbis)) + "</div></div>" +
-    '<div class="item-side"><span class="item-amount">' + esc(money(r.total)) + "</span></div>" +
-    '<button type="button" class="icon-btn" data-report-menu="' + esc(r.id) + '" aria-label="Acciones del reporte">⋮</button></div>').join("");
-  const empty = $("#reportEmpty");
-  if (!reportsCache.length) {
-    empty.classList.remove("hidden");
-    empty.innerHTML = "<p>Sin reportes todavía.</p><p class='hint'>Crea el primero con “Nuevo reporte”.</p>";
-  } else empty.classList.add("hidden");
-}
-function findRecord(id) {
-  if (!currentReport || !currentReport.records) return null;
-  return currentReport.records.find((r) => r.id === id) || null;
-}
-function upsertRecordLocal(rec, isNew) {
-  if (!currentReport || !currentReport.records) return;
-  if (isNew) currentReport.records.push(rec);
-  else {
-    const i = currentReport.records.findIndex((r) => r.id === rec.id);
-    if (i > -1) currentReport.records[i] = rec; else currentReport.records.push(rec);
-  }
-}
-
-/* ---------- seleccion multiple ---------- */
 function updateSelectInfo() {
   const el = $("#selectInfo");
   if (el) el.textContent = selected.size + " seleccionados";
   const bar = $("#selectBar");
-  if (bar && selectMode) bar.classList.toggle("hidden", selected.size === 0);
-}
-function setSelectMode(on) {
-  selectMode = on;
-  $("#btnSelectMode").textContent = on ? "Terminar" : "Seleccionar";
-  $("#selectBar").classList.toggle("hidden", !on || selected.size === 0);
-  renderRecords();
+  if (bar) bar.classList.toggle("hidden", selected.size === 0);
+  const tot = $("#selectionTotals");
+  if (tot) {
+    if (selected.size && currentReport && currentReport.records) {
+      const selRecs = currentReport.records.filter((r) => selected.has(r.id) && !pendingDeleteIds.has(r.id));
+      const t = selRecs.reduce((s, x) => s + (Number(x.monto_total) || 0), 0);
+      const it = selRecs.reduce((s, x) => s + (x.exento ? 0 : (Number(x.itbis) || 0)), 0);
+      tot.textContent = "Seleccionadas: " + selRecs.length + " · Total: " + money(t) + " · ITBIS: " + money(it);
+      tot.classList.toggle("hidden", !selRecs.length);
+    } else tot.classList.add("hidden");
+  }
 }
 function toggleSelect(id, idx, shift) {
   if (shift && lastCheckedIdx > -1 && idx > -1) {
@@ -1181,6 +1193,136 @@ function toggleSelect(id, idx, shift) {
   } else if (selected.has(id)) selected.delete(id); else selected.add(id);
   lastCheckedIdx = idx;
   renderRecords();
+}
+function rangeRecs(aIdx, bIdx) {
+  const vis = visibleRecords();
+  const a = Math.min(aIdx, bIdx), b = Math.max(aIdx, bIdx);
+  return vis.slice(a, b + 1);
+}
+
+/* ---------- edicion rapida en fila (como toggleEdit/saveEdit de la original) ---------- */
+function markInlineErr(tr, field) {
+  const inp = tr.querySelector('[data-field="' + field + '"]');
+  if (inp) { inp.classList.add("err"); inp.focus(); }
+}
+function startInlineEdit(id) {
+  editingId = id;
+  renderRecords();
+  const inp = document.querySelector('#invTableBody tr[data-id="' + id + '"] input[data-field="rnc_emisor"]');
+  if (inp) { inp.focus(); if (inp.select) inp.select(); }
+}
+function inlineRecalc(tr) {
+  const getEl = (f) => tr.querySelector('[data-field="' + f + '"]');
+  const total = parseFloat(getEl("monto_total") ? getEl("monto_total").value : "") || 0;
+  const exEl = getEl("exento");
+  const exento = !!(exEl && exEl.checked);
+  const itEl = getEl("itbis");
+  if (exento) { if (itEl) itEl.value = "0"; }
+  else if (itEl) {
+    const v = total > 0 ? Math.round(total / 118 * 18 * 100) / 100 : 0;
+    itEl.value = v ? v.toFixed(2) : "";
+  }
+  const sub = tr.querySelector("[data-subtotal-cell]");
+  if (sub) sub.textContent = money(total - (exento ? 0 : (parseFloat(itEl ? itEl.value : "") || 0)));
+}
+async function saveInlineEdit(id) {
+  const rec = findRecord(id);
+  const tr = document.querySelector('#invTableBody tr[data-id="' + id + '"]');
+  if (!rec || !tr) return;
+  const val = (f) => { const el = tr.querySelector('[data-field="' + f + '"]'); return el ? el.value : ""; };
+  const cb = (f) => { const el = tr.querySelector('[data-field="' + f + '"]'); return !!(el && el.checked); };
+  const fechaEl = tr.querySelector('[data-field="fecha"]');
+  if (fechaEl) autoFillFecha(fechaEl);
+  const rnc = digitsOnly(val("rnc_emisor"));
+  const encf = val("encf").trim();
+  if (rnc && rnc.length !== 9 && rnc.length !== 11) { markInlineErr(tr, "rnc_emisor"); toast("RNC inválido (debe tener 9 o 11 dígitos).", true); return; }
+  if (!encf) { markInlineErr(tr, "encf"); toast("e-NCF es obligatorio.", true); return; }
+  if (encf.length !== 11 && encf.length !== 13) { markInlineErr(tr, "encf"); toast("e-NCF inválido (11 o 13 caracteres).", true); return; }
+  const payload = {
+    encf: encf, rnc_emisor: rnc, fecha: val("fecha").trim(),
+    monto_total: parseFloat(val("monto_total")) || 0,
+    itbis: cb("exento") ? 0 : (parseFloat(val("itbis")) || 0),
+    exento: cb("exento"), base_updated_at: rec.updated_at, _source: "quickedit",
+  };
+  if (cb("retencion")) payload.aplicar_retencion = true; else payload.itbis_retenido = "";
+  try {
+    const out = await apiOrQueue({kind: "update", id: id, payload: payload},
+      () => api(API + "/606/records/" + id, {method: "PATCH", body: payload}));
+    if (out.queued) { editingId = ""; toast("Sin conexión: el cambio quedó en cola."); await reloadCurrent(); return; }
+    editingId = "";
+    upsertRecordLocal(out.res, false);
+    renderRecords(); updateReportTitle();
+    toast("Registro actualizado.");
+  } catch (e) {
+    if (e.status === 409) { editingId = ""; toast("El registro cambió en el servidor; se recargó la lista.", true); await reloadCurrent(); return; }
+    if (e.data && e.data.errors) {
+      const f = Object.keys(e.data.errors)[0];
+      markInlineErr(tr, f);
+      toast(e.data.errors[f], true);
+      return;
+    }
+    toast(e.message, true);
+  }
+}
+
+/* ---------- toggles Exento / Retencion (con Shift por rango, como la original) ---------- */
+async function patchQuickRecs(recs, buildPayload) {
+  let ok = 0;
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i];
+    try {
+      const out = await api(API + "/606/records/" + r.id, {method: "PATCH", body: buildPayload(r), quiet: true});
+      if (out && out.id) upsertRecordLocal(out, false);
+      ok++;
+    } catch (e) { /* se recarga al final y se reporta abajo */ }
+  }
+  renderRecords();
+  return ok;
+}
+async function handleExentoClick(id, idx, shift) {
+  const vis = visibleRecords();
+  if (shift && lastExentoIdx > -1 && vis[lastExentoIdx]) {
+    const val = !!vis[lastExentoIdx].exento;
+    const range = rangeRecs(lastExentoIdx, idx);
+    const n = await patchQuickRecs(range, (r) => ({
+      exento: val,
+      itbis: val ? 0 : (Number(r.monto_total) > 0 ? Math.round(Number(r.monto_total) / 118 * 18 * 100) / 100 : 0),
+      base_updated_at: r.updated_at, _source: "toggle",
+    }));
+    toast(n === range.length ? "Exento aplicado a " + range.length + " factura(s)." : "Aplicado en " + n + " de " + range.length + ".", n !== range.length);
+  } else {
+    const rec = findRecord(id);
+    if (!rec) return;
+    const newEx = !rec.exento;
+    const n = await patchQuickRecs([rec], (r) => ({
+      exento: newEx,
+      itbis: newEx ? 0 : (Number(r.monto_total) > 0 ? Math.round(Number(r.monto_total) / 118 * 18 * 100) / 100 : 0),
+      base_updated_at: r.updated_at, _source: "toggle",
+    }));
+    if (!n) { toast("No se pudo actualizar el registro.", true); await reloadCurrent(); }
+  }
+  lastExentoIdx = idx;
+}
+async function handleRetencionClick(id, idx, shift) {
+  const vis = visibleRecords();
+  const hasRet = (r) => r.itbis_retenido !== null && r.itbis_retenido !== undefined;
+  if (shift && lastRetIdx > -1 && vis[lastRetIdx]) {
+    const targetHas = hasRet(vis[lastRetIdx]);
+    const range = rangeRecs(lastRetIdx, idx);
+    const n = await patchQuickRecs(range, (r) => targetHas
+      ? {itbis_retenido: "", base_updated_at: r.updated_at, _source: "toggle"}
+      : {aplicar_retencion: true, base_updated_at: r.updated_at, _source: "toggle"});
+    toast(n === range.length ? "Retención aplicada a " + range.length + " factura(s)." : "Aplicado en " + n + " de " + range.length + ".", n !== range.length);
+  } else {
+    const rec = findRecord(id);
+    if (!rec) return;
+    const clear = hasRet(rec);
+    const n = await patchQuickRecs([rec], (r) => clear
+      ? {itbis_retenido: "", base_updated_at: r.updated_at, _source: "toggle"}
+      : {aplicar_retencion: true, base_updated_at: r.updated_at, _source: "toggle"});
+    if (!n) { toast("No se pudo actualizar el registro.", true); await reloadCurrent(); }
+  }
+  lastRetIdx = idx;
 }
 
 /* ---------- formulario de factura ---------- */
@@ -2391,6 +2533,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   /* detalle */
   bindOnce("#btnDetailEdit", "click", () => { if (detailRecord) { closeSheet("recordDetailSheet"); openRecordForm(detailRecord); } });
+  bindOnce("#btnDetailQuick", "click", () => { if (detailRecord) { const id = detailRecord.id; closeSheet("recordDetailSheet"); startInlineEdit(id); } });
   bindOnce("#btnDetailExtras", "click", () => { if (detailRecord) { closeSheet("recordDetailSheet"); openExtras([detailRecord]); } });
   bindOnce("#btnDetailDelete", "click", async () => {
     if (!detailRecord) return;
@@ -2413,26 +2556,53 @@ document.addEventListener("DOMContentLoaded", () => {
   /* extras */
   bindOnce("#extrasForm", "submit", submitExtras);
   /* lista de registros (delegacion) */
-  const list = $("#recordList");
-  if (list) list.addEventListener("click", (e) => {
-    const menuBtn = e.target.closest("[data-rec-menu]");
-    if (menuBtn) {
-      const rec = findRecord(menuBtn.dataset.recMenu);
-      if (rec) openRecordDetail(rec);
-      return;
-    }
-    const chk = e.target.closest("[data-rec-check]");
-    const card = e.target.closest("[data-rec]");
-    if (!card) return;
-    const id = card.dataset.rec;
-    const idx = Number(card.dataset.idx);
-    if (chk || selectMode) { toggleSelect(id, idx, e.shiftKey); return; }
-    const rec = findRecord(id);
-    if (rec) openRecordDetail(rec);
+  const tbody = $("#invTableBody");
+  if (tbody) {
+    tbody.addEventListener("click", (e) => {
+      const menuBtn = e.target.closest("[data-rec-menu]");
+      if (menuBtn) { const rec = findRecord(menuBtn.dataset.recMenu); if (rec) openRecordDetail(rec); return; }
+      const quickBtn = e.target.closest("[data-quick]");
+      if (quickBtn) { startInlineEdit(quickBtn.dataset.quick); return; }
+      const saveBtn = e.target.closest("[data-save-edit]");
+      if (saveBtn) { saveInlineEdit(saveBtn.dataset.saveEdit); return; }
+      if (e.target.closest("[data-cancel-edit]")) { editingId = ""; renderRecords(); return; }
+      const cb = e.target.closest("[data-cb]");
+      if (cb) { toggleSelect(cb.dataset.cb, Number(cb.dataset.idx), e.shiftKey); return; }
+      const ex = e.target.closest("[data-ex]");
+      if (ex) { handleExentoClick(ex.dataset.ex, Number(ex.dataset.idx), e.shiftKey); return; }
+      const ret = e.target.closest("[data-ret]");
+      if (ret) { handleRetencionClick(ret.dataset.ret, Number(ret.dataset.idx), e.shiftKey); return; }
+    });
+    tbody.addEventListener("dblclick", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "BUTTON") return;
+      const tr = e.target.closest("tr[data-id]");
+      if (tr) startInlineEdit(tr.dataset.id);
+    });
+    tbody.addEventListener("input", (e) => {
+      const tr = e.target.closest("tr[data-id]");
+      if (!tr) return;
+      if (e.target.matches('[data-field="monto_total"]') || e.target.matches('[data-field="itbis"]')) inlineRecalc(tr);
+    });
+    tbody.addEventListener("change", (e) => {
+      const tr = e.target.closest("tr[data-id]");
+      if (!tr) return;
+      if (e.target.matches('[data-field="exento"]')) inlineRecalc(tr);
+      if (e.target.matches('[data-field="fecha"]')) autoFillFecha(e.target);
+    });
+    tbody.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.target.tagName !== "INPUT" || !editingId) return;
+      const tr = e.target.closest("tr[data-id]");
+      if (tr && tr.dataset.id === editingId) { e.preventDefault(); saveInlineEdit(editingId); }
+    });
+  }
+  bindOnce("#selectAll", "change", (e) => {
+    const vis = visibleRecords();
+    selected.clear();
+    if (e.target.checked) vis.forEach((r) => selected.add(r.id));
+    renderRecords();
   });
   /* seleccion */
-  bindOnce("#btnSelectMode", "click", () => setSelectMode(!selectMode));
-  bindOnce("#btnCancelSelect", "click", () => { selected.clear(); setSelectMode(false); });
+  bindOnce("#btnCancelSelect", "click", () => { selected.clear(); renderRecords(); });
   bindOnce("#btnBulkExtras", "click", () => {
     const recs = Array.from(selected).map(findRecord).filter(Boolean);
     if (recs.length) openExtras(recs);

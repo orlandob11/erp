@@ -707,3 +707,32 @@ button .ico{vertical-align:-.2em}
 .menu-item .ei-ico svg{width:22px;height:22px}
 .menu-item .ei-title{font-weight:700;display:block;font-size:.98rem}
 .menu-item .ei-sub{color:var(--ink-soft);font-size:.8rem;display:block;overflow-wrap:anywhere}
+
+/* Tabla de facturas del 606 (misma estructura que la app original) */
+.table-wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:var(--specular),var(--shadow);margin-bottom:8px;-webkit-overflow-scrolling:touch}
+.inv-table{border-collapse:collapse;width:100%;min-width:780px;font-size:.92rem}
+.inv-table th{text-align:left;padding:10px;color:var(--ink-soft);font-size:.76rem;text-transform:uppercase;
+  letter-spacing:.04em;border-bottom:1px solid var(--line);white-space:nowrap;background:rgba(15,118,110,.05)}
+.inv-table td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.inv-table tbody tr:last-child td{border-bottom:none}
+.inv-table tbody tr:hover td{background:rgba(15,118,110,.05)}
+.inv-table tbody tr:active td{background:var(--brand-soft)}
+.inv-table tr.selected td{background:rgba(15,118,110,.10)}
+.inv-table th.r,.inv-table td.r,.inv-table td.num{text-align:right}
+.inv-table td.num{font-variant-numeric:tabular-nums}
+.inv-table th.c,.inv-table td.c{text-align:center}
+.inv-table td.idx{color:var(--ink-soft);font-size:.82rem;text-align:center}
+.inv-table input[type="checkbox"]{width:18px;height:18px;accent-color:var(--brand);vertical-align:middle}
+.inv-table .edit-input input{width:100%;min-width:88px;padding:.45rem .5rem;border:1.5px solid var(--line);
+  border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:.9rem}
+.inv-table .edit-input input:focus{outline:2px solid var(--brand);outline-offset:1px}
+.inv-table .edit-input input.err{box-shadow:0 0 0 2px #B3441E}
+.inv-table .row-actions{display:flex;gap:6px;align-items:center}
+.inv-table .rnc-warn-row td{background:#FFF3CD!important}
+.selection-totals{font-size:.85rem;color:var(--ink-soft);margin:0 2px 8px;font-weight:600}
+@media(prefers-color-scheme:dark){
+  .inv-table th{background:rgba(255,255,255,.04)}
+  .inv-table .edit-input input{background:var(--card)}
+  .inv-table .rnc-warn-row td{background:rgba(255,193,7,.18)!important}
+}

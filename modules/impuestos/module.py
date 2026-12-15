@@ -616,8 +616,10 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
         errs["monto_retencion_renta"] = "Monto Retención Renta es obligatorio cuando hay Tipo de Retención en ISR."
 
     # Regla RNC condicional (no al escanear QR segun plan; "legacy" =
-    # datos historicos ya guardados en la app original, migracion fiel)
-    if source not in ("scan", "legacy"):
+    # datos historicos ya guardados en la app original, migracion fiel;
+    # "quickedit"/"toggle" = edicion rapida en fila y toggles Exento/
+    # Retencion de la tabla, que en la original no revalidaban esta regla)
+    if source not in ("scan", "legacy", "quickedit", "toggle"):
         status, msg = check_rnc_rule(cfg, encf, rnc)
         if status == "ask-cedula":
             errs.setdefault("rnc_emisor", "E41 requiere la cédula o RNC del proveedor (no el de tu empresa).")
@@ -1009,10 +1011,11 @@ def patch_record(h, m, q):
                        "record": record_public(row)}, 409)
     cfg = get_cfg(h, conn)
     data = dict(data)
+    source = clean_str(data.pop("_source", ""), 20) or "manual"
     data["_retencion_pct"] = cfg["retencion_pct"]
     f = normalize_fields(data, base=row)
     report = get_report_row(conn, row["report_id"])
-    errs, code = validate_fields(conn, cfg, f, report, exclude_id=row["id"], source="manual")
+    errs, code = validate_fields(conn, cfg, f, report, exclude_id=row["id"], source=source)
     if errs:
         return err_response(h, errs, code)
     update_record(conn, row["id"], f)
