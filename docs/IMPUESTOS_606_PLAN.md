@@ -19,16 +19,25 @@
   multitenencia): mismo DDL, mismas columnas. El módulo las crea **en la BD
   del tenant** (`init_db`) y se importan los datos reales desde el snapshot
   de la app original (10 reportes, **761 facturas**).
+- **Multi-tenancy: NO se porta** de la app original. La capa de
+  empresas/usuarios/invitaciones/planes/sesiones **la pone el ERP**
+  (membresías por correo, BD por empresa, suscripciones en `/super/`,
+  sesión compartida con CSRF/throttle/auditoría). El módulo entra como
+  cualquier otro: `h.db()` del tenant, `require_auth`, activación por
+  empresa. Nada de `companies`/`users`/`invites`/`sessions_auth` propios.
 - **Modelo de datos**: la app original guarda todo en un JSON `snapshot` por
   empresa sincronizado desde el cliente. En el ERP eso se convierte a
-  **relacional por tenant** (como Gastos/Nómina): servidor autoritativo,
-  sin snapshot ni merge 409 en el cliente. La sincronización en vivo se
-  cubre con recarga al volver + SSE solo para el flujo de escaneo remoto.
-- **Alcance de esta fase**: paridad funcional con 606-v2 (salvo decisiones
-  marcadas abajo): CRUD de reportes/facturas con sus validaciones,
+  **relacional por tenant** (como Gastos/Nómina): servidor autoritativo.
+  Las funciones de colaboración se portan adaptadas: guardarraíl **409 por
+  `updated_at`** (la columna ya existe — sin cambios de esquema), merge por
+  entidad al recargar, **SSE de operaciones** para co-edición en vivo y
+  escaneo remoto, y **cola offline** en cliente con flush al reconectar.
+- **Alcance de esta fase**: paridad funcional completa con 606-v2 — todas
+  sus funciones (CRUD de reportes/facturas con sus validaciones,
   escaneo QR (local y remoto por móvil emparejado), consulta DGII por URL,
   importación TXT/CSV, exportación TXT/CSV/XLSX byte-compatible, edición
-  masiva, búsqueda, PWA/offline básico, herramientas IA y buscador Ctrl+K.
+  masiva, búsqueda, colaboración en vivo por enlace (SSE + guardarraíl 409),
+  PWA y cola offline, herramientas IA y buscador Ctrl+K.
 
 ## 2. Lo que hace hoy la app original (inventario verificado)
 
@@ -79,7 +88,11 @@ buena la migración.
 
 ### 2.4 Funcionalidades (por grupo)
 
-**Auth y multiusuario**
+> **No se porta (lo provee el ERP):** `companies`, `users`, `invites`,
+> planes, `sessions_auth`, login con selector de empresa y el almacenamiento
+> en `snapshots`. En el ERP eso es núcleo (membresías) + BD por tenant.
+
+**Auth y multiusuario (solo como referencia de lo que el ERP ya cubre)**
 - Setup, login **con selector de empresa cuando el correo existe en varias**
   (`696a262`), logout, cambio de clave, invitaciones por código
   (`/api/invites`, `/api/invite/accept`), planes con límite de usuarios.
@@ -196,6 +209,8 @@ modules/impuestos/
 | DGII | `POST /606/dgii-lookup {url\|encf+rnc+fecha}` → proxy con allowlist `ecf.dgii.gov.do/ecf/` |
 | Escaneo remoto | `POST /606/scan-session`, `GET /606/scan-session/<id>/events` (SSE), `POST /606/scan-session/<id>/scan`, `DELETE ...` |
 | Ajustes | `GET/POST /606/settings` (taxId, allowPastDates, allowedNcfPrefixes, retencionPct — en `settings` del tenant) |
+| Colaboración | `POST /606/share` (crear sesión), `GET /606/share/<code>/events` (SSE), `POST /606/share/<code>/op` (broadcast tras mutar), `kick/leave/close`; misma forma que la original, sobre registros REST |
+| Offline | Cola en cliente (localStorage) de mutaciones; flush al reconectar contra los mismos endpoints. Sin endpoints nuevos |
 
 ### 3.3 Validaciones a portar (todas las de la original)
 
@@ -249,9 +264,29 @@ el servidor revalida todo (400 con campo).
   módulo se suma con assets versionados (`?v=`). Shortcuts del manifiesto
   del módulo: «Nueva factura 606» y «Escanear QR» (apuntan a
   `?seccion=606&accion=...`).
-- Cola offline de registros (localStorage + flush al reconectar) como
-  mejora posterior; la primera entrega asume conexión (el escaneo remoto
-  ya requiere red local entre dispositivos).
+- Cola offline de registros (localStorage + flush al reconectar), portada
+  en §3.7bis; el escaneo remoto ya requiere red local entre dispositivos.
+
+### 3.7bis Colaboración en vivo y offline (portadas, adaptadas)
+
+- **Conflictos 409**: `PATCH` acepta `base_updated_at`; si el registro cambió
+  desde que se cargó, responde **409** con el registro actual y la UI ofrece
+  recargar/mezclar por entidad (equivalente al merge de la original, sin
+  snapshot). Sin columnas nuevas: se usa el `updated_at` existente.
+- **Sesiones compartidas por enlace** (`/api/share/*` de la original): el
+  anfitrión crea la sesión (código), los invitados se unen por enlace, la
+  presencia (quién está conectado) y las operaciones se difunden por **SSE**
+  (`report_changed`, `record_changed`, `record_deleted`, `presence`).
+  A diferencia de la original, las ops no llevan el snapshot: llevan el
+  `id` y la entidad mutada; cada cliente recarga esa entidad por REST.
+  Kick/leave/close igual que hoy. Registro en memoria del proceso (ERP de
+  un solo proceso): sesiones vivas o nada, sin persistencia.
+- **Escaneo remoto**: es una sesión de colaboración de solo lectura de
+  escaneo (mismo mecanismo SSE, canal del reporte destino).
+- **Offline**: cola local de mutaciones (crear/editar/borrar registros)
+  con flush secuencial al reconectar y manejo de 409 por fila (se reporta
+  la fila en conflicto y se ofrece recargar). El SW del módulo cachea
+  assets; los datos siempre vienen del servidor al abrir.
 
 ### 3.8 IA y buscador (como los demás módulos)
 
@@ -273,13 +308,20 @@ el servidor revalida todo (400 con campo).
   snapshot. Alternativa de un solo uso: copiar las filas dormidas de la
   central a `tenants/co_default.db` (mismo resultado; se prefiere el
   snapshot por ser la fuente más nueva).
+- **No se importan** `companies`, `users`, `invites` ni planes de la app
+  original: el tenant destino es el del ERP (las empresas se crean en
+  `/super/` y los usuarios por correo/membresías del núcleo). Del snapshot
+  solo viajan `reports`, `records` y settings (`taxId` → setting
+  `tax_id` del módulo; `allowPastDates`, `allowedNcfPrefixes`,
+  `retencionPct`).
 
 ### 3.10 Seguridad heredada del ERP (gratis)
 
 Sesión compartida, CSRF explícito, throttle en BD, auditoría (`h.audit`
-en exportaciones/borrados), aislamiento por tenant (fotos/escaneos son
-registros, no archivos; el proxy DGII es la única salida externa y va
-con allowlist), límites de plan del núcleo.
+en exportaciones/borrados/co-edición), aislamiento por tenant (los
+escaneos son registros, no archivos; las sesiones de colaboración viven
+solo en memoria del proceso y expiran; el proxy DGII es la única salida
+externa y va con allowlist), límites de plan del núcleo.
 
 ## 4. Fases de implementación (PRs)
 
@@ -289,19 +331,24 @@ con allowlist), límites de plan del núcleo.
 | **F1** | CRUD reportes/registros: formulario fila + sheet, catálogos DGII, validaciones completas (NCF único, prefijos, periodo, RNC rules, retención, exento/subtotal), selección múltiple, edición masiva, undo | Suite del módulo (flujo completo + validaciones) |
 | **F2** | Exportaciones TXT/CSV/XLSX byte-compatibles + importaciones TXT/CSV (mapeo + pegar texto + valor fijo) | Golden tests contra salidas de la app original sobre el mismo dataset |
 | **F3** | Escaneo: QR local (BarcodeDetector + jsQR), URL DGII + proxy allowlist, emparejamiento móvil por QR con SSE | Prueba con QR real de un timbre e-CF; sesión remota E2E |
-| **F4** | IA tools + buscador Ctrl+K + dashboard + shortcuts PWA; auditoría de exportaciones | Suite IA + smoke + aislamiento en verde |
+| **F4** | Colaboración en vivo (sesiones por enlace + SSE de operaciones + presencia), guardarraíl 409 por `updated_at`, cola offline con flush; IA tools + buscador Ctrl+K + dashboard + shortcuts PWA; auditoría de exportaciones | Suite IA + smoke + aislamiento en verde; prueba de conflicto 409 y de sesión compartida E2E |
 
 Ramas cortas apiladas sobre `consolidated`; `main` solo recibe merges
 explícitos. La app original (8087) **no se toca** en ninguna fase.
 
 ## 5. Riesgos y decisiones abiertas
 
-1. **Snapshot → relacional**: se pierde el merge-offline 409 de la
-   original. Mitigación: servidor autoritativo + recarga; la cola offline
-   queda como mejora posterior si se echa en falta.
-2. **Co-edición compartida por enlace** (`/api/share/*`): no se porta en
-   esta fase (el ERP ya trae cuentas por membresía); SSE solo para el
-   escaneo remoto. Reevaluar si se usa en la práctica.
+1. **Snapshot → relacional**: el merge 409 de la original era sobre el
+   snapshot completo; aquí el guardarraíl es por registro (`updated_at` +
+   `base_updated_at` en PATCH) y el merge es por entidad al recargar. La
+   edición concurrente del *mismo* registro no mezcla campos automáticamente:
+   gana el último guardado tras el aviso 409 (mismo comportamiento visible
+   si el usuario recarga y reaplica). La cola offline (§3.7bis) sí se porta.
+2. **Co-edición compartida por enlace**: se porta adaptada (§3.7bis) sobre
+   las cuentas/membresías del ERP (sin usuarios invitados de la app
+   original: el enlace exige sesión ERP válida del tenant). Las sesiones
+   viven en memoria del proceso: un reinicio las pierde (igual que hoy el
+   escaneo remoto); los datos ya están en BD.
 3. **OCR (`a3772db`)**: existió y ya no está en el código. Reintroducirlo
    con Tesseract.js (~MBs de wasm) solo si el QR+DGII no cubre los
    comprobantes físicos sin QR.
