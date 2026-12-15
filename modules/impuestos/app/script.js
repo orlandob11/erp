@@ -974,14 +974,7 @@ function fillCatalogSelects() {
 async function loadReports() {
   const r = await api(API + "/606/reports");
   reportsCache = r.reports || [];
-  renderReportSelect();
   renderReportsList();
-}
-function renderReportSelect() {
-  const sel = $("#reportSelect"); if (!sel) return;
-  sel.innerHTML = reportsCache.map((r) =>
-    '<option value="' + esc(r.id) + '">' + esc(periodLabel(r.period)) + " (" + (r.count || 0) + ")</option>").join("");
-  if (currentReport) sel.value = currentReport.id;
 }
 function pickInitialReport() {
   const params = new URLSearchParams(location.search);
@@ -1008,7 +1001,7 @@ async function openReport(id, keepTab, silentUrl) {
   currentReport = r;
   try { localStorage.setItem("f606-current-id", id); } catch (e) {}
   if (!silentUrl) pushReportUrl(r);
-  renderReportSelect(); updateReportTitle(); renderSummary(); renderRecords(); renderHubSub();
+  updateReportTitle(); renderSummary(); renderRecords(); renderHubSub();
   if (!keepTab) { setActiveTab("606"); show606Detail(); }
 }
 async function reloadCurrent() {
@@ -1019,8 +1012,6 @@ function updateReportTitle() {
   const el = $("#currentReportTitle");
   if (currentReport) el.textContent = "606 · " + periodShort(currentReport.period) + " (" + (currentReport.records ? currentReport.records.length : 0) + ")";
   else el.textContent = "606 · Sin reporte";
-  const pick = $("#reportPickRow");
-  if (pick) pick.classList.toggle("hidden", !reportsCache.length);
 }
 function pushReportUrl(r) {
   const url = new URL(location.href);
@@ -2475,8 +2466,6 @@ document.addEventListener("DOMContentLoaded", () => {
   bindOnce("#btnBackImpuestosList", "click", goHub);
   bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
   bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
-  bindOnce("#reportSelect", "change", (e) => openReport(e.target.value, true));
-  bindOnce("#btnNewReportTop", "click", createReportFlow);
   bindOnce("#btnNewReport", "click", createReportFlow);
   bindOnce("#btnNewRecordDesktop", "click", () => { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); });
   bindOnce("#btnAddRecordFab", "click", () => { if (currentReport) openRecordForm(null); else createReportFlow(); });

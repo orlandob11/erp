@@ -605,7 +605,6 @@ button .ico{vertical-align:-.2em}
 /* ===== Impuestos 606 (propio del modulo) ===== */
 .only-mobile{display:none!important}
 @media(max-width:899px){.only-mobile{display:flex!important}}
-.report-pick-row{display:flex;gap:10px;align-items:flex-end;margin-bottom:12px}
 .section-head{display:flex;align-items:center;gap:8px;margin:14px 0 10px;flex-wrap:wrap}
 .section-head h2{margin:0;font-size:1.15rem}
 .share-presence{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#e8f5f1;border:1px solid #bfe3d8;border-radius:14px;padding:8px 10px;margin-bottom:10px}
