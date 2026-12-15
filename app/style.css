@@ -452,7 +452,10 @@ button.sum-card{cursor:pointer}
 .app-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 10px;
   max-width:560px;margin:10px auto 22px}
 @media(min-width:700px){
-  .app-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:26px 18px;max-width:640px;margin-left:0}
+  .app-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:26px 18px;max-width:none;margin-left:0}
+}
+@media(min-width:1100px){
+  .app-grid{grid-template-columns:repeat(8,minmax(0,1fr))}
 }
 .app-tile{background:none;border:none;display:flex;flex-direction:column;align-items:center;gap:6px;
   padding:2px 0 0;color:var(--ink);text-align:center;min-height:0;font:inherit;cursor:pointer;
