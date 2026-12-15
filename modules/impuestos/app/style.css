@@ -659,3 +659,41 @@ button .ico{vertical-align:-.2em}
 .sub-card .sub-title{font-weight:700;font-size:1.02rem}
 .sub-card .sub-arrow{color:var(--ink-soft);flex:none}
 .sub-card.disabled{opacity:.6;cursor:default}
+
+/* ===== Kit generico (faltaba al copiar el style de Gastos, que renombro
+   .item -> .expense-item): alias exactos de la plantilla para que las
+   cards de reportes/facturas/busqueda se pinten como en el resto del ERP ===== */
+.item{box-shadow:var(--specular),var(--shadow)}
+.item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:12px;margin-bottom:10px;align-items:flex-start;width:100%;text-align:left;color:var(--ink)}
+.item:active{border-color:var(--brand)}
+.item-main{flex:1;min-width:0}
+.item-title{font-weight:700;font-size:1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item-meta{color:var(--ink-soft);font-size:.83rem;margin-top:2px;overflow-wrap:anywhere}
+.item-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:none;max-width:60%}
+.item-amount{font-weight:800;font-size:1.02rem;overflow-wrap:anywhere;text-align:right}
+.check-row{display:flex;align-items:flex-start;gap:10px;font-weight:600;color:var(--ink);margin:0 0 .85rem}
+.check-row input{width:22px;height:22px;accent-color:var(--brand);flex:none;margin-top:1px}
+.check-row small{display:block;color:var(--ink-soft);font-weight:400}
+.field-error{display:block;color:#b91c1c;font-size:.82rem;font-weight:600;margin-top:.3rem;overflow-wrap:anywhere}
+.mf-input{width:100%;max-width:100%;min-width:0;margin-top:.35rem;padding:.72rem .8rem;border:1.5px solid var(--line);
+  border-radius:12px;background:var(--card);color:var(--ink);font-size:1rem;min-height:var(--tap)}
+/* calendario del kit (clases que genera openCalendar) */
+.cal-pop{position:fixed;z-index:60;background:rgba(255,255,255,.94);border:1px solid var(--glass-line);
+  border-radius:20px;box-shadow:0 16px 40px rgba(16,40,36,.22);padding:14px;width:min(320px,94vw);
+  -webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);
+  animation:dialogIn .2s ease-out}
+.cal-head{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.cal-head .cal-title{flex:1;text-align:center;font-weight:800;text-transform:capitalize}
+.cal-nav{background:var(--brand-soft);border:none;color:var(--brand-dark);width:40px;height:40px;border-radius:12px;font-size:1.1rem;flex:none}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.cal-dow{font-size:.68rem;font-weight:700;color:var(--ink-soft);text-align:center;padding:4px 0;text-transform:uppercase}
+.cal-day{border:none;background:transparent;min-height:40px;border-radius:10px;font-weight:600;color:var(--ink);padding:2px}
+.cal-day:hover{background:var(--brand-soft)}
+.cal-day.today{box-shadow:inset 0 0 0 2px var(--brand)}
+.cal-day.selected{background:var(--brand);color:#fff}
+.cal-day:disabled{opacity:.32;cursor:default}
+.cal-day.empty{background:transparent;cursor:default}
+.cal-foot{display:flex;gap:8px;margin-top:10px}
+.cal-foot button{flex:1}
+@media(prefers-color-scheme:dark){.cal-pop{background:rgba(26,34,32,.94)}}

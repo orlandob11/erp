@@ -416,6 +416,11 @@ def main():
               and 'id="view606Reports"' in page and 'id="btnBackReports"' in page
               and 'id="btnBackImpuestos"' in page, page[:200])
 
+        with urllib.request.urlopen(BASE + "/modules/impuestos/style.css") as resp:
+            css_txt = resp.read().decode("utf-8", "replace")
+        check("css: familia .item (cards) y .field-error definidas",
+              ".item{display:flex" in css_txt and ".field-error{" in css_txt and ".check-row{" in css_txt, css_txt[:120])
+
         golden_check()
         share_unit_check()
         return 1 if fails else 0
