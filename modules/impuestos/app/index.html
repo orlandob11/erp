@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Impuestos — ERP</title>
 <link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=4">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=5">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -74,8 +74,8 @@
   <!-- ===== Pestaña 606: primero el listado de reportes ===== -->
   <section data-tab-panel="606" class="hidden">
    <div id="view606Reports">
+    <button type="button" id="btnBackImpuestosList" class="back-btn">‹ Volver a impuestos</button>
     <div class="section-head">
-      <button type="button" id="btnBackImpuestosList" class="btn-ghost btn-sm">‹ Impuestos</button>
       <h2>Reportes 606</h2><span class="spacer"></span>
       <button type="button" id="btnNewReport" class="btn-primary btn-sm">＋ Nuevo reporte</button>
     </div>
@@ -86,10 +86,7 @@
    </div>
 
    <div id="view606Detail" class="hidden">
-    <div class="section-head">
-      <button type="button" id="btnBackReports" class="btn-ghost btn-sm">‹ Reportes</button>
-      <button type="button" id="btnBackImpuestos" class="btn-ghost btn-sm">‹ Impuestos</button>
-    </div>
+    <button type="button" id="btnBackReports" class="back-btn">‹ Volver a reportes</button>
 
     <div id="reportPickRow" class="report-pick-row hidden">
       <label style="flex:1;min-width:0">Reporte 606

@@ -697,3 +697,7 @@ button .ico{vertical-align:-.2em}
 .cal-foot{display:flex;gap:8px;margin-top:10px}
 .cal-foot button{flex:1}
 @media(prefers-color-scheme:dark){.cal-pop{background:rgba(26,34,32,.94)}}
+
+/* Boton de volver (mismo patron que Nomina: "‹ Volver a …") */
+.back-btn{background:none;border:none;color:var(--brand-dark);font-weight:700;font-size:1rem;
+  padding:8px 0;min-height:var(--tap);cursor:pointer;text-align:left}

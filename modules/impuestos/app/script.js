@@ -2472,7 +2472,6 @@ document.addEventListener("DOMContentLoaded", () => {
   bindOnce("#btnRefresh", "click", () => reloadCurrent());
   bindOnce("#btnOpen606", "click", goTo606);
   bindOnce("#btnBackReports", "click", show606List);
-  bindOnce("#btnBackImpuestos", "click", goHub);
   bindOnce("#btnBackImpuestosList", "click", goHub);
   bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
   bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
