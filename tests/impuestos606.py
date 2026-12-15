@@ -430,6 +430,7 @@ def main():
               and "‹ Volver a reportes" in page and "‹ Volver a impuestos" in page
               and 'id="btnNewReport"' not in page and 'id="btnAddRecordFab"' in page
               and 'id="invTable"' in page and 'id="invTableBody"' in page and 'id="selectAll"' in page
+              and 'id="exportMenu"' in page and 'id="actionsMenu"' in page and 'id="btnShare"' not in page
               and 'id="addInvoiceMenuSheet"' in page and 'data-add-action="manual"' in page
               and 'data-add-action="scan"' in page and 'data-add-action="import"' in page, page[:200])
 

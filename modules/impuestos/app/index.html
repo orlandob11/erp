@@ -89,10 +89,24 @@
 
     <div class="section-head">
       <h2 id="currentReportTitle">606</h2>
-      <span class="spacer"></span>
-      <button type="button" id="btnShare" class="btn-ghost btn-sm">Compartir</button>
-      <button type="button" id="btnExportMenu" class="btn-ghost btn-sm">Exportar</button>
-      <button type="button" id="btnOpenSettings606" class="btn-ghost btn-sm">Ajustes</button>
+    </div>
+    <div class="detail-actions">
+      <div class="export-wrap"><button type="button" class="btn-primary" data-action="export-menu" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg> Exportar ▾</button>
+      <div class="export-menu align-left hidden" id="exportMenu" role="menu">
+        <button type="button" class="export-item" data-export="txt" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span><span class="ei-main"><span class="ei-title">Formato TXT (DGII)</span><span class="ei-sub">Archivo oficial para la DGII</span></span></button>
+        <button type="button" class="export-item" data-export="csv" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg></span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>
+        <button type="button" class="export-item" data-export="xlsx" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg></span><span class="ei-main"><span class="ei-title">Excel</span><span class="ei-sub">Planilla .xlsx con hoja 606</span></span></button>
+      </div></div>
+      <div class="export-wrap"><button type="button" class="btn-ghost" data-action="actions-menu" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l2.2 2.2M7.1 16.9l2.2 2.2"/></svg> Acciones ▾</button>
+      <div class="export-menu hidden" id="actionsMenu" role="menu">
+        <button type="button" class="export-item" data-report-action="manual" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg></span><span class="ei-main"><span class="ei-title">Nueva factura manual</span><span class="ei-sub">Escribir los datos a mano</span></span></button>
+        <button type="button" class="export-item" data-report-action="scan" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span><span class="ei-main"><span class="ei-title">Escanear QR</span><span class="ei-sub">Cámara local o móvil emparejado</span></span></button>
+        <button type="button" class="export-item" data-report-action="import" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg></span><span class="ei-main"><span class="ei-title">Importar</span><span class="ei-sub">TXT 606 oficial o CSV</span></span></button>
+        <button type="button" class="export-item" data-report-action="share" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="ei-main"><span class="ei-title">Compartir en vivo</span><span class="ei-sub">Editar el reporte entre varios</span></span></button>
+        <button type="button" class="export-item" data-report-action="rename" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span><span class="ei-main"><span class="ei-title">Renombrar / cambiar periodo</span><span class="ei-sub">Nombre y periodo del reporte</span></span></button>
+        <button type="button" class="export-item" data-report-action="settings" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l2.2 2.2M7.1 16.9l2.2 2.2"/></svg></span><span class="ei-main"><span class="ei-title">Ajustes 606</span><span class="ei-sub">RNC, prefijos, retención y respaldo</span></span></button>
+        <button type="button" class="export-item danger" data-report-action="delete" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span><span class="ei-main"><span class="ei-title">Eliminar reporte</span><span class="ei-sub">Borra el reporte y sus facturas</span></span></button>
+      </div></div>
     </div>
     <div id="sharePresence" class="share-presence hidden"></div>
     <div id="offlineBar" class="offline-bar hidden"></div>
@@ -104,17 +118,6 @@
         <input id="searchInput" type="search" placeholder="Buscar e-NCF, RNC…" autocomplete="off">
       </div>
       <button type="button" id="btnGlobalSearch" class="btn-ghost">Buscar</button>
-    </div>
-
-    <div class="section-head only-desktop">
-      <span class="spacer"></span>
-      <button type="button" id="btnScanDesktop" class="btn-ghost btn-sm">Escanear QR</button>
-      <button type="button" id="btnImportDesktop" class="btn-ghost btn-sm">Importar</button>
-      <button type="button" id="btnNewRecordDesktop" class="btn-primary btn-sm">＋ Nueva factura</button>
-    </div>
-    <div class="sheet-actions only-mobile" style="margin:12px 0 4px">
-      <button type="button" id="btnScanMobile2" class="btn-ghost btn-sm">Escanear QR</button>
-      <button type="button" id="btnImportMobile" class="btn-ghost btn-sm">Importar</button>
     </div>
 
     <div id="selectBar" class="select-bar hidden">
@@ -446,6 +449,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/impuestos/script.js?v=8"></script>
+<script src="/erp/modules/impuestos/script.js?v=9"></script>
 </body>
 </html>

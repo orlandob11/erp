@@ -2415,6 +2415,18 @@ async function impImportTxt(text) {
   }
 }
 
+/* ---------- menus Exportar / Acciones del detalle (mismo patron que Gastos) ---------- */
+function closeMenus() {
+  ["exportMenu", "actionsMenu"].forEach((id) => { const m = document.getElementById(id); if (m) m.classList.add("hidden"); });
+  $$('[data-action="export-menu"],[data-action="actions-menu"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+function toggleMenu(menu, btn) {
+  if (!menu || !btn) return;
+  const willOpen = menu.classList.contains("hidden");
+  closeMenus();
+  if (willOpen) { menu.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); }
+}
+
 /* ---------- ajustes ---------- */
 async function saveSettings(ev) {
   if (ev) ev.preventDefault();
@@ -2675,7 +2687,6 @@ document.addEventListener("DOMContentLoaded", () => {
   bindOnce("#btnBackImpuestosList", "click", goHub);
   bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
   bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
-  bindOnce("#btnNewRecordDesktop", "click", () => { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); });
   const addMenu = $("#addInvoiceMenuSheet");
   if (addMenu) addMenu.addEventListener("click", (e) => {
     const b = e.target.closest("[data-add-action]");
@@ -2692,18 +2703,30 @@ document.addEventListener("DOMContentLoaded", () => {
     if (inDetail) { if (currentReport) openSheet("addInvoiceMenuSheet"); else createReportFlow(); }
     else createReportFlow();
   });
-  bindOnce("#btnOpenSettings606", "click", openSettings);
   bindOnce("#settingsForm", "submit", saveSettings);
-  bindOnce("#btnShare", "click", () => {
-    if (shareCode) onShareLeaveClick();
-    else createShareFlow();
-  });
-  bindOnce("#btnExportMenu", "click", () => {
+  /* menus Exportar / Acciones del detalle */
+  $$('[data-action="export-menu"],[data-action="actions-menu"]').forEach((btn) => btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleMenu(btn.dataset.action === "export-menu" ? $("#exportMenu") : $("#actionsMenu"), btn);
+  }));
+  document.addEventListener("click", (e) => { if (e.target.closest && !e.target.closest(".export-wrap")) closeMenus(); });
+  $$("#exportMenu [data-export]").forEach((el) => el.addEventListener("click", () => {
+    closeMenus();
     if (!currentReport) { toast("Selecciona un reporte primero.", true); return; }
-    exportTarget = {reportId: currentReport.id, ids: null};
-    $("#exportTitle").textContent = "Exportar 606 · " + periodLabel(currentReport.period);
-    openSheet("exportSheet");
-  });
+    doExport(el.dataset.export, currentReport.id, null);
+  }));
+  $$("#actionsMenu [data-report-action]").forEach((el) => el.addEventListener("click", () => {
+    closeMenus();
+    const kind = el.dataset.reportAction;
+    const rep = currentReport ? (reportsCache.find((r) => r.id === currentReport.id) || currentReport) : null;
+    if (kind === "manual") { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); }
+    else if (kind === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
+    else if (kind === "import") openSheet("importSheet");
+    else if (kind === "share") { if (shareCode) onShareLeaveClick(); else createShareFlow(); }
+    else if (kind === "settings") openSettings();
+    else if (kind === "rename") { if (rep) renameReportFlow(rep); }
+    else if (kind === "delete") { if (rep) deleteReportFlow(rep); }
+  }));
   const expSheet = $("#exportSheet");
   if (expSheet) expSheet.addEventListener("click", (e) => {
     const b = e.target.closest("[data-export]");
@@ -2740,8 +2763,6 @@ document.addEventListener("DOMContentLoaded", () => {
     else if (act === "delete") deleteReportFlow(rep);
   });
   /* escaneo */
-  bindOnce("#btnScanDesktop", "click", () => openSheet("scanSheet"));
-  bindOnce("#btnScanMobile2", "click", () => openSheet("scanSheet"));
   bindOnce("#btnScanStart", "click", startLocalScan);
   bindOnce("#btnScanStop", "click", stopLocalScan);
   bindOnce("#btnFlash", "click", async () => {
@@ -2777,8 +2798,6 @@ document.addEventListener("DOMContentLoaded", () => {
     obs.observe(scanSheetEl, {attributes: true, attributeFilter: ["class"]});
   }
   /* importar */
-  bindOnce("#btnImportDesktop", "click", () => openSheet("importSheet"));
-  bindOnce("#btnImportMobile", "click", () => openSheet("importSheet"));
   bindOnce("#impTabTxt", "click", () => {
     $("#impTabTxt").classList.add("active"); $("#impTabCsv").classList.remove("active");
     $("#impTxtPanel").classList.remove("hidden"); $("#impCsvPanel").classList.add("hidden");
