@@ -2155,7 +2155,7 @@ def _report_by_period(conn, period):
 
 def tool_resumen(ctx, conn, user, args):
     args = args or {}
-    period = clean_str(args.get("periodo") or args.get("period") or "", 6).replace("-", "")
+    period = clean_str(args.get("periodo") or args.get("period") or "", 10).replace("-", "")
     cfg_h = type("H", (), {"setting": lambda self, c, k, d="": ctx.setting(c, k, d)})()
     if valid_period(period):
         report = _report_by_period(conn, period)
@@ -2165,7 +2165,7 @@ def tool_resumen(ctx, conn, user, args):
         period = period_now()
         report = _report_by_period(conn, period)
     if not report:
-        return {"periodo": period_label(period), "mensaje": "No hay reporte 606 para %s" % period_label(period)}
+        return {"periodo": period_label(period), "mensaje": "Todavía no existe un reporte 606 para %s. Puedes crearlo vacío con la herramienta impuestos_606_crear_reporte." % period_label(period)}
     row = conn.execute("""SELECT COUNT(*) c, COALESCE(SUM(monto_total_cents),0) tot,
         COALESCE(SUM(itbis_cents),0) itb, COALESCE(SUM(itbis_retenido_cents),0) iret,
         COALESCE(SUM(monto_retencion_cents),0) mret, COALESCE(SUM(isc_cents),0) isc
@@ -2209,7 +2209,7 @@ def tool_crear(ctx, conn, user, args):
         def setting(self, c, k, d=""):
             return ctx.setting(c, k, d)
     cfg = get_cfg(_H(), conn)
-    period = clean_str(args.get("periodo") or args.get("period") or "", 6).replace("-", "")
+    period = clean_str(args.get("periodo") or args.get("period") or "", 10).replace("-", "")
     fecha = parse_date_iso(args.get("fecha") or "")
     if not period and fecha:
         period = fecha[:4] + fecha[5:7]
@@ -2237,11 +2237,36 @@ def tool_crear(ctx, conn, user, args):
             "monto_total": _fmt_money(ctx, conn, money_to_cents(rec["monto_total"]) or 0)}
 
 
+def tool_crear_reporte(ctx, conn, user, args):
+    args = args or {}
+    period = clean_str(args.get("periodo") or args.get("period") or "", 10).replace("-", "")
+    if not valid_period(period):
+        return {"error": "indica un periodo valido (AAAAMM), ej. 202611"}
+    if period > period_now():
+        return {"error": "El periodo no puede ser futuro (%s)" % period_label(period)}
+    existing = _report_by_period(conn, period)
+    if existing:
+        return {"ok": True, "existe": True, "id": existing["id"], "periodo": period_label(period),
+                "mensaje": "El reporte %s ya existe." % period_label(period)}
+    ts = now_iso()
+    rid = new_id("r_")
+    conn.execute("INSERT INTO f606_reports (id,period,name,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                 (rid, period, period, user["id"], ts, ts))
+    conn.commit()
+    broadcast_report_op(conn, rid, {"type": "report_changed", "report_id": rid})
+    return {"ok": True, "creado": True, "id": rid, "periodo": period_label(period),
+            "mensaje": "Reporte 606 de %s creado (vacío)." % period_label(period)}
+
+
 def tool_pagos_especiales(ctx, conn, user, args):
     return {"mensaje": "No aplica: los pagos especiales son del modulo de Nomina (herramienta nomina_pagos_especiales)."}
 
 
 TOOLS = [
+    {"name": "impuestos_606_crear_reporte", "label": "Crear reporte 606", "destructive": True,
+     "description": "Crea un reporte 606 vacio para un periodo (AAAAMM, ej. 202611). Si el reporte ya existe, lo confirma sin duplicar. El periodo no puede ser futuro. Parametro requerido: periodo.",
+     "parameters": {"type": "object", "properties": {"periodo": {"type": "string"}}, "required": ["periodo"]},
+     "handler": tool_crear_reporte},
     {"name": "impuestos_606_resumen", "label": "Resumen 606", "description": "Totales del reporte 606: facturas, monto total, ITBIS facturado y retenido, retencion ISR e ISC del periodo (por defecto el periodo actual). Parametro opcional periodo (AAAAMM).",
      "parameters": {"type": "object", "properties": {"periodo": {"type": "string"}}}, "handler": tool_resumen},
     {"name": "impuestos_606_recientes", "label": "Facturas 606 recientes", "description": "Ultimas facturas registradas en el 606 (encf, RNC emisor, fecha, monto total, tipo de bien). Parametro opcional limite (1-20).",

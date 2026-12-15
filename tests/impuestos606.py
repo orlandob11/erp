@@ -214,6 +214,41 @@ def share_unit_check():
     check("share unit: broadcast de escaneo llega a clients", ok2)
 
 
+def tool_unit_check():
+    """Herramienta IA de crear reporte: crea vacio, idempotente y valida periodo."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "imp_tool", os.path.join(ROOT, "modules", "impuestos", "module.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class _Ctx(object):
+        def tenant_id(self, c):
+            return "co_tool"
+
+        def setting(self, c, k, d=""):
+            return d
+
+    mod._CTXS[0] = _Ctx()
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+    mod.init_db(conn)
+    user = {"id": "u1"}
+    per = "%04d%02d" % (time.gmtime().tm_year, time.gmtime().tm_mon)
+    names = [t["name"] for t in mod.TOOLS]
+    r1 = mod.tool_crear_reporte(_Ctx(), conn, user, {"periodo": per[:4] + "-" + per[4:]})
+    r2 = mod.tool_crear_reporte(_Ctx(), conn, user, {"periodo": per})
+    r3 = mod.tool_crear_reporte(_Ctx(), conn, user, {"periodo": "209912"})
+    r4 = mod.tool_crear_reporte(_Ctx(), conn, user, {"periodo": "202613"})
+    n = conn.execute("SELECT COUNT(*) c FROM f606_reports WHERE period=?", (per,)).fetchone()["c"]
+    check("tool: registrada impuestos_606_crear_reporte", "impuestos_606_crear_reporte" in names, names)
+    check("tool: crea reporte vacio del periodo", r1.get("creado") is True and n == 1, (r1, n))
+    check("tool: idempotente si ya existe", r2.get("existe") is True and r2.get("id") == r1.get("id") and n == 1, (r2, n))
+    check("tool: periodo futuro rechazado", bool(r3.get("error")), r3)
+    check("tool: periodo invalido rechazado", bool(r4.get("error")), r4)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="erp-imp606-")
     work = os.path.join(tmp, "erp")
@@ -453,6 +488,7 @@ def main():
 
         golden_check()
         share_unit_check()
+        tool_unit_check()
         return 1 if fails else 0
     finally:
         proc.terminate()
