@@ -1011,7 +1011,7 @@ async function reloadCurrent() {
 }
 function updateReportTitle() {
   const el = $("#currentReportTitle");
-  if (currentReport) el.textContent = "606 · " + periodShort(currentReport.period) + " (" + (currentReport.records ? currentReport.records.length : 0) + ")";
+  if (currentReport) el.textContent = "606 · " + periodShort(currentReport.period);
   else el.textContent = "606 · Sin reporte";
 }
 function pushReportUrl(r) {
