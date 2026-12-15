@@ -446,13 +446,15 @@ async function loadSettingsIntoNomina() {
     if ($("#payRecExtra")) $("#payRecExtra").value = (p.rec_extra == null ? "" : p.rec_extra);
     if ($("#payRec100")) $("#payRec100").value = (p.rec_100 == null ? "" : p.rec_100);
     if ($("#payRecNoct")) $("#payRecNoct").value = (p.rec_noct == null ? "" : p.rec_noct);
+    if ($("#payVacPolicy")) $("#payVacPolicy").value = p.vacation_policy === "advance" ? "advance" : "strict";
   } catch (e) {}
 }
 $("#btnSavePaySettings").addEventListener("click", async () => {
   try {
     await api(API + "/settings", {method: "POST", body: {
       dias_mes: $("#payDias").value, horas_jornada: $("#payHoras").value,
-      rec_extra: $("#payRecExtra").value, rec_100: $("#payRec100").value, rec_noct: $("#payRecNoct").value}});
+      rec_extra: $("#payRecExtra").value, rec_100: $("#payRec100").value, rec_noct: $("#payRecNoct").value,
+      vacation_policy: $("#payVacPolicy") ? $("#payVacPolicy").value : "strict"}});
     toast("Tasas guardadas."); if (periodDetail) openPeriod(periodDetail.id, true);
   } catch (e) { toast(e.message, true); }
 });
@@ -1430,7 +1432,7 @@ async function loadVacations() {
       const neg = b.balance < 0;
       return '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(e.nombre) +
         (e.estado === "inactivo" ? ' <span class="badge badge-draft">inactivo</span>' : "") + "</div>" +
-        '<div class="report-period">' + esc([e.fecha_ingreso ? "Ingreso: " + dmy(e.fecha_ingreso) : "", b.years + " año(s) cumplidos", "Corresponde: " + fmtDays(b.accrued), "Tomados: " + fmtDays(b.taken), "Pagados: " + fmtDays(b.paid), "Saldo: " + fmtDays(b.balance)].filter(Boolean).join(" · ")) + "</div></div>" +
+        '<div class="report-period">' + esc([e.fecha_ingreso ? "Ingreso: " + dmy(e.fecha_ingreso) : "", b.years + " año(s) cumplidos", "Corresponde: " + fmtDays(b.accrued), "Tomados: " + fmtDays(b.taken), "Pagados: " + fmtDays(b.paid), (b.anticipado_pendiente ? "Anticipo pend.: " + fmtDays(b.anticipado_pendiente) : ""), "Saldo: " + fmtDays(b.balance)].filter(Boolean).join(" · ")) + "</div></div>" +
         '<span class="badge ' + (neg ? "badge-aging" : "badge-paid") + '">' + (neg ? "Saldo negativo" : "Al día") + "</span></div>" +
         '<div class="report-actions"><button type="button" class="btn-primary btn-sm" data-vac-detail="' + e.id + '">Ver detalle</button></div></article>';
     }).join("");
@@ -1464,21 +1466,26 @@ async function openVacationDetail(empId) {
       return d ? '<div class="date-badge"><span class="d">' + d.getDate() + '</span><span class="m">' + esc(d.toLocaleDateString("es", {month: "short"}).replace(".", "")) + "</span></div>" : "";
     };
     const _asg = (arr) => (arr || []).map((a) => fmtDays(a.days) + "d \u2192 " + a.year + "\u00b0 a\u00f1o").join(" \u00b7 ");
+    const _ant = (it) => {
+      if (!it || !it.anticipado) return "";
+      const abs = _asg(it.anticipos_absorbidos);
+      return " · anticipo " + fmtDays(it.anticipado) + "d" + (abs ? " absorbido: " + abs : "") + ((it.anticipado_pendiente || 0) > 0 ? " · pendiente " + fmtDays(it.anticipado_pendiente) + "d" : "");
+    };
     const vacCard = (v) =>
       '<div class="report-card vac-card">' + badge(v.inicio) + '<div class="vac-main">' +
       '<span class="report-title">' + fmtDays(v.dias_taken) + " día(s)" +
       ' <span class="badge vac-status" style="background:' + esc(v.status.color) + ';color:#fff">' + esc(v.status.label) + "</span></span>" +
-      '<span class="report-sub" style="display:block">' + esc(v.fin ? "desde " + dmy(v.inicio) + " → " + dmy(v.fin) : "desde " + dmy(v.inicio)) + (_asg(v.asignaciones) ? " · " + esc(_asg(v.asignaciones)) : "") + (v.nota ? " · " + esc(v.nota) : "") + "</span>" +
+      '<span class="report-sub" style="display:block">' + esc(v.fin ? "desde " + dmy(v.inicio) + " → " + dmy(v.fin) : "desde " + dmy(v.inicio)) + (_asg(v.asignaciones) ? " · " + esc(_asg(v.asignaciones)) : "") + _ant(v) + (v.nota ? " · " + esc(v.nota) : "") + "</span>" +
       '<span class="sp-foot"><span class="expense-amount vac-amount">' + esc(fmtC(Math.round(v.dias_taken * diarioCents))) + '</span><span class="vac-btns"><button type="button" class="btn-mini icon-btn-act" data-vac-edit="' + v.id + '" aria-label="Editar" title="Editar">' + icon("edit") + '</button><button type="button" class="btn-mini icon-btn-act danger" data-vac-del="' + v.id + '" aria-label="Eliminar" title="Eliminar">' + icon("trash") + "</button></span></span></div></div>";
     const payCard = (p) =>
       '<div class="report-card vac-card">' + badge(p.fecha) + '<div class="vac-main">' +
       '<span class="report-title">' + fmtDays(p.dias) + " día(s)" +
       ' <span class="badge vac-status" style="background:' + esc(p.status.color) + ';color:#fff">' + esc(p.status.label) + "</span></span>" +
-      '<span class="report-sub" style="display:block">pagado ' + esc(dmy(p.fecha)) + (_asg(p.asignaciones) ? " · " + esc(_asg(p.asignaciones)) : "") + (p.nota ? " · " + esc(p.nota) : "") + "</span>" +
+      '<span class="report-sub" style="display:block">pagado ' + esc(dmy(p.fecha)) + (_asg(p.asignaciones) ? " · " + esc(_asg(p.asignaciones)) : "") + _ant(p) + (p.nota ? " · " + esc(p.nota) : "") + "</span>" +
       '<span class="sp-foot"><span class="expense-amount vac-amount">' + esc(fmtC(p.monto_cents)) + '</span><span class="vac-btns"><button type="button" class="btn-mini icon-btn-act" data-pay-edit="' + p.id + '" aria-label="Editar" title="Editar">' + icon("edit") + '</button><button type="button" class="btn-mini icon-btn-act danger" data-pay-del="' + p.id + '" aria-label="Eliminar" title="Eliminar">' + icon("trash") + "</button></span></span></div></div>";
     $("#vacationDetail").innerHTML =
       '<article class="report-card"><div class="rc-top"><div><div class="report-title">' + esc(emp.nombre) + "</div>" +
-      '<div class="report-period">Ingreso: ' + esc(emp.fecha_ingreso ? dmy(emp.fecha_ingreso) : "—") + (emp.fecha_ingreso ? " · " + b.years + " año(s) cumplidos" : " · sin fecha de ingreso") + "</div></div></div>" +
+      '<div class="report-period">Ingreso: ' + esc(emp.fecha_ingreso ? dmy(emp.fecha_ingreso) : "—") + (emp.fecha_ingreso ? " · " + b.years + " año(s) cumplidos" : " · sin fecha de ingreso") + (b.anticipado_pendiente ? " · Anticipo pendiente: " + fmtDays(b.anticipado_pendiente) + "d" : "") + "</div></div></div>" +
       '<div class="summary" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px">' +
       '<div class="sum-card"><span class="sum-label">Corresp.</span><span class="sum-amount">' + fmtDays(b.accrued) + "</span></div>" +
       '<div class="sum-card"><span class="sum-label">Tomados</span><span class="sum-amount">' + fmtDays(b.taken) + "</span></div>" +

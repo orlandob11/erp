@@ -178,7 +178,17 @@ def pay_settings(conn, ctx):
         except (TypeError, ValueError):
             return d
     return {"dias_mes": fnum("dias_mes", 23.83) or 23.83, "horas_jornada": fnum("horas_jornada", 8) or 8,
-            "rec_extra": fnum("rec_extra", 35), "rec_100": fnum("rec_100", 100), "rec_noct": fnum("rec_noct", 54)}
+            "rec_extra": fnum("rec_extra", 35), "rec_100": fnum("rec_100", 100), "rec_noct": fnum("rec_noct", 54),
+            "vacation_policy": _vacation_policy(ctx, conn)}
+
+
+def _vacation_policy(ctx, conn):
+    """Politica de anticipos por empresa: 'strict' (defecto) o 'advance'."""
+    try:
+        v = ctx.setting(conn, "vacation_policy", "strict") if ctx else "strict"
+    except Exception:
+        v = "strict"
+    return v if v in ("strict", "advance") else "strict"
 
 
 def _period_end_iso(period):
@@ -961,7 +971,7 @@ def _round_half(x):
     return round(float(x or 0) * 2) / 2
 
 
-def _fifo_allocate(emp, taken_rows, payout_rows, holidays):
+def _fifo_allocate(emp, taken_rows, payout_rows, holidays, policy="strict"):
     """Asignacion FIFO acumulativa de dias de vacaciones por año de servicio.
 
     Parte de los saldos devengados (14/ano) y procesa TODOS los movimientos
@@ -969,20 +979,32 @@ def _fifo_allocate(emp, taken_rows, payout_rows, holidays):
     cada movimiento descuenta primero del año mas antiguo con saldo y sigue
     con los siguientes al agotarlo. Un ano solo es consumible desde su
     aniversario (disponibilidad historica): los movimientos anteriores a ese
-    aniversario no tocan ese saldo. Ningun dia se asigna dos veces; lo que
-    excede el saldo efectivamente devengado en su fecha queda como sin_asignar.
-    Devuelve (asignaciones, balances): asignaciones = {(kind,id): {"asignaciones":[{year,days}], "sin_asignar": float}},
-    balances = [{year, accrued, taken, balance, start, end}] (estado final)."""
+    aniversario no tocan ese saldo. Ningun dia se asigna dos veces.
+
+    Politica 'strict' (defecto): lo que excede el saldo devengado en la fecha
+    del movimiento queda sin_asignar.
+    Politica 'advance': ese excedente queda como anticipo (cola FIFO por
+    movimiento); al devengarse cada año nuevo, absorbe primero los anticipos
+    pendientes mas antiguos, con trazabilidad movimiento -> año que lo absorbio.
+    Devuelve (asignaciones, balances) con anticipado/anticipos_absorbidos/anticipado_pendiente por movimiento."""
     from datetime import timedelta
+    advance = (policy == "advance")
     movs = []
     for v in taken_rows or []:
         dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
         movs.append((v["inicio"] or "", str(v["id"]), "vacation", v["id"], float(dias or 0)))
     for p in payout_rows or []:
         movs.append((p["fecha"] or "", str(p["id"]), "payout", p["id"], float(_round_half(p["dias"]))))
+    movs.sort(key=lambda t: (t[0], t[1]))
+
+    def _entry(parts, sin_asignar, anticipado=0.0):
+        return {"asignaciones": parts, "sin_asignar": _round_half(sin_asignar),
+                "anticipado": _round_half(anticipado), "anticipos_absorbidos": [],
+                "anticipado_pendiente": _round_half(anticipado if advance else 0.0)}
+
     ing = _date_of(emp["fecha_ingreso"]) if emp else None
     if not ing:
-        return {(k, r): {"asignaciones": [], "sin_asignar": _round_half(d)} for _f, _s, k, r, d in movs}, []
+        return {(k, r): _entry([], d, anticipado=(d if advance else 0.0)) for _f, _s, k, r, d in movs}, []
     years = service_years(emp["fecha_ingreso"])
     buckets = []
     for y in range(years):
@@ -991,45 +1013,75 @@ def _fifo_allocate(emp, taken_rows, payout_rows, holidays):
         end = avail - timedelta(days=1)
         buckets.append({"year": y + 1, "accrued": 14.0, "remaining": 14.0, "available_from": avail,
                         "start": start.isoformat(), "end": end.isoformat()})
-    movs.sort(key=lambda t: (t[0], t[1]))
     alloc = {}
+    pending = []  # cola FIFO de anticipos: {"entry": alloc-entry, "remaining": float}
+    activated = 0
+
+    def _activate(bucket):
+        if not advance:
+            return
+        for adv in pending:
+            if adv["remaining"] <= 0 or bucket["remaining"] <= 0:
+                continue
+            take = _round_half(min(bucket["remaining"], adv["remaining"]))
+            if take > 0:
+                bucket["remaining"] = _round_half(bucket["remaining"] - take)
+                adv["remaining"] = _round_half(adv["remaining"] - take)
+                adv["entry"]["anticipos_absorbidos"].append({"year": bucket["year"], "days": take})
+
     for _fecha, _sid, kind, rid, dias in movs:
         fdate = _date_of(_fecha)
+        while activated < len(buckets) and fdate is not None and buckets[activated]["available_from"] <= fdate:
+            _activate(buckets[activated])
+            activated += 1
         rem = _round_half(dias)
         parts = []
-        for b in buckets:
+        for b in buckets[:activated]:
             if rem <= 0:
                 break
-            if fdate is None or b["available_from"] > fdate:
-                continue  # ese ano aun no se habia devengado en la fecha del movimiento
             take = _round_half(min(b["remaining"], rem))
             if take > 0:
                 parts.append({"year": b["year"], "days": take})
                 b["remaining"] = _round_half(b["remaining"] - take)
                 rem = _round_half(rem - take)
-        alloc[(kind, rid)] = {"asignaciones": parts, "sin_asignar": _round_half(rem)}
+        if advance and rem > 0:
+            entry = _entry(parts, rem, anticipado=rem)
+            alloc[(kind, rid)] = entry
+            pending.append({"entry": entry, "remaining": rem})
+        else:
+            alloc[(kind, rid)] = _entry(parts, rem)
+    while activated < len(buckets):
+        _activate(buckets[activated])
+        activated += 1
+    if advance:
+        for adv in pending:
+            adv["entry"]["anticipado_pendiente"] = _round_half(adv["remaining"])
+            adv["entry"]["sin_asignar"] = _round_half(adv["remaining"])
     balances = [{"year": b["year"], "accrued": 14.0, "taken": _round_half(14.0 - b["remaining"]),
                  "balance": _round_half(b["remaining"]), "start": b["start"], "end": b["end"],
                  "available_from": b["available_from"].isoformat()} for b in buckets]
     return alloc, balances
 
-
-def vacation_assignments(emp, taken_rows, payout_rows, holidays):
+def vacation_assignments(emp, taken_rows, payout_rows, holidays, policy="strict"):
     """Balances por año tras consumir todos los movimientos en FIFO (ver _fifo_allocate)."""
-    _alloc, balances = _fifo_allocate(emp, taken_rows, payout_rows, holidays)
+    _alloc, balances = _fifo_allocate(emp, taken_rows, payout_rows, holidays, policy)
     return balances
 
 def vacation_balance(conn, ctx, emp):
     holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
     taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio", (emp["id"],)).fetchall()
     payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha", (emp["id"],)).fetchall()
-    balances = vacation_assignments(emp, taken_rows, payout_rows, holidays)
+    _policy = _vacation_policy(ctx, conn)
+    alloc, balances = _fifo_allocate(emp, taken_rows, payout_rows, holidays, _policy)
     accrued = sum(b["accrued"] for b in balances)
     taken = sum((vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])) for v in taken_rows)
     paid = sum(_round_half(p["dias"]) for p in payout_rows)
     balance = sum(b["balance"] for b in balances)
+    ant_pend = sum(e.get("anticipado_pendiente") or 0 for e in alloc.values())
+    ant_abs = sum(sum(a["days"] for a in e.get("anticipos_absorbidos") or []) for e in alloc.values())
     return {"years": len(balances), "accrued": accrued, "taken": _round_half(taken),
-            "paid": _round_half(paid), "balance": _round_half(balance), "year_balances": balances}
+            "paid": _round_half(paid), "balance": _round_half(balance), "year_balances": balances,
+            "policy": _policy, "anticipado_pendiente": _round_half(ant_pend), "anticipado_absorbido": _round_half(ant_abs)}
 
 
 def vacation_status(inicio_iso, fin_iso, dias):
@@ -1734,6 +1786,8 @@ def post_settings_route(h, m, q):
         for k in ("dias_mes", "horas_jornada", "rec_extra", "rec_100", "rec_noct"):
             if k in data:
                 ctx.set_setting(conn, k, clean_str(data.get(k), 12))
+        if data.get("vacation_policy") in ("strict", "advance"):
+            ctx.set_setting(conn, "vacation_policy", data["vacation_policy"])
         conn.commit()
         h.json({"ok": True, "pay": pay_settings(conn, ctx)})
     finally:
@@ -1980,6 +2034,8 @@ def get_vacations_pdf(h, m, q):
             b = vacation_balance(conn, ctx, emp)
             subtitle = "%s · Corresp. %s · Tomados %s · Pagados %s · Saldo %s" % (
                 emp["nombre"] or "-", _fmt_days(b["accrued"]), _fmt_days(b["taken"]), _fmt_days(b["paid"]), _fmt_days(b["balance"]))
+            if b.get("anticipado_pendiente"):
+                subtitle += " · Anticipo pend. %s" % _fmt_days(b["anticipado_pendiente"])
             columns = [("TIPO", 1.2, "l"), ("EMPLEADO", 2, "l"), ("DIAS", 0.7, "r"),
                        ("FECHA/PERIODO", 1.8, "l"), ("MONTO", 1.1, "r"), ("NOTA", 2, "l")]
             rows = _vac_record_rows(conn, emp["id"])
@@ -1993,8 +2049,8 @@ def get_vacations_pdf(h, m, q):
                 if not show_inactive and e["estado"] == "inactivo":
                     continue
                 b = vacation_balance(conn, ctx, e)
-                rows.append([e["nombre"] or "-", _fmt_days(b["accrued"]), _fmt_days(b["taken"]), _fmt_days(b["paid"]), _fmt_days(b["balance"])])
-            columns = [("EMPLEADO", 2.4, "l"), ("CORRESP.", 1, "r"), ("TOMADOS", 1, "r"), ("PAGADOS", 1, "r"), ("SALDO", 1, "r")]
+                rows.append([e["nombre"] or "-", _fmt_days(b["accrued"]), _fmt_days(b["taken"]), _fmt_days(b["paid"]), _fmt_days(b.get("anticipado_pendiente") or 0), _fmt_days(b["balance"])])
+            columns = [("EMPLEADO", 2.4, "l"), ("CORRESP.", 1, "r"), ("TOMADOS", 1, "r"), ("PAGADOS", 1, "r"), ("ANTICIP.", 1, "r"), ("SALDO", 1, "r")]
             subtitle = "14 días por año cumplido · Saldo = corresp. - tomados - pagados"
             fname = "vacaciones.pdf"
             h.audit("nomina.export_vacations_pdf", "all")
@@ -2060,23 +2116,29 @@ def get_vacation_detail(h, m, q):
         b = vacation_balance(conn, ctx, emp)
         taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio, id", (emp["id"],)).fetchall()
         payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha, id", (emp["id"],)).fetchall()
-        alloc, _yb = _fifo_allocate(emp, taken_rows, payout_rows, holidays)
+        alloc, _yb = _fifo_allocate(emp, taken_rows, payout_rows, holidays, _vacation_policy(ctx, conn))
         vacs = []
         for v in taken_rows:
             item = public_vacation(v)
             item["dias_taken"] = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
             item["status"] = vacation_status(v["inicio"], v["fin"], v["dias"])
-            _a = alloc.get(("vacation", v["id"]), {"asignaciones": [], "sin_asignar": item["dias_taken"]})
+            _a = alloc.get(("vacation", v["id"]), {"asignaciones": [], "sin_asignar": item["dias_taken"], "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
             item["asignaciones"] = _a["asignaciones"]
             item["sin_asignar"] = _a["sin_asignar"]
+            item["anticipado"] = _a.get("anticipado", 0.0)
+            item["anticipos_absorbidos"] = _a.get("anticipos_absorbidos", [])
+            item["anticipado_pendiente"] = _a.get("anticipado_pendiente", 0.0)
             vacs.append(item)
         pays = []
         for p in payout_rows:
             item = public_payout(p)
             item["status"] = vacation_status(p["fecha"], p["fecha"], p["dias"])
-            _a = alloc.get(("payout", p["id"]), {"asignaciones": [], "sin_asignar": _round_half(p["dias"])})
+            _a = alloc.get(("payout", p["id"]), {"asignaciones": [], "sin_asignar": _round_half(p["dias"]), "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
             item["asignaciones"] = _a["asignaciones"]
             item["sin_asignar"] = _a["sin_asignar"]
+            item["anticipado"] = _a.get("anticipado", 0.0)
+            item["anticipos_absorbidos"] = _a.get("anticipos_absorbidos", [])
+            item["anticipado_pendiente"] = _a.get("anticipado_pendiente", 0.0)
             pays.append(item)
         h.json({"empleado": public_employee(emp, conn), "balance": b, "vacations": vacs, "payouts": pays})
     finally:

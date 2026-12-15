@@ -191,5 +191,74 @@ for mal in ("", "2024-13-40", "no-es-fecha"):
     alloc, bals = mod._fifo_allocate(emp(mal), [vac("v1", "2026-03-02", 10)], [], set())
     check("H6. ingreso invalido %r: sin asignacion" % mal, alloc.get(("vacation", "v1"), {}).get("sin_asignar") == 10.0 and bals == [], (alloc, bals))
 
+# --- Politica advance: anticipos absorbidos al devengar (seccion nueva) ---
+alloc, bals = mod._fifo_allocate(emp("2024-01-15"), [vac("v1", "2024-06-01", 10)], [], set(), policy="advance")
+check("A1. anticipo pre-aniversario absorbido por año 1", parts(alloc, "vacation", "v1") == [] and alloc[("vacation", "v1")]["anticipado"] == 10.0 and [(a["year"], a["days"]) for a in alloc[("vacation", "v1")]["anticipos_absorbidos"]] == [(1, 10.0)] and alloc[("vacation", "v1")]["anticipado_pendiente"] == 0.0, alloc)
+check("A1. saldo año 1 queda en 4 tras absorber", [b["balance"] for b in bals] == [4.0, 14.0], bals)
+
+alloc, bals = mod._fifo_allocate(emp("2024-01-15"),
+                                 [vac("v1", "2025-06-01", 10), vac("v2", "2025-09-01", 10)], [], set(), policy="advance")
+check("A2. parcial: v2 toma 4 del año 1 y anticipa 6", parts(alloc, "vacation", "v2") == [(1, 4.0)] and alloc[("vacation", "v2")]["anticipado"] == 6.0, alloc)
+check("A2. anticipo parcial absorbido por año 2", [(a["year"], a["days"]) for a in alloc[("vacation", "v2")]["anticipos_absorbidos"]] == [(2, 6.0)] and [b["balance"] for b in bals] == [0.0, 8.0], (alloc, bals))
+
+alloc, bals = mod._fifo_allocate(emp("2024-01-15"),
+                                 [vac("v1", "2024-03-01", 5), vac("v2", "2024-05-01", 5)], [], set(), policy="advance")
+check("A3. varios anticipos: ambos absorbidos por año 1 en orden",
+      [(a["year"], a["days"]) for a in alloc[("vacation", "v1")]["anticipos_absorbidos"]] == [(1, 5.0)] and
+      [(a["year"], a["days"]) for a in alloc[("vacation", "v2")]["anticipos_absorbidos"]] == [(1, 5.0)] and bals[0]["balance"] == 4.0, alloc)
+
+alloc, bals = mod._fifo_allocate(emp("2023-01-15"), [vac("v1", "2023-06-01", 30)], [], set(), policy="advance")
+check("A4. anticipo cruza años 1/2/3 (14/14/2)",
+      [(a["year"], a["days"]) for a in alloc[("vacation", "v1")]["anticipos_absorbidos"]] == [(1, 14.0), (2, 14.0), (3, 2.0)] and [b["balance"] for b in bals] == [0.0, 0.0, 12.0], (alloc, bals))
+
+alloc, bals = mod._fifo_allocate(emp("2025-01-15"), [vac("v1", "2025-06-01", 20)], [], set(), policy="advance")
+check("A5. anticipo pendiente visible al salir (6 sin absorber)",
+      alloc[("vacation", "v1")]["anticipado_pendiente"] == 6.0 and bals[0]["balance"] == 0.0, (alloc, bals))
+
+# Sin doble descuento: asignado + absorbido + pendiente = dias de cada movimiento; totales cuadran
+alloc, bals = mod._fifo_allocate(emp("2023-01-15"),
+                                 [vac("v1", "2023-06-01", 30), vac("v2", "2026-03-01", 10)],
+                                 [pay("p1", "2024-02-01", 5)], set(), policy="advance")
+def _mov_total(alloc, kind, rid, dias):
+    e = alloc[(kind, rid)]
+    return sum(a["days"] for a in e["asignaciones"]) + sum(a["days"] for a in e["anticipos_absorbidos"]) + e["anticipado_pendiente"]
+check("A6. cada movimiento cuadra (asignado+absorbido+pendiente = dias)",
+      _mov_total(alloc, "vacation", "v1", 30) == 30.0 and _mov_total(alloc, "vacation", "v2", 10) == 10.0 and _mov_total(alloc, "payout", "p1", 5) == 5.0, alloc)
+check("A6. devengado = asignado + absorbido + saldo final",
+      sum(b["accrued"] for b in bals) == (sum(a["days"] for e in alloc.values() for a in e["asignaciones"]) + sum(a["days"] for e in alloc.values() for a in e["anticipos_absorbidos"]) + sum(b["balance"] for b in bals)), bals)
+
+# strict explicito == comportamiento por defecto (ejemplo obligatorio)
+alloc_s, bals_s = mod._fifo_allocate(emp("2023-01-01"),
+                                     [vac("v1", "2026-02-01", 20), vac("v2", "2026-06-01", 5)], [], set(), policy="strict")
+check("A7. strict explicito conserva el ejemplo FIFO", parts(alloc_s, "vacation", "v1") == [(1, 14.0), (2, 6.0)] and [b["balance"] for b in bals_s] == [0.0, 3.0, 14.0], alloc_s)
+alloc_s2, _ = mod._fifo_allocate(emp("2024-01-15"), [vac("v1", "2024-06-01", 10)], [], set(), policy="strict")
+check("A7. strict: pre-aniversario todo sin asignar (como antes)", alloc_s2[("vacation", "v1")]["sin_asignar"] == 10.0 and alloc_s2[("vacation", "v1")]["anticipado"] == 0.0, alloc_s2)
+
+# A8. Coherencia con balance/PDF/CSV bajo politica advance (ctx que responde advance)
+class AdvCtx(Ctx):
+    def setting(self, c, k, d=""):
+        return "advance" if k == "vacation_policy" else super().setting(c, k, d)
+
+
+conn.execute("""INSERT INTO pay_employees (id,nombre,cedula,telefono,puesto,salario_cents,banco,cuenta,fecha_nacimiento,fecha_ingreso,estado,created_at,updated_at)
+    VALUES ('e2','Luis Anticipo','','','',2400000,'','','','2025-01-15','activo',?,?)""", (ts, ts))
+conn.execute("INSERT INTO pay_vacations (id,empleado_id,inicio,fin,dias,nota,created_at,updated_at) VALUES ('vx','e2','2025-06-01','',20,'',?,?)", (ts, ts))
+conn.commit()
+emp2 = conn.execute("SELECT * FROM pay_employees WHERE id='e2'").fetchone()
+bal_adv = mod.vacation_balance(conn, AdvCtx(), emp2)
+check("A8. balance advance: anticipado_pendiente 6 visible", bal_adv["policy"] == "advance" and bal_adv["anticipado_pendiente"] == 6.0 and bal_adv["balance"] == 0.0, bal_adv)
+bal_strict = mod.vacation_balance(conn, Ctx(), emp2)
+check("A8. mismo empleado en strict: pendiente 0 y saldo intacto 14 (sin asignar)", bal_strict["policy"] == "strict" and bal_strict["anticipado_pendiente"] == 0.0 and bal_strict["balance"] == 14.0, bal_strict)
+mod._CTX[0] = AdvCtx()
+mod.get_vacations_pdf(h, M(), {"empleado_id": ["e2"]})
+pdf = captured.get("bytes", b"")
+check("A8. PDF detalle muestra anticipo pendiente", pdf.startswith(b"%PDF") and b"Anticipo pend. 6" in pdf, pdf[:60])
+mod.get_vacations_pdf(h, M(), {})
+pdf = captured.get("bytes", b"")
+check("A8. PDF balance incluye columna ANTICIP.", pdf.startswith(b"%PDF") and b"ANTICIP." in pdf and b"Luis Anticipo" in pdf, pdf[:60])
+mod.get_vacations_csv(h, M(), {"empleado_id": ["e2"]})
+csv_text = captured.get("bytes", b"").decode("utf-8-sig")
+check("A8. CSV incluye el registro anticipado", "Luis Anticipo" in csv_text and "Disfrutadas" in csv_text, csv_text[:200])
+
 print("\nFALLOS:", fails if fails else "ninguno")
 raise SystemExit(1 if fails else 0)

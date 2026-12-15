@@ -84,6 +84,10 @@
             <label>Recargo 100% (%)<input id="payRec100" type="number" step="1" min="0"></label>
           </div>
           <label>Recargo nocturnas (%)<input id="payRecNoct" type="number" step="1" min="0"></label>
+          <label>Vacaciones anticipadas<select id="payVacPolicy">
+            <option value="strict">Estricta — sin anticipos (por defecto)</option>
+            <option value="advance">Permitir anticipos (se descuentan del próximo devengo)</option>
+          </select></label>
           <button id="btnSavePaySettings" class="btn-primary" type="button">Guardar tasas</button>
         </div>
         <div class="card">
@@ -400,6 +404,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/nomina/script.js?v=34"></script>
+<script src="/erp/modules/nomina/script.js?v=35"></script>
 </body>
 </html>
