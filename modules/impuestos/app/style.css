@@ -700,3 +700,6 @@ button .ico{vertical-align:-.2em}
 /* Boton de volver (mismo patron que Nomina: "‹ Volver a …") */
 .back-btn{background:none;border:none;color:var(--brand-dark);font-weight:700;font-size:1rem;
   padding:8px 0;min-height:var(--tap);cursor:pointer;text-align:left}
+
+/* El boton flotante + vive tambien en escritorio (crear reporte/factura) */
+@media(min-width:900px){.fab{display:flex}}

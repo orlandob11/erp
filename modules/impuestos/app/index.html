@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Impuestos — ERP</title>
 <link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=5">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=6">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -77,7 +77,6 @@
     <button type="button" id="btnBackImpuestosList" class="back-btn">‹ Volver a impuestos</button>
     <div class="section-head">
       <h2>Reportes 606</h2><span class="spacer"></span>
-      <button type="button" id="btnNewReport" class="btn-primary btn-sm">＋ Nuevo reporte</button>
     </div>
     <p class="hint">Un reporte por periodo (AAAAMM). Toca un reporte para ver sus facturas.</p>
     <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
@@ -136,7 +135,7 @@
 </div>
 
 <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones del módulo"></nav>
-<button type="button" id="btnAddRecordFab" class="fab" aria-label="Nueva factura 606" title="Nueva factura">＋</button>
+<button type="button" id="btnAddRecordFab" class="fab" aria-label="Crear" title="Crear">＋</button>
 
 <!-- ===== Sheet: factura (nueva/editar) ===== -->
 <div class="sheet-backdrop hidden" id="recordFormSheet">
@@ -412,6 +411,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/impuestos/script.js?v=4"></script>
+<script src="/erp/modules/impuestos/script.js?v=5"></script>
 </body>
 </html>

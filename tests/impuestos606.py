@@ -414,7 +414,8 @@ def main():
               "Impuestos" in page and "scanSheet" in page and 'id="hubView"' in page
               and 'id="btnOpen606"' in page and 'data-tab-panel="inicio"' in page
               and 'id="view606Reports"' in page and 'id="btnBackReports"' in page
-              and "‹ Volver a reportes" in page and "‹ Volver a impuestos" in page, page[:200])
+              and "‹ Volver a reportes" in page and "‹ Volver a impuestos" in page
+              and 'id="btnNewReport"' not in page and 'id="btnAddRecordFab"' in page, page[:200])
 
         with urllib.request.urlopen(BASE + "/modules/impuestos/style.css") as resp:
             css_txt = resp.read().decode("utf-8", "replace")

@@ -1037,8 +1037,12 @@ function renderHubSub() {
 function updateFabVisibility() {
   const fab = $("#btnAddRecordFab");
   if (!fab) return;
-  const detailVisible = activeTabId === "606" && $("#view606Detail") && !$("#view606Detail").classList.contains("hidden");
-  fab.classList.toggle("hidden", !detailVisible);
+  const in606 = activeTabId === "606";
+  const detailVisible = in606 && $("#view606Detail") && !$("#view606Detail").classList.contains("hidden");
+  fab.classList.toggle("hidden", !in606);
+  const label = detailVisible ? "Nueva factura" : "Nuevo reporte";
+  fab.setAttribute("aria-label", label);
+  fab.title = label;
 }
 function show606List() {
   const list = $("#view606Reports"), det = $("#view606Detail");
@@ -2466,9 +2470,13 @@ document.addEventListener("DOMContentLoaded", () => {
   bindOnce("#btnBackImpuestosList", "click", goHub);
   bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
   bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
-  bindOnce("#btnNewReport", "click", createReportFlow);
   bindOnce("#btnNewRecordDesktop", "click", () => { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); });
-  bindOnce("#btnAddRecordFab", "click", () => { if (currentReport) openRecordForm(null); else createReportFlow(); });
+  bindOnce("#btnAddRecordFab", "click", () => {
+    const det = $("#view606Detail");
+    const inDetail = activeTabId === "606" && det && !det.classList.contains("hidden");
+    if (inDetail) { if (currentReport) openRecordForm(null); else createReportFlow(); }
+    else createReportFlow();
+  });
   bindOnce("#btnOpenSettings606", "click", openSettings);
   bindOnce("#settingsForm", "submit", saveSettings);
   bindOnce("#btnShare", "click", () => {
