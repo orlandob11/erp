@@ -256,7 +256,7 @@ el servidor revalida todo (400 con campo).
    dibujado en canvas o texto copiable como fallback), el móvil escanea y
    empuja las facturas; la pantalla las recibe por SSE y las agrega al
    reporte destino. Sesiones con expiración y limpieza (como hoy).
-- OCR: **fuera de esta fase** (decisión en §6).
+- OCR: **no se implementa** (decisión cerrada: el flujo vigente QR + consulta DGII lo cubre).
 
 ### 3.7 PWA / offline
 
@@ -349,9 +349,10 @@ explícitos. La app original (8087) **no se toca** en ninguna fase.
    original: el enlace exige sesión ERP válida del tenant). Las sesiones
    viven en memoria del proceso: un reinicio las pierde (igual que hoy el
    escaneo remoto); los datos ya están en BD.
-3. **OCR (`a3772db`)**: existió y ya no está en el código. Reintroducirlo
-   con Tesseract.js (~MBs de wasm) solo si el QR+DGII no cubre los
-   comprobantes físicos sin QR.
+3. **OCR (`a3772db`)**: **decisión cerrada — no se implementa**. Existió con
+   Tesseract.js pero ya no está en el código de la app y el flujo QR +
+   consulta DGII cubre los comprobantes. Solo se reconsideraría si aparece
+   un caso real de comprobantes físicos sin QR.
 4. **XLSX sin dependencias**: writer stdlib mínimo — riesgo de paridad
    visual menor (sin estilos); los datos y formatos de celda deben calcar
    a SheetJS (texto con ceros a la izquierda).
