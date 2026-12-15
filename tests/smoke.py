@@ -138,6 +138,9 @@ def main():
         emp_id = emp["employee"]["id"]; check("nomina: empleado", s == 201, (s, emp))
         s, _, per = req("POST", "/api/modules/nomina/periods", {"year": 2026, "month": 12, "half": 1})
         per_id = per["period"]["id"]; check("nomina: quincena", s == 201, (s, per))
+        with urllib.request.urlopen(BASE + "/modules/nomina/") as _resp:
+            _nom_page = _resp.read().decode("utf-8", "replace")
+        check("nomina: horas con empleados multiples", 'id="enEmpList"' in _nom_page and 'id="enEmpCount"' in _nom_page, _nom_page[:200])
         s, _, det = req("GET", "/api/modules/nomina/periods/" + per_id)
         line = [l for l in det["lines"] if l["empleado_id"] == emp_id][0]
         check("nomina: sueldo fijo quincena", line["fijo_cents"] == 1800000, line)

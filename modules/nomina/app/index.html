@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Nómina — ERP</title>
 <link rel="icon" href="/erp/modules/nomina/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/nomina/style.css?v=18">
+<link rel="stylesheet" href="/erp/modules/nomina/style.css?v=19">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -265,7 +265,9 @@
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="entryTitle">Registrar horas</h3>
     <form id="entryForm">
-      <label id="enEmpWrap">Empleado<select id="enEmp" required></select></label>
+      <label id="enEmpWrap">Empleados</label>
+      <div id="enEmpList" class="emp-check-list"></div>
+      <p class="hint" id="enEmpCount"></p>
       <label>Fecha<input id="enFecha" type="text" data-calendar readonly required placeholder="AAAA-MM-DD"></label>
       <p class="hint" id="enDoubleHint"></p>
       <div class="row-2">
@@ -404,6 +406,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/nomina/script.js?v=35"></script>
+<script src="/erp/modules/nomina/script.js?v=36"></script>
 </body>
 </html>

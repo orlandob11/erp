@@ -810,14 +810,41 @@ async function openPeriod(id, keep) {
   } catch (e) { toast(e.message, true); }
 }
 $("#btnBackPeriods").addEventListener("click", () => { showListView(); setActiveTab("quincenas"); loadPeriods(); });
+let entryReturnDay = ""; // dia del registro diario al que volver al cerrar el sheet de horas
+function entrySelectedEmps() {
+  return $$("#enEmpList [data-en-emp]:checked").map((el) => el.dataset.enEmp);
+}
+function updateEntryEmpCount() {
+  const n = entrySelectedEmps().length;
+  const el = $("#enEmpCount");
+  if (el) el.textContent = n ? (n + " empleado(s) seleccionado(s) — se guardarán las mismas horas y nota para todos") : "Selecciona uno o más empleados";
+}
+async function returnToDayDetail() {
+  const iso = entryReturnDay;
+  entryReturnDay = "";
+  if (!iso || !periodDetail) return;
+  try {
+    await openPeriod(periodDetail.id, true);
+    renderDailyGrid();
+    openSheet("dailySheet");
+    openDayDetail(iso);
+  } catch (e) {}
+}
 function openEntrySheet(empId, existing, presetFecha) {
   entryEmpId = empId || (existing && existing.empleado_id) || null;
-  const empSel = $("#enEmp");
+  const dailyEl = $("#dailySheet");
+  const dailyOpen = !!(dailyEl && !dailyEl.classList.contains("hidden"));
+  entryReturnDay = dailyOpen ? (existing ? existing.fecha : (presetFecha || "")) : "";
   const activos = employeesCache.filter((e) => e.estado === "activo");
-  empSel.innerHTML = (activos.length ? activos : employeesCache).map((e) => '<option value="' + e.id + '">' + esc(e.nombre) + "</option>").join("");
-  if (entryEmpId) empSel.value = entryEmpId;
-  const emp = employeesCache.find((e) => e.id === empSel.value);
-  $("#entryTitle").textContent = "Horas — " + (emp ? emp.nombre : "");
+  const list = activos.length ? activos : employeesCache;
+  $("#enEmpList").innerHTML = list.map((e) => {
+    const checked = existing ? (e.id === existing.empleado_id) : (entryEmpId ? e.id === entryEmpId : false);
+    const disabled = !!existing && e.id !== existing.empleado_id;
+    return '<label class="check-row emp-check"><input type="checkbox" data-en-emp="' + e.id + '"' + (checked ? " checked" : "") + (disabled ? " disabled" : "") + "><span>" + esc(e.nombre) + "</span></label>";
+  }).join("");
+  updateEntryEmpCount();
+  const emp = employeesCache.find((e) => e.id === entryEmpId);
+  $("#entryTitle").textContent = existing || entryEmpId ? ("Horas — " + (emp ? emp.nombre : "")) : "Registrar horas";
   const rg = periodDetail ? periodRange(periodDetail) : {from: todayISO(), to: todayISO()};
   $("#enFecha").value = existing ? existing.fecha : (presetFecha || rg.from);
   $("#enE35").value = existing ? existing.extra35 : "";
@@ -832,20 +859,39 @@ function openEntrySheet(empId, existing, presetFecha) {
   };
   $("#enFecha").onchange = updHint; updHint();
   showErr("enErr", null);
+  if (dailyOpen) closeSheet("dailySheet");
   openSheet("entrySheet");
 }
+$("#enEmpList").addEventListener("change", updateEntryEmpCount);
 $("#btnCancelEntry").addEventListener("click", () => closeSheet("entrySheet"));
 $("#entryForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("enErr", null);
-  try {
-    await api(API + "/periods/" + periodDetail.id + "/entries", {method: "POST", body: {
-      empleado_id: $("#enEmp").value, fecha: $("#enFecha").value,
-      extra35: parseFloat($("#enE35").value) || 0, extra100: parseFloat($("#enE100").value) || 0,
-      noct: parseFloat($("#enNoct").value) || 0, aus_horas: parseFloat($("#enAus").value) || 0,
-      aus_pagadas: $("#enAusPag").checked, nota: $("#enNota").value.trim()}});
-    closeSheet("entrySheet"); toast("Horas guardadas."); openPeriod(periodDetail.id, true);
-  } catch (err) { showErr("enErr", err); }
+  const empIds = entrySelectedEmps();
+  if (!empIds.length) { showErr("enErr", {message: "Selecciona al menos un empleado."}); return; }
+  const base = {
+    fecha: $("#enFecha").value,
+    extra35: parseFloat($("#enE35").value) || 0, extra100: parseFloat($("#enE100").value) || 0,
+    noct: parseFloat($("#enNoct").value) || 0, aus_horas: parseFloat($("#enAus").value) || 0,
+    aus_pagadas: $("#enAusPag").checked, nota: $("#enNota").value.trim()};
+  let ok = 0, fail = 0, firstErr = null;
+  for (let i = 0; i < empIds.length; i++) {
+    try { await api(API + "/periods/" + periodDetail.id + "/entries", {method: "POST", body: Object.assign({empleado_id: empIds[i]}, base)}); ok++; }
+    catch (err) { fail++; if (!firstErr) firstErr = err; }
+  }
+  if (!ok) { showErr("enErr", firstErr); return; }
+  const backToDay = entryReturnDay;
+  closeSheet("entrySheet"); // el observer devuelve al detalle del dia si venia del registro diario
+  toast(fail ? ("Horas guardadas en " + ok + " empleado(s); fallaron " + fail + ".") : (ok > 1 ? "Horas guardadas para " + ok + " empleados." : "Horas guardadas."));
+  if (!backToDay) openPeriod(periodDetail.id, true);
 });
+/* Al cerrarse el sheet de horas (guardar, cancelar, X, arrastrar o Esc) se vuelve
+   al detalle del dia del registro diario, que se habia ocultado al abrirlo. */
+if ($("#entrySheet")) {
+  const _entryObs = new MutationObserver(() => {
+    if ($("#entrySheet").classList.contains("hidden") && entryReturnDay && $("#dailySheet").classList.contains("hidden")) returnToDayDetail();
+  });
+  _entryObs.observe($("#entrySheet"), {attributes: true, attributeFilter: ["class"]});
+}
 $("#btnCancelDed").addEventListener("click", () => closeSheet("dedSheet"));
 $("#dedForm").addEventListener("submit", async (e) => {
   e.preventDefault(); showErr("dedErr", null);

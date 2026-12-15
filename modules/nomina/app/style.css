@@ -700,3 +700,8 @@ button .ico{vertical-align:-.2em}
 .chat-history-item.active{background:var(--brand-soft)}
 .chi-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .chi-meta{font-size:.72rem;color:var(--ink-soft);flex:none}
+.emp-check-list{max-height:190px;overflow-y:auto;border:1.5px solid var(--line);border-radius:12px;
+  padding:8px 12px;margin:.35rem 0 .2rem;background:var(--card)}
+.emp-check-list .check-row{margin:0 0 .3rem}
+.emp-check-list .check-row:last-child{margin-bottom:0}
+.emp-check-list input:disabled{opacity:.45}
