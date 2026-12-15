@@ -322,6 +322,14 @@ def main():
         check("quickedit: PATCH manual sigue bloqueando RNC", s == 400 and j.get("code") == "rnc_blocked", (s, j))
         s, _, j = req("PATCH", API + "/records/" + rec_e43, {"encf": "B0100000050", "_source": "quickedit"})
         check("quickedit: _source=quickedit guarda", s == 200 and j.get("encf") == "B0100000050", (s, j))
+        s, _, j = req("PATCH", API + "/records/" + rec_e43, {"encf": "B01", "_source": "quickedit"})
+        check("quickedit: e-NCF 11/13 exigido (saveEdit original)", s == 400 and "encf" in (j.get("errors") or {}), (s, j))
+        s, _, j = req("POST", rec_url, {"_source": "scan", "encf": "E410000000900", "rnc_emisor": TAX,
+                                        "fecha": TODAY, "monto_total": 118, "itbis": 18})
+        check("scan: E41 con RNC propio pide cedula", s == 400 and j.get("code") == "ask_cedula", (s, j))
+        s, _, j = req("POST", rec_url, {"_source": "scan", "encf": "B0100000900", "rnc_emisor": TAX,
+                                        "fecha": TODAY, "monto_total": 118, "itbis": 18})
+        check("scan: RNC propio bloqueado (como la original)", s == 400 and j.get("code") == "rnc_blocked", (s, j))
 
         # Toggle Exento/Retencion de la tabla (PATCH _source=toggle)
         s, _, j = req("PATCH", API + "/records/" + rec1, {"exento": True, "itbis": 0, "_source": "toggle"})
@@ -374,6 +382,9 @@ def main():
             {"encf": "B0100000100", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 236, "itbis": 36},
         ]})
         check("import csv: 1 + duplicado omitido", s == 200 and j.get("imported") == 1 and j.get("skipped") == 1, (s, j))
+        s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
+            {"encf": "B0100001", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 118, "itbis": 18}]})
+        check("import csv: e-NCF 11/13 exigido", s == 200 and j.get("imported") == 0 and j.get("errors") == 1, (s, j))
 
         # DGII lookup (parseo de URL, sin fetch)
         s, _, j = req("POST", API + "/dgii-lookup", {"url": "https://ecf.dgii.gov.do/ecf/ConsultaTimbre?ENCF=E310000000777&RncEmisor=101234567&FechaEmision=%s&MontoTotal=1180.00" % TODAY})

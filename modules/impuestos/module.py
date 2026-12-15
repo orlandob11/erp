@@ -553,7 +553,7 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
     encf = f["encf"]
     if not encf:
         errs["encf"] = "e-NCF es obligatorio"
-    elif source == "manual" and len(encf) not in (11, 13):
+    elif source in ("manual", "quickedit", "csvimport") and len(encf) not in (11, 13):
         errs["encf"] = "Debe tener 11 o 13 caracteres"
     if encf and not is_ncf_allowed(cfg, encf):
         errs["encf"] = "NCF no permitido (%s). Permitidos: %s" % (encf, cfg["allowed_ncf_prefixes"])
@@ -582,13 +582,14 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
     elif total is not None and total < 0:
         errs["monto_total"] = "Debe ser mayor a 0"
 
-    # Periodo (addRecord central de la original)
-    if report is not None and f["fecha"] and report["period"]:
+    # Periodo (addRecord central de la original; toggle no valida periodo
+    # y la edicion rapida solo bloquea periodos futuros, como saveEdit)
+    if report is not None and f["fecha"] and report["period"] and source != "toggle":
         ym = f["fecha"][:4] + f["fecha"][5:7]
         if ym > report["period"]:
             errs["fecha"] = ("La factura (%s) es de un periodo posterior (%s) al reporte (%s)."
                              % (encf or "s/N", period_label(ym), period_label(report["period"])))
-        elif ym < report["period"] and not cfg["allow_past_dates"]:
+        elif ym < report["period"] and source != "quickedit" and not cfg["allow_past_dates"]:
             errs["fecha"] = ("La factura (%s) es de un periodo anterior (%s) al reporte (%s) y la "
                              "configuración no permite fechas anteriores."
                              % (encf or "s/N", period_label(ym), period_label(report["period"])))
@@ -615,11 +616,11 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
     if clean_str(f["tipo_retencion_isr"], 120) and f["monto_retencion_cents"] is None:
         errs["monto_retencion_renta"] = "Monto Retención Renta es obligatorio cuando hay Tipo de Retención en ISR."
 
-    # Regla RNC condicional (no al escanear QR segun plan; "legacy" =
-    # datos historicos ya guardados en la app original, migracion fiel;
-    # "quickedit"/"toggle" = edicion rapida en fila y toggles Exento/
-    # Retencion de la tabla, que en la original no revalidaban esta regla)
-    if source not in ("scan", "legacy", "quickedit", "toggle"):
+    # Regla RNC condicional del emisor: aplica en manual, escaneo (con prompt
+    # de cedula si es E41, como processScannedRecord), importacion e IA.
+    # No revalidan: "legacy" (datos historicos migrados tal cual),
+    # "quickedit" (saveEdit original no la aplicaba) y "toggle".
+    if source not in ("legacy", "quickedit", "toggle"):
         status, msg = check_rnc_rule(cfg, encf, rnc)
         if status == "ask-cedula":
             errs.setdefault("rnc_emisor", "E41 requiere la cédula o RNC del proveedor (no el de tu empresa).")
@@ -1553,7 +1554,7 @@ def post_import_csv(h, m, q):
             continue
         payload = dict(row)
         payload["_retencion_pct"] = cfg["retencion_pct"]
-        rec, errs, _code = _create_record_validated(conn, cfg, user, report, payload, source="import")
+        rec, errs, _code = _create_record_validated(conn, cfg, user, report, payload, source="csvimport")
         if errs:
             errors += 1
             if len(err_list) < 10:
@@ -1774,7 +1775,7 @@ def post_scan_push(h, m, q):
         parsed = parse_factura_url(clean_str(data.get("raw"), 4000))
         if not parsed:
             return h.json({"error": "QR no reconocido"}, 400)
-        payload = {"encf": parsed["encf"], "rnc_emisor": parsed["rnc_emisor"],
+        payload = {"encf": parsed["encf"], "rnc_emisor": digits(data.get("rnc_emisor")) or parsed["rnc_emisor"],
                    "rnc_comprador": parsed["rnc_comprador"] or cfg["tax_id"],
                    "fecha": parsed["fecha"], "monto_total": amt(parsed["monto_total_cents"]),
                    "itbis": amt(parsed["itbis_cents"]), "codigo_seguridad": parsed["codigo_seguridad"],

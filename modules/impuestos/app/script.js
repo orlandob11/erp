@@ -782,6 +782,7 @@ let currentReport = null;     // reporte abierto (con records)
 let searchQ = "";
 let selected = new Set();
 let editingId = "";
+let addingRow = false;
 let lastExentoIdx = -1, lastRetIdx = -1;
 let lastCheckedIdx = -1;
 const pendingDeleteIds = new Set();
@@ -1156,9 +1157,9 @@ function renderRecords() {
     selected = new Set(Array.from(selected).filter((id) => ids.has(id)));
   }
   if (editingId && !recs.some((r) => r.id === editingId)) editingId = "";
-  body.innerHTML = recs.map(invoiceRowHTML).join("");
+  body.innerHTML = recs.map(invoiceRowHTML).join("") + (addingRow ? addRowHTML(recs.length) : "");
   const empty = $("#recordEmpty"), wrap = $("#tableWrap");
-  if (!recs.length) {
+  if (!recs.length && !addingRow) {
     if (wrap) wrap.classList.add("hidden");
     empty.classList.remove("hidden");
     empty.innerHTML = currentReport
@@ -1172,6 +1173,126 @@ function renderRecords() {
   if (sa) sa.checked = recs.length > 0 && recs.every((r) => selected.has(r.id));
   updateSelectInfo();
   renderSummary();
+}
+function addRowHTML(idx) {
+  return '<tr class="add-row" data-idx="' + idx + '">' +
+    '<td class="c" style="color:var(--brand);font-size:16px;font-weight:800">+</td>' +
+    '<td class="idx">' + (idx + 1) + "</td>" +
+    '<td class="edit-input"><input data-add-field="rnc_emisor" inputmode="numeric" maxlength="11" placeholder="RNC Emisor" autocomplete="off"><span class="field-error hidden" data-add-err="rnc_emisor"></span></td>' +
+    '<td class="edit-input"><input data-add-field="encf" maxlength="13" placeholder="e-NCF" autocomplete="off"><span class="field-error hidden" data-add-err="encf"></span></td>' +
+    '<td class="edit-input"><input data-add-field="fecha" placeholder="DD/MM/AAAA" autocomplete="off"></td>' +
+    '<td class="edit-input"><input data-add-field="monto_total" type="number" step="0.01" min="0" placeholder="0.00" style="text-align:right" inputmode="decimal"></td>' +
+    '<td class="edit-input"><input data-add-field="itbis" type="number" step="0.01" min="0" placeholder="0.00" style="text-align:right" inputmode="decimal"></td>' +
+    '<td class="num" data-add-subtotal style="color:var(--ink-soft)">' + esc(money(0)) + "</td>" +
+    '<td class="c"><input type="checkbox" data-add-field="exento"></td>' +
+    '<td class="c"><input type="checkbox" data-add-field="retencion"></td>' +
+    '<td><div class="row-actions"><button type="button" class="btn-primary btn-sm" data-add-save>Guardar</button>' +
+    '<button type="button" class="btn-ghost btn-sm" data-add-cancel>Cancelar</button></div></td></tr>';
+}
+function focusAddRnc() {
+  const inp = document.querySelector('#invTableBody input[data-add-field="rnc_emisor"]');
+  if (inp) { try { inp.scrollIntoView({block: "nearest"}); } catch (e) {} inp.focus(); }
+}
+function startAddRow() {
+  if (!currentReport) { toast("Primero crea un reporte.", true); return; }
+  editingId = "";
+  addingRow = true;
+  renderRecords();
+  focusAddRnc();
+}
+function addFieldEl(tr, f) { return tr.querySelector('[data-add-field="' + f + '"]'); }
+function addRecalc(tr) {
+  const total = parseFloat(addFieldEl(tr, "monto_total") ? addFieldEl(tr, "monto_total").value : "") || 0;
+  const exEl = addFieldEl(tr, "exento");
+  const exento = !!(exEl && exEl.checked);
+  const itEl = addFieldEl(tr, "itbis");
+  if (exento) { if (itEl) { itEl.value = ""; itEl.disabled = true; } }
+  else if (itEl) {
+    itEl.disabled = false;
+    const v = total > 0 ? Math.round(total / 118 * 18 * 100) / 100 : 0;
+    itEl.value = v ? v.toFixed(2) : "";
+  }
+  const sub = tr.querySelector("[data-add-subtotal]");
+  if (sub) sub.textContent = money(total - (exento ? 0 : (itEl ? (parseFloat(itEl.value) || 0) : 0)));
+}
+function showAddErrors(tr, errs) {
+  tr.querySelectorAll("[data-add-err]").forEach((el) => { el.textContent = ""; el.classList.add("hidden"); });
+  tr.querySelectorAll("input").forEach((el) => el.classList.remove("err"));
+  let first = null;
+  Object.keys(errs || {}).forEach((f) => {
+    const slot = tr.querySelector('[data-add-err="' + f + '"]');
+    if (slot) { slot.textContent = errs[f]; slot.classList.remove("hidden"); }
+    const inp = addFieldEl(tr, f);
+    if (inp) { inp.classList.add("err"); if (!first) first = inp; }
+  });
+  if (first) first.focus();
+}
+async function saveAddRow(presetRnc) {
+  if (!currentReport) return;
+  const tr = document.querySelector("#invTableBody tr.add-row");
+  if (!tr) return;
+  const val = (f) => { const el = addFieldEl(tr, f); return el ? el.value : ""; };
+  const cb = (f) => { const el = addFieldEl(tr, f); return !!(el && el.checked); };
+  const fechaEl = addFieldEl(tr, "fecha");
+  if (fechaEl) autoFillFecha(fechaEl);
+  const monto = parseFloat(val("monto_total")) || 0;
+  const payload = {
+    encf: val("encf").trim(),
+    rnc_emisor: presetRnc || digitsOnly(val("rnc_emisor")),
+    fecha: val("fecha").trim(),
+    monto_total: monto,
+    itbis: cb("exento") ? 0 : (parseFloat(val("itbis")) || 0),
+    exento: cb("exento"),
+  };
+  if (cb("retencion")) payload.aplicar_retencion = true;
+  // validateManual de la original (mismos mensajes), en vivo antes de enviar
+  const errs = {};
+  if (!payload.encf) errs.encf = "e-NCF es obligatorio";
+  else if (payload.encf.length !== 11 && payload.encf.length !== 13) errs.encf = "Debe tener 11 o 13 caracteres";
+  if (!payload.rnc_emisor) errs.rnc_emisor = "RNC Emisor es obligatorio";
+  else if (payload.rnc_emisor.length !== 9 && payload.rnc_emisor.length !== 11) errs.rnc_emisor = "Debe tener 9 o 11 dígitos";
+  if (!payload.fecha) errs.fecha = "Fecha Emisión es obligatoria";
+  if (!(monto > 0)) errs.monto_total = "Debe ser mayor a 0";
+  showAddErrors(tr, errs);
+  if (Object.keys(errs).length) return;
+  const rule = checkRncRule(payload.encf, payload.rnc_emisor);
+  if (rule.status === "blocked") {
+    showAddErrors(tr, {rnc_emisor: rule.message});
+    return;
+  }
+  if (rule.status === "ask-cedula" && !presetRnc) {
+    const ced = await promptDialog({title: "Comprobante E41 — Compra", label: "Cédula / RNC del proveedor (no el de tu empresa)", required: true, confirmText: "Agregar"});
+    if (ced === null) return;
+    const v = digitsOnly(ced);
+    if (v.length !== 9 && v.length !== 11) { toast("Debe tener 9 o 11 dígitos.", true); return; }
+    return saveAddRow(v);
+  }
+  try {
+    const out = await apiOrQueue({kind: "create", report_id: currentReport.id, payload: payload},
+      () => api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: payload}));
+    if (out.queued) {
+      toast("Sin conexión: la factura quedó en cola.");
+      addingRow = true;
+      renderRecords();
+      focusAddRnc();
+      return;
+    }
+    upsertRecordLocal(out.res, true);
+    toast("Comprobante " + (payload.encf || "") + " agregado.");
+    renderRecords();
+    updateReportTitle();
+    focusAddRnc(); // la fila queda abierta para la siguiente factura, como en la original
+  } catch (e) {
+    if (e.data && e.data.code === "ask_cedula" && !presetRnc) {
+      const ced = await promptDialog({title: "Comprobante E41 — Compra", label: "Cédula / RNC del proveedor (no el de tu empresa)", required: true, confirmText: "Agregar"});
+      if (ced === null) return;
+      const v = digitsOnly(ced);
+      if (v.length !== 9 && v.length !== 11) { toast("Debe tener 9 o 11 dígitos.", true); return; }
+      return saveAddRow(v);
+    }
+    if (e.data && e.data.errors) showAddErrors(tr, e.data.errors);
+    toast(e.message, true);
+  }
 }
 function renderReportsList() {
   const box = $("#reportList"); if (!box) return;
@@ -1947,6 +2068,13 @@ function parseFacturaUrl(text) {
     source_url: raw.replace("/eCF/", "/ecf/"),
   };
 }
+async function askCedulaScan() {
+  const ced = await promptDialog({title: "Comprobante E41 — Compra", label: "Cédula / RNC del proveedor (no el de tu empresa)", required: true, confirmText: "Agregar"});
+  if (ced === null) return null;
+  const v = digitsOnly(ced);
+  if (v.length !== 9 && v.length !== 11) { toast("Debe tener 9 o 11 dígitos.", true); return null; }
+  return v;
+}
 async function handleScannedText(text, opts) {
   opts = opts || {};
   const preview = text.length > 120 ? text.slice(0, 120) + "…" : text;
@@ -1954,11 +2082,19 @@ async function handleScannedText(text, opts) {
   if (!rec) { toast("QR no reconocido: " + preview, true); beep(220, 250); feedback(true); return false; }
   if (opts.remoteSession) {
     try {
-      const out = await api(API + "/606/scan-session/" + opts.remoteSession + "/scan", {method: "POST", body: {raw: text}});
+      const scanBody = {raw: text};
+      if (opts.forceRnc) scanBody.rnc_emisor = opts.forceRnc;
+      const out = await api(API + "/606/scan-session/" + opts.remoteSession + "/scan", {method: "POST", body: scanBody});
       beep(880, 120); feedback(false);
       mobileScanLog("Enviada: " + (out.record ? out.record.encf : rec.encf));
       return true;
     } catch (e) {
+      if (e.data && e.data.code === "ask_cedula" && !opts.forceRnc) {
+        const v = await askCedulaScan();
+        if (v) return handleScannedText(text, {remoteSession: opts.remoteSession, forceRnc: v, silent: opts.silent});
+        beep(300, 250); feedback(true);
+        return false;
+      }
       beep(300, 250); feedback(true);
       mobileScanLog("Error: " + e.message);
       if (!opts.silent) toast(e.message, true);
@@ -1967,6 +2103,7 @@ async function handleScannedText(text, opts) {
   }
   if (!currentReport) { toast("Selecciona un reporte primero.", true); return false; }
   const payload = Object.assign({}, rec, {_source: "scan"});
+  if (opts.forceRnc) payload.rnc_emisor = opts.forceRnc;
   try {
     const created = await api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: payload});
     upsertRecordLocal(created, true);
@@ -1975,6 +2112,12 @@ async function handleScannedText(text, opts) {
     beep(880, 120); feedback(false);
     return true;
   } catch (e) {
+    if (e.data && e.data.code === "ask_cedula" && !opts.forceRnc) {
+      const v = await askCedulaScan();
+      if (v) return handleScannedText(text, {forceRnc: v});
+      beep(300, 250); feedback(true);
+      return false;
+    }
     beep(300, 250); feedback(true);
     toast(e.message, true);
     return false;
@@ -2532,7 +2675,7 @@ async function init() {
   if (searchQ && $("#searchInput")) $("#searchInput").value = searchQ;
   if (searchQ) renderRecords();
   if (accion === "reportes") { setActiveTab("606"); show606List(); }
-  else if (accion === "nueva-factura") { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); }
+  else if (accion === "nueva-factura") startAddRow();
   else if (accion === "escanear") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
   else if (accion === "buscar") { openSheet("searchSheet"); setTimeout(() => { const i = $("#globalSearchInput"); if (i) i.focus(); }, 80); if (searchQ) runGlobalSearch(searchQ); }
 
@@ -2610,6 +2753,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (menuBtn) { const rec = findRecord(menuBtn.dataset.recMenu); if (rec) openRecordDetail(rec); return; }
       const quickBtn = e.target.closest("[data-quick]");
       if (quickBtn) { startInlineEdit(quickBtn.dataset.quick); return; }
+      if (e.target.closest("[data-add-save]")) { saveAddRow(); return; }
+      if (e.target.closest("[data-add-cancel]")) { addingRow = false; renderRecords(); return; }
       const saveBtn = e.target.closest("[data-save-edit]");
       if (saveBtn) { saveInlineEdit(saveBtn.dataset.saveEdit); return; }
       if (e.target.closest("[data-cancel-edit]")) { editingId = ""; renderRecords(); return; }
@@ -2626,18 +2771,31 @@ document.addEventListener("DOMContentLoaded", () => {
       if (tr) startInlineEdit(tr.dataset.id);
     });
     tbody.addEventListener("input", (e) => {
-      const tr = e.target.closest("tr[data-id]");
+      const tr = e.target.closest("tr[data-id], tr.add-row");
       if (!tr) return;
+      if (tr.classList.contains("add-row")) {
+        if (e.target.matches('[data-add-field="monto_total"]') || e.target.matches('[data-add-field="itbis"]')) addRecalc(tr);
+        if (e.target.matches('[data-add-field="rnc_emisor"]')) toggleRncWarn(e.target);
+        return;
+      }
       if (e.target.matches('[data-field="monto_total"]') || e.target.matches('[data-field="itbis"]')) inlineRecalc(tr);
     });
     tbody.addEventListener("change", (e) => {
-      const tr = e.target.closest("tr[data-id]");
+      const tr = e.target.closest("tr[data-id], tr.add-row");
       if (!tr) return;
+      if (tr.classList.contains("add-row")) {
+        if (e.target.matches('[data-add-field="exento"]')) addRecalc(tr);
+        if (e.target.matches('[data-add-field="fecha"]')) autoFillFecha(e.target);
+        return;
+      }
       if (e.target.matches('[data-field="exento"]')) inlineRecalc(tr);
       if (e.target.matches('[data-field="fecha"]')) autoFillFecha(e.target);
     });
     tbody.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.target.tagName !== "INPUT" || !editingId) return;
+      if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
+      const trAdd = e.target.closest("tr.add-row");
+      if (trAdd) { e.preventDefault(); saveAddRow(); return; }
+      if (!editingId) return;
       const tr = e.target.closest("tr[data-id]");
       if (tr && tr.dataset.id === editingId) { e.preventDefault(); saveInlineEdit(editingId); }
     });
@@ -2693,7 +2851,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!b) return;
     closeSheet("addInvoiceMenuSheet");
     const act = b.dataset.addAction;
-    if (act === "manual") openRecordForm(null);
+    if (act === "manual") startAddRow();
     else if (act === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
     else if (act === "import") openSheet("importSheet");
   });
@@ -2719,7 +2877,7 @@ document.addEventListener("DOMContentLoaded", () => {
     closeMenus();
     const kind = el.dataset.reportAction;
     const rep = currentReport ? (reportsCache.find((r) => r.id === currentReport.id) || currentReport) : null;
-    if (kind === "manual") { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); }
+    if (kind === "manual") startAddRow();
     else if (kind === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
     else if (kind === "import") openSheet("importSheet");
     else if (kind === "share") { if (shareCode) onShareLeaveClick(); else createShareFlow(); }
