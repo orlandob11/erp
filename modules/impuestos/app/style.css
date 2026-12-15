@@ -645,3 +645,17 @@ button .ico{vertical-align:-.2em}
 #impMapGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
 #impMapGrid label{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;font-weight:600}
 @media(max-width:560px){#impMapGrid{grid-template-columns:1fr}}
+
+/* Hub de submódulos (entrada del módulo Impuestos) */
+.hub-grid{display:grid;gap:12px;margin-top:14px}
+.sub-card{display:flex;gap:14px;align-items:center;width:100%;text-align:left;background:var(--card);
+  border:1.5px solid var(--line);border-radius:20px;padding:16px 18px;font:inherit;cursor:pointer;
+  box-shadow:var(--shadow);min-height:72px}
+.sub-card:active{transform:scale(.99)}
+.sub-card .sub-ico{width:52px;height:52px;border-radius:16px;background:var(--brand-soft);color:var(--brand-dark);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.sub-card .sub-ico svg{width:26px;height:26px}
+.sub-card .sub-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sub-card .sub-title{font-weight:700;font-size:1.02rem}
+.sub-card .sub-arrow{color:var(--ink-soft);flex:none}
+.sub-card.disabled{opacity:.6;cursor:default}

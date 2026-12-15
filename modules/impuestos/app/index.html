@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Impuestos — ERP</title>
 <link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=1">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=2">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -44,12 +44,36 @@
 
 <main class="wrap">
   <div class="seg" role="tablist">
+    <button type="button" data-tab-seg="inicio">Impuestos</button>
     <button type="button" data-tab-seg="606">606 Compras</button>
     <button type="button" data-tab-seg="reportes">Reportes</button>
   </div>
 
+  <!-- ===== Inicio del modulo: hub de submódulos ===== -->
+  <section data-tab-panel="inicio" id="hubView">
+    <div class="section-head"><h2>Impuestos</h2></div>
+    <p class="hint">Elige una declaración para trabajar. Los nuevos submódulos aparecerán aquí.</p>
+    <div class="hub-grid">
+      <button type="button" class="sub-card" id="btnOpen606">
+        <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg></span>
+        <span class="sub-main"><span class="sub-title">606 · Compras</span><span class="item-meta" id="hub606Sub">Cargando…</span></span>
+        <svg class="ico sub-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <button type="button" class="sub-card disabled" id="btnSoon607" aria-disabled="true">
+        <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span>
+        <span class="sub-main"><span class="sub-title">607 · Ventas</span><span class="item-meta">Ingresos y ventas</span></span>
+        <span class="badge badge-draft">Próximamente</span>
+      </button>
+      <button type="button" class="sub-card disabled" id="btnSoon608" aria-disabled="true">
+        <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="M12 2 3 7h18z"/></svg></span>
+        <span class="sub-main"><span class="sub-title">608 · Retenciones</span><span class="item-meta">Retenciones en la fuente</span></span>
+        <span class="badge badge-draft">Próximamente</span>
+      </button>
+    </div>
+  </section>
+
   <!-- ===== Pestaña 606 ===== -->
-  <section data-tab-panel="606">
+  <section data-tab-panel="606" class="hidden">
     <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
 
     <div id="reportPickRow" class="report-pick-row hidden">
@@ -391,6 +415,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/impuestos/script.js?v=1"></script>
+<script src="/erp/modules/impuestos/script.js?v=2"></script>
 </body>
 </html>

@@ -410,7 +410,9 @@ def main():
         # Pagina del modulo
         with urllib.request.urlopen(BASE + "/modules/impuestos/") as resp:
             page = resp.read().decode("utf-8", "replace")
-        check("pagina: se sirve bajo /erp/modules/impuestos/", "Impuestos" in page and "scanSheet" in page, page[:200])
+        check("pagina: se sirve bajo /erp/modules/impuestos/ con hub de submódulos",
+              "Impuestos" in page and "scanSheet" in page and 'id="hubView"' in page
+              and 'id="btnOpen606"' in page and 'data-tab-panel="inicio"' in page, page[:200])
 
         golden_check()
         share_unit_check()

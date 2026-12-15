@@ -998,17 +998,17 @@ function pickInitialReport() {
   if (cur) return cur.id;
   return reportsCache.length ? reportsCache[0].id : "";
 }
-async function openReport(id, keepTab) {
+async function openReport(id, keepTab, silentUrl) {
   if (!id) {
     currentReport = null;
-    renderSummary(); renderRecords(); updateReportTitle();
+    renderSummary(); renderRecords(); updateReportTitle(); renderHubSub();
     return;
   }
   const r = await api(API + "/606/reports/" + id);
   currentReport = r;
   try { localStorage.setItem("f606-current-id", id); } catch (e) {}
-  pushReportUrl(r);
-  renderReportSelect(); updateReportTitle(); renderSummary(); renderRecords();
+  if (!silentUrl) pushReportUrl(r);
+  renderReportSelect(); updateReportTitle(); renderSummary(); renderRecords(); renderHubSub();
   if (!keepTab) setActiveTab("606");
 }
 async function reloadCurrent() {
@@ -1025,8 +1025,31 @@ function updateReportTitle() {
 function pushReportUrl(r) {
   const url = new URL(location.href);
   url.searchParams.set("reporte", r.period || r.id);
+  url.searchParams.set("seccion", "606");
   url.searchParams.delete("report");
   history.pushState({reporte: url.searchParams.get("reporte")}, "", url.toString());
+}
+/* Hub de submódulos: la entrada del modulo muestra las declaraciones y
+   el 606 se abre desde su tarjeta (o con ?seccion=606 / acciones directas). */
+function renderHubSub() {
+  const el = $("#hub606Sub");
+  if (!el) return;
+  const per = currentPeriod();
+  const rep = reportsCache.find((r) => r.period === per) || (currentReport && currentReport.period === per ? currentReport : null);
+  if (!reportsCache.length && !currentReport) { el.textContent = "Sin reportes todavía"; return; }
+  if (rep) {
+    const cnt = rep.count !== undefined && rep.count !== null ? rep.count : (rep.records ? rep.records.length : 0);
+    const tot = rep.total !== undefined && rep.total !== null ? rep.total : 0;
+    el.textContent = cnt + " factura(s) · " + money(tot) + " · " + periodLabel(per);
+  } else el.textContent = "Compras DGII · toca para abrir";
+}
+function goTo606() {
+  setActiveTab("606");
+  const url = new URL(location.href);
+  if (url.searchParams.get("seccion") !== "606") {
+    url.searchParams.set("seccion", "606");
+    history.pushState({seccion: "606"}, "", url.toString());
+  }
 }
 function totals() {
   const recs = visibleRecords();
@@ -1982,6 +2005,7 @@ async function joinShare(code) {
     if (r.report_id && (!currentReport || currentReport.id !== r.report_id)) {
       await openReport(r.report_id, true);
     }
+    setActiveTab("606");
     renderShareBar(r.guests || []);
     if (shareEvents) shareEvents.close();
     shareEvents = new EventSource(API + "/606/share/" + code + "/events?me=" + encodeURIComponent(shareGuestId));
@@ -2247,12 +2271,18 @@ async function init() {
   initAIChat();
   initModuleTabs({
     tabs: [
+      {id: "inicio", label: "Impuestos", icon: "landmark"},
       {id: "606", label: "606", icon: "receipt"},
       {id: "reportes", label: "Reportes", icon: "file"},
       {id: "607", label: "607", icon: "file", go: () => toast("El 607 llegará en una próxima versión.")},
       {id: "608", label: "608", icon: "file", go: () => toast("El 608 llegará en una próxima versión.")},
     ],
-    onTab: (id) => { if (id === "reportes") renderReportsList(); },
+    onTab: (id) => {
+      if (id === "reportes") renderReportsList();
+      if (id === "inicio") renderHubSub();
+      const fab = $("#btnAddRecordFab");
+      if (fab) fab.classList.toggle("hidden", id !== "606");
+    },
   });
   setupTapFocus($("#scanVideo"), () => scanCam && scanCam.stream ? scanCam.stream.getVideoTracks()[0] : null);
   setupTapFocus($("#scanMobileVideo"), () => mobileCam && mobileCam.stream ? mobileCam.stream.getVideoTracks()[0] : null);
@@ -2271,11 +2301,22 @@ async function init() {
   await loadMeta();
   await loadReports();
   const initialId = pickInitialReport();
-  if (initialId) await openReport(initialId, true);
+  // En segundo plano (sin tocar la URL): el hub es la vista por defecto y
+  // el 606 solo se abre con ?seccion=606, una accion directa o al tocar su tarjeta.
+  if (initialId) await openReport(initialId, true, true);
   else { renderRecords(); updateReportTitle(); }
   const skel = $("#moduleSkeleton"); if (skel) skel.remove();
+  renderHubSub();
 
   const accion = params.get("accion") || "";
+  const direct606 = params.get("seccion") === "606" || !!accion || !!params.get("share") || !!params.get("q");
+  if (!direct606) setActiveTab("inicio");
+  else if (accion !== "reportes") setActiveTab("606");
+  window.addEventListener("popstate", () => {
+    const p = new URLSearchParams(location.search);
+    if (p.get("seccion") === "606") { if (activeTabId === "inicio") setActiveTab("606"); }
+    else if (activeTabId === "606" && !p.get("accion") && !p.get("share")) setActiveTab("inicio");
+  });
   searchQ = params.get("q") || "";
   if (searchQ && $("#searchInput")) $("#searchInput").value = searchQ;
   if (searchQ) renderRecords();
@@ -2401,6 +2442,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   /* cabecera / reportes */
   bindOnce("#btnRefresh", "click", () => reloadCurrent());
+  bindOnce("#btnOpen606", "click", goTo606);
+  bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
+  bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
   bindOnce("#reportSelect", "change", (e) => openReport(e.target.value, true));
   bindOnce("#btnNewReportTop", "click", createReportFlow);
   bindOnce("#btnNewReport", "click", createReportFlow);
