@@ -180,6 +180,126 @@ def _dmy_iso(s):
     return "%s-%s-%s" % (m.group(3), m.group(2).zfill(2), m.group(1).zfill(2)) if m else (s if _re.match(r"^\d{4}-\d{2}-\d{2}$", s) else "")
 
 
+def _load_impuestos_module():
+    import importlib.util
+    path = os.path.join(BASE, "modules", "impuestos", "module.py")
+    spec = importlib.util.spec_from_file_location("erp_imp606_import", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def import_606(conn, root, dry=False):
+    """Copia reportes/facturas/settings desde el snapshot de la app
+    original 606-v2 (solo lectura) a f606_* del tenant destino.
+    No se importan empresas/usuarios/planes de la original: eso lo pone
+    el nucleo ERP (membresias + BD por tenant)."""
+    src = ro_conn(os.path.join(root, "606-v2", "606.db"))
+    if src is None or not table_exists(src, "snapshots"):
+        print("  606: no se encontro snapshot en ../606-v2/606.db, se omite")
+        if src:
+            src.close()
+        return {}
+    row = src.execute("SELECT value FROM snapshots LIMIT 1").fetchone()
+    src.close()
+    if not row:
+        return {}
+    snap = json.loads(row[0])
+    imp = _load_impuestos_module()
+    imp.init_db(conn)
+    settings = snap.get("settings") or {}
+
+    def _set(key, value):
+        conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
+
+    detected = {"reportes_snapshot": len(snap.get("reports") or []),
+                "facturas_snapshot": sum(len(r.get("records") or []) for r in snap.get("reports") or [])}
+    print("  606 snapshot: %s; taxId=%s; settings=%s" % (detected, snap.get("taxId") or "(sin)", settings))
+    if dry:
+        return detected
+
+    class _H(object):
+        def setting(self, c, k, d=""):
+            r = c.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
+            return r[0] if r else d
+
+    # Settings del snapshot -> settings del modulo en el tenant
+    if snap.get("taxId"):
+        _set("f606_tax_id", imp.digits(snap.get("taxId")))
+    if "allowPastDates" in settings:
+        _set("f606_allow_past", "0" if settings.get("allowPastDates") in (False, 0, "0") else "1")
+    if settings.get("allowedNcfPrefixes") is not None:
+        _set("f606_prefixes", str(settings.get("allowedNcfPrefixes") or ""))
+    if settings.get("retencionPct") is not None:
+        _set("f606_ret_pct", str(settings.get("retencionPct")))
+    conn.commit()
+    cfg = imp.get_cfg(_H(), conn)
+
+    class _User(dict):
+        pass
+
+    user = _User(id="")
+    stats = {"reportes": 0, "facturas": 0, "omitidas": 0, "errores": []}
+    for rep in snap.get("reports") or []:
+        if not isinstance(rep, dict):
+            continue
+        rid = str(rep.get("id") or "")
+        period = str(rep.get("period") or "").strip()
+        name = str(rep.get("name") or period)[:80] or period
+        created = str(rep.get("createdAt") or "")[:19] or imp.now_iso()
+        if not rid or conn.execute("SELECT 1 FROM f606_reports WHERE id=?", (rid,)).fetchone():
+            report = imp.get_report_row(conn, rid) if rid else None
+            if not report:
+                continue
+        else:
+            conn.execute("INSERT OR IGNORE INTO f606_reports (id,period,name,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                         (rid, period, name, "", created, created))
+            report = imp.get_report_row(conn, rid)
+        stats["reportes"] += 1
+        snap_cents = 0
+        for rec in rep.get("records") or []:
+            if not isinstance(rec, dict):
+                stats["omitidas"] += 1
+                continue
+            try:
+                snap_cents += int(round(float(rec.get("montoTotal") or 0) * 100))
+            except (TypeError, ValueError):
+                pass
+            payload = {
+                "id": rec.get("id"), "encf": rec.get("encf"), "rncEmisor": rec.get("rncEmisor"),
+                "rncComprador": rec.get("rncComprador"), "fechaEmision": rec.get("fechaEmision"),
+                "montoTotal": rec.get("montoTotal"), "itbis": rec.get("itbis"),
+                "subtotal": rec.get("subtotal"), "exento": rec.get("exento"),
+                "fechaFirma": rec.get("fechaFirma"), "codigoSeguridad": rec.get("codigoSeguridad"),
+                "tipoId": rec.get("tipoId"), "tipoBienServicio": rec.get("tipoBienServicio"),
+                "montoServicios": rec.get("montoServicios"), "montoBienes": rec.get("montoBienes"),
+                "ncfModificado": rec.get("ncfModificado"), "itbisRetenido": rec.get("itbisRetenido"),
+                "itbisProporcional": rec.get("itbisProporcional"), "itbisCosto": rec.get("itbisCosto"),
+                "itbisPercibido": rec.get("itbisPercibido"), "isc": rec.get("isc"),
+                "otrosImpuestos": rec.get("otrosImpuestos"), "propinaLegal": rec.get("propinaLegal"),
+                "tipoRetencionIsr": rec.get("tipoRetencionIsr"),
+                "montoRetencionRenta": rec.get("montoRetencionRenta"),
+                "isrPercibido": rec.get("isrPercibido"), "formaPago": rec.get("formaPago"),
+                "_retencion_pct": cfg["retencion_pct"],
+            }
+            # "legacy": filas ya guardadas en la original (p. ej. E41 viejos
+            # con el RNC de la empresa) se migran tal cual, sin revalidar la
+            # regla RNC que llego despues; el resto de validaciones si aplica.
+            out, errs, _code = imp._create_record_validated(conn, cfg, user, report, payload, source="legacy")
+            if out:
+                stats["facturas"] += 1
+            else:
+                stats["omitidas"] += 1
+                if len(stats["errores"]) < 10:
+                    stats["errores"].append("%s: %s" % (rec.get("encf") or "?", next(iter(errs.values())) if errs else "error"))
+        dbrow = conn.execute("SELECT COUNT(*) c, COALESCE(SUM(monto_total_cents),0) s FROM f606_invoices WHERE report_id=?",
+                             (report["id"],)).fetchone()
+        print("  reporte %s: snapshot RD$ %.2f vs BD RD$ %.2f (%d facturas)" %
+              (report["period"], snap_cents / 100, (dbrow["s"] or 0) / 100, dbrow["c"]))
+    conn.commit()
+    return stats
+
+
 def import_nom_vacations(conn, root):
     """Copia vacaciones y pago de dias desde el snapshot de la app original
     de Nomina (solo lectura) a las tablas del modulo de Nomina."""
@@ -326,10 +446,31 @@ def main():
     ap.add_argument("--force", action="store_true", help="borrar los datos del modulo Gastos y reimportar")
     ap.add_argument("--nomina-vacations", action="store_true", help="importar vacaciones/pagos desde la app original de Nomina y salir")
     ap.add_argument("--nomina-contracts", action="store_true", help="importar contratos desde la app original de Nomina y salir")
+    ap.add_argument("--606", action="store_true", help="importar reportes/facturas 606 desde la app original al tenant y salir")
     args = ap.parse_args()
 
     conn = server.get_db()
     try:
+        if args.__dict__.get("606"):
+            tconn = _tenant_conn()
+            if tconn is None:
+                print("  Sin empresas en el ERP: crea la primera empresa (setup) antes de importar el 606.")
+                return 1
+            try:
+                imp = _load_impuestos_module()
+                imp.init_db(tconn)
+                if args.force:
+                    tconn.execute("DELETE FROM f606_invoices")
+                    tconn.execute("DELETE FROM f606_reports")
+                    tconn.commit()
+                print("Importando 606 (solo lectura del origen)...")
+                stats = import_606(tconn, args.root, dry=args.dry_run)
+                print("  606: %s" % stats)
+                tconn.commit()
+                print("Listo. La app original 606-v2 no fue tocada (solo lectura).")
+            finally:
+                tconn.close()
+            return 0
         if args.nomina_vacations or args.nomina_contracts:
             tconn = _tenant_conn()
             if tconn is None:

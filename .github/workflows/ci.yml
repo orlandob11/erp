@@ -9,15 +9,18 @@ jobs:
         with:
           python-version: "3.12"
       - name: Sintaxis Python
-        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/_template/module.py
+        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/impuestos/module.py modules/_template/module.py
       - name: Sintaxis JavaScript
         run: |
           node --check app/script.js
           node --check modules/gastos/app/script.js
           node --check modules/nomina/app/script.js
+          node --check modules/impuestos/app/script.js
           node --check modules/_template/app/script.js
       - name: Smoke test
         run: python tests/smoke.py
+      - name: Impuestos 606
+        run: python tests/impuestos606.py
       - name: Aislamiento entre tenants
         run: python tests/tenant_isolation.py
       - name: FIFO de vacaciones

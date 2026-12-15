@@ -88,7 +88,7 @@ def main():
         check("erp bajo /erp/", 'id="authView"' in erp_home, erp_home[:200])
         with urllib.request.urlopen("http://127.0.0.1:%d/api/health" % PORT) as resp:
             check("compat: /api/health sin prefijo sigue 200", resp.status == 200)
-        check("modulos descubiertos", sorted(j.get("modules") or []) == ["gastos", "nomina"], j)
+        check("modulos descubiertos", sorted(j.get("modules") or []) == ["gastos", "impuestos", "nomina"], j)
 
         s, _, j = req("POST", "/api/login", {"username": "x", "password": "claveincorrecta"}, headers={"Origin": "https://evil.example"})
         check("anti-CSRF: Origin externo bloqueado", s == 403, (s, j))
@@ -104,7 +104,7 @@ def main():
         _tc = _sq.connect(os.path.join(work, "tenants", co1 + ".db"))
         _vers = {r[0] for r in _tc.execute("SELECT scope FROM schema_versions")}
         _tc.close()
-        check("tenant: versiones de esquema registradas", _vers == {"core", "gastos", "nomina"}, _vers)
+        check("tenant: versiones de esquema registradas", _vers == {"core", "gastos", "impuestos", "nomina"}, _vers)
         _c = _sq.connect(os.path.join(work, "erp.db"))
         _tok = _c.execute("SELECT token FROM sessions LIMIT 1").fetchone()[0]
         _c.close()
@@ -113,7 +113,7 @@ def main():
         check("setup repetido 409", s == 409, (s, j))
 
         s, _, j = req("GET", "/api/dashboard")
-        check("dashboard con modulos", sorted(m["id"] for m in j["modules"]) == ["gastos", "nomina"], j)
+        check("dashboard con modulos", sorted(m["id"] for m in j["modules"]) == ["gastos", "impuestos", "nomina"], j)
         s, _, j = req("GET", "/api/ai/history")
         check("ai: history trae updated_at (no leido)", s == 200 and "updated_at" in j, (s, j))
 
@@ -192,7 +192,7 @@ def main():
         # Aislamiento: la empresa 2 no ve gastos/nomina/empresas de la 1
         switch_to("admindos@smoke.com", "admin12345")
         s, _, j = req("GET", "/api/dashboard")
-        check("empresa 2: modulos por defecto activos", sorted(m["id"] for m in j["modules"]) == ["gastos", "nomina"], j)
+        check("empresa 2: modulos por defecto activos", sorted(m["id"] for m in j["modules"]) == ["gastos", "impuestos", "nomina"], j)
         s, _, j = req("GET", "/api/modules/gastos/expenses?scope=all")
         check("empresa 2: sin gastos de la 1", j["count"] == 0, j)
         s, _, j = req("GET", "/api/modules/nomina/employees")

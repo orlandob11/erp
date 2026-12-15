@@ -5,7 +5,10 @@
 > **`impuestos`** del ERP con su primer submódulo **`606`**, conservando
 > tablas, formularios, reportes, funciones y escaneo móvil ya mejorados.
 >
-> Estado: documento de análisis y plan. No representa código aplicado aún.
+> Estado: **implementado** en la rama `feat/impuestos-606` (F0–F4):
+> modulo `modules/impuestos/` activo en el ERP, datos reales importados
+> (10 reportes / 761 facturas con sumas verificadas) y exportacion TXT
+> byte-identica a la app original (suite `tests/impuestos606.py`).
 
 ## 1. Resumen ejecutivo
 

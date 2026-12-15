@@ -1,0 +1,30 @@
+{
+  "id": "impuestos",
+  "name": "Impuestos",
+  "version": "1.0.0",
+  "description": "Declaraciones DGII: formato 606 de compras (facturas, escaneo QR/móvil, TXT/CSV/Excel).",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 40,
+  "shortcuts": [
+    {
+      "id": "nueva-factura-606",
+      "label": "Nueva factura 606",
+      "icon": "receipt",
+      "url": "/erp/modules/impuestos/?seccion=606&accion=nueva-factura"
+    },
+    {
+      "id": "escanear-qr-606",
+      "label": "Escanear QR (606)",
+      "icon": "camera",
+      "url": "/erp/modules/impuestos/?seccion=606&accion=escanear"
+    },
+    {
+      "id": "reportes-606",
+      "label": "Reportes 606",
+      "icon": "file",
+      "url": "/erp/modules/impuestos/?seccion=606&accion=reportes"
+    }
+  ]
+}

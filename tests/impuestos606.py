@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""Suite del modulo Impuestos (606): copia el arbol a un temporal, levanta
+el servidor en un puerto libre y ejercita el flujo completo del 606
+(validaciones RNC, CRUD, 409, bulk, export/import, DGII, escaneo remoto,
+colaboracion, respaldo) y, si esta disponible ../606-v2, la paridad
+dorada de la exportacion TXT contra la app original.
+
+Uso:  python3 tests/impuestos606.py
+Sale con codigo 0 si todo pasa.
+"""
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 18098
+BASE = "http://127.0.0.1:%d/erp" % PORT
+API = "/api/modules/impuestos/606"
+cookies = {}
+fails = []
+
+T = time.gmtime()
+PERIOD = "%04d%02d" % (T.tm_year, T.tm_mon)
+TODAY = "%04d-%02d-%02d" % (T.tm_year, T.tm_mon, T.tm_mday)
+TAX = "131715796"
+
+
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else " :: " + str(extra)[:400]))
+    if not cond:
+        fails.append(name)
+
+
+def req(method, path, body=None, raw=False, no_cookies=False):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(BASE + path, data=data, method=method)
+    if data:
+        r.add_header("Content-Type", "application/json")
+    if method not in ("GET", "HEAD"):
+        r.add_header("X-ERP-Request", "1")
+    if cookies and not no_cookies:
+        r.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in cookies.items()))
+    try:
+        with urllib.request.urlopen(r) as resp:
+            txt = resp.read().decode("utf-8", "replace")
+            for h in resp.headers.get_all("Set-Cookie") or []:
+                kv = h.split(";")[0]
+                if "=" in kv:
+                    k, v = kv.split("=", 1)
+                    cookies[k.strip()] = v.strip()
+            return resp.status, resp.headers, (txt if raw else json.loads(txt or "{}"))
+    except urllib.error.HTTPError as e:
+        txt = e.read().decode("utf-8", "replace")
+        try:
+            j = json.loads(txt)
+        except Exception:
+            j = txt
+        return e.code, e.headers, j
+
+
+def golden_check():
+    """Si existe la app original ../606-v2, compara la exportacion TXT/CSV
+    de los datos reales migrados contra una replica fiel de export606()."""
+    src_db = os.path.join(os.path.dirname(ROOT), "606-v2", "606.db")
+    if not os.path.isfile(src_db):
+        print("SKIP golden: sin ../606-v2/606.db")
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("imp_golden", os.path.join(ROOT, "modules", "impuestos", "module.py"))
+    imp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(imp)
+    spec2 = importlib.util.spec_from_file_location("imp_exp606", os.path.join(ROOT, "import_existing.py"))
+    ie = importlib.util.module_from_spec(spec2)
+    sys.path.insert(0, ROOT)
+    spec2.loader.exec_module(ie)
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+    ie.import_606(conn, os.path.dirname(ROOT))
+
+    src = sqlite3.connect("file:%s?mode=ro" % src_db, uri=True)
+    snap = json.loads(src.execute("SELECT value FROM snapshots LIMIT 1").fetchone()[0])
+    TB = imp.TIPO_BIENES_OPCIONES
+    FP = imp.FORMA_PAGO_OPCIONES
+
+    def fmt(n):
+        return format(round(float(n or 0), 2), ",.2f")
+
+    def nf(v):
+        return "" if v in (None, "") else fmt(v)
+
+    def rec_subtotal(x):
+        if x.get("subtotal") not in (None, ""):
+            return float(x["subtotal"])
+        return float(x.get("montoTotal") or 0) - float(x.get("itbis") or 0)
+
+    def ymd(fecha, period):
+        fb = {"ym": period, "day": "01"} if period else {"ym": "", "day": ""}
+        if not fecha:
+            return fb
+        t = [s.strip() for s in re.split(r"[/\-.]", str(fecha))]
+        if len(t) < 3:
+            return fb
+        year = t[0] if len(t[0]) == 4 else (t[2] if len(t[2]) == 4 else "")
+        if not year:
+            return fb
+        day = (t[2] if len(t[0]) == 4 else t[0]).zfill(2)
+        return {"ym": year.zfill(4)[:4] + t[1].zfill(2), "day": day}
+
+    def orig_csv(rep):
+        rows = []
+        for i, x in enumerate(rep["records"]):
+            base = rec_subtotal(x)
+            itbis_fact = 0 if x.get("exento") else float(x.get("itbis") or 0)
+            has_srv = x.get("montoServicios") not in (None, "")
+            has_bien = x.get("montoBienes") not in (None, "")
+            srv = float(x["montoServicios"]) if has_srv else (0 if has_bien else base)
+            bien = float(x["montoBienes"]) if has_bien else ""
+            tid = str(x["tipoId"])[0] if x.get("tipoId") else ("2" if len(re.sub(r"\D", "", str(x.get("rncEmisor") or ""))) == 11 else "1")
+            m = re.match(r"^\d{2}", str(x.get("tipoBienServicio") or ""))
+            tb_val = next((o for o in TB if m and o[:2] == m.group(0)), TB[1])
+            fp_raw = imp.FORMA_PAGO_MAP.get(x.get("formaPago") or "", x.get("formaPago") or "01 - EFECTIVO")
+            m2 = re.match(r"^\d+", str(fp_raw))
+            fp_num = (m2.group(0) if m2 else "").zfill(2)
+            fp_val = next((o for o in FP if o[:2] == fp_num), fp_raw)
+            fd = ymd(x.get("fechaEmision"), rep.get("period"))
+            rows.append([i + 1, x.get("rncEmisor") or "", tid, tb_val, x.get("encf") or "",
+                         x.get("ncfModificado") or "", fd["ym"], fd["day"], fd["ym"], fd["day"],
+                         fmt(srv), nf(bien) if bien != "" else "", fmt(base), fmt(itbis_fact),
+                         nf(x.get("itbisRetenido")), nf(x.get("itbisProporcional")), nf(x.get("itbisCosto")),
+                         fmt(itbis_fact), nf(x.get("itbisPercibido")), x.get("tipoRetencionIsr") or "",
+                         nf(0 if x.get("montoRetencionRenta") in (None, "") else x.get("montoRetencionRenta")),
+                         nf(x.get("isrPercibido")), nf(x.get("isc")), nf(x.get("otrosImpuestos")),
+                         nf(x.get("propinaLegal")), fp_val])
+        text_cols = {"RNC o Cédula", "NCF"}
+        out = []
+        for row in [imp.EXPORT_HEADERS] + rows:
+            cells = []
+            for idx, c in enumerate(row):
+                s = "" if c is None else str(c)
+                if imp.EXPORT_HEADERS[idx] in text_cols and re.match(r"^\d+$", s) and s:
+                    s = "\t" + s
+                if re.search(r'[",\n]', s):
+                    s = '"' + s.replace('"', '""') + '"'
+                cells.append(s)
+            out.append(",".join(cells))
+        return "\r\n".join(out)
+
+    all_ok = True
+    total_recs = 0
+    for rep in snap.get("reports") or []:
+        dbrep = conn.execute("SELECT * FROM f606_reports WHERE period=? ORDER BY created_at LIMIT 1",
+                             (rep["period"],)).fetchone()
+        recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY rowid", (dbrep["id"],)).fetchall()
+        total_recs += len(recs)
+        if imp._export_csv_text(recs, dbrep) != orig_csv(rep):
+            all_ok = False
+            print("  golden difiere en", rep["period"])
+    check("golden: exportacion byte-identica a la app original (%d facturas)" % total_recs, all_ok)
+
+
+def share_unit_check():
+    """Difusion en proceso: broadcast_report_op debe llegar a los clientes
+    SSE de share (_conns) y de escaneo (clients)."""
+    import importlib.util
+    import queue as _queue
+    spec = importlib.util.spec_from_file_location(
+        "imp_unit", os.path.join(ROOT, "modules", "impuestos", "module.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class _Ctx(object):
+        def tenant_id(self, c):
+            return "co_unit"
+
+    mod._CTXS[0] = _Ctx()
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    now = time.time()
+    sess = {"code": "ABCD", "tenant": "co_unit", "report_id": "r1", "host_id": "u1",
+            "host_name": "Host", "guests": {}, "clients": [], "_conns": [],
+            "created": now, "exp": now + 600}
+    mod.SHARE_SESSIONS["co_unit:ABCD"] = sess
+    q = _queue.Queue()
+    sess["_conns"].append((q, "g1"))
+    s2 = {"id": "s1", "tenant": "co_unit", "report_id": "r1", "created": now,
+          "exp": now + 600, "clients": []}
+    mod.SCAN_SESSIONS["co_unit:s1"] = s2
+    q2 = _queue.Queue()
+    s2["clients"].append(q2)
+    mod.broadcast_report_op(conn, "r1", {"type": "record_added", "report_id": "r1",
+                                         "record_id": "x1", "record": {"id": "x1"}})
+    try:
+        m1 = q.get(timeout=2)
+        ok1 = m1.get("type") == "op" and m1["op"]["record_id"] == "x1"
+    except Exception:
+        ok1 = False
+    try:
+        m2 = q2.get(timeout=2)
+        ok2 = m2.get("type") == "scan"
+    except Exception:
+        ok2 = False
+    check("share unit: broadcast llega a clientes _conns", ok1)
+    check("share unit: broadcast de escaneo llega a clients", ok2)
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="erp-imp606-")
+    work = os.path.join(tmp, "erp")
+    shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(
+        ".git", "erp.db*", "tenants", "uploads", "__pycache__", "*.pyc", "backups"))
+    env = dict(os.environ, PORT=str(PORT))
+    proc = subprocess.Popen([sys.executable, "server.py"], cwd=work, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        up = False
+        for _ in range(60):
+            try:
+                s, _, _j = req("GET", "/api/health")
+                if s == 200:
+                    up = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.15)
+        check("arranque", up)
+        if not up:
+            return 1
+
+        s, _, j = req("GET", API + "/meta", no_cookies=True)
+        check("sin sesion: 401", s == 401, (s, j))
+
+        s, _, j = req("POST", "/api/setup", {"name": "Admin", "username": "admin@imp606.com",
+                                             "password": "admin12345", "company": "Imp606 SRL"})
+        check("setup", s == 201, (s, j))
+
+        s, _, j = req("GET", API + "/meta")
+        check("meta: catalogos + settings por defecto",
+              s == 200 and j["settings"]["retencion_pct"] == 30 and len(j["tipo_bien_opciones"]) == 11
+              and j["tipo_bien_default"].startswith("02"), (s, str(j)[:300]))
+
+        s, _, j = req("POST", API + "/settings", {"tax_id": TAX, "allow_past_dates": True,
+                                                  "allowed_ncf_prefixes": "E31,B01,E34,E41,E43", "retencion_pct": 30})
+        check("settings: guardar", s == 200 and j["tax_id"] == TAX, (s, j))
+
+        # Reportes: periodo futuro / invalido / valido
+        s, _, j = req("POST", API + "/reports", {"period": "209912"})
+        check("reporte: periodo futuro rechazado", s == 400, (s, j))
+        s, _, j = req("POST", API + "/reports", {"period": "202613"})
+        check("reporte: mes invalido rechazado", s == 400, (s, j))
+        s, _, j = req("POST", API + "/reports", {"period": PERIOD})
+        check("reporte: creado", s == 201, (s, j))
+        rid = j["id"]
+
+        rec_url = API + "/reports/%s/records" % rid
+        base_rec = {"encf": "B0100000001", "rnc_emisor": "101234567", "fecha": TODAY,
+                    "monto_total": 1180.00, "itbis": 180.00}
+        s, _, j = req("POST", rec_url, dict(base_rec))
+        check("registro: crear manual (subtotal derivado, rnc_comprador=tax)",
+              s == 201 and j["subtotal"] == 1000.0 and j["rnc_comprador"] == TAX, (s, j))
+        rec1 = j["id"]
+
+        s, _, j = req("POST", rec_url, dict(base_rec))
+        check("registro: e-NCF duplicado rechazado", s == 400 and "ya está registrado" in j.get("error", ""), (s, j))
+
+        s, _, j = req("POST", rec_url, {"encf": "B0100000002", "rnc_emisor": TAX, "fecha": TODAY,
+                                        "monto_total": 100, "itbis": 18})
+        check("regla RNC: emisor == empresa bloqueado", s == 400 and j.get("code") == "rnc_blocked", (s, j))
+
+        s, _, j = req("POST", rec_url, {"encf": "E410000000001", "rnc_emisor": TAX, "fecha": TODAY,
+                                        "monto_total": 100, "itbis": 18})
+        check("regla RNC: E41 pide cedula", s == 400 and j.get("code") == "ask_cedula", (s, j))
+
+        s, _, j = req("POST", rec_url, {"encf": "E430000000001", "rnc_emisor": TAX, "fecha": TODAY,
+                                        "monto_total": 59, "itbis": 9})
+        check("regla RNC: E43 permite RNC de la empresa", s == 201, (s, j))
+
+        s, _, j = req("POST", rec_url, {"encf": "A0200000001", "rnc_emisor": "101234567", "fecha": TODAY,
+                                        "monto_total": 100, "itbis": 18})
+        check("validacion: prefijo NCF no permitido", s == 400 and "no permitido" in j.get("error", "").lower(), (s, j))
+
+        s, _, j = req("POST", rec_url, {"encf": "B0100000003", "rnc_emisor": "101234567", "fecha": "2001-01-15",
+                                        "monto_total": 118, "itbis": 18})
+        check("validacion: fecha pasada permitida (allowPast)", s == 201, (s, j))
+        rec_old = j["id"]
+
+        req("POST", API + "/settings", {"allow_past_dates": False})
+        s, _, j = req("POST", rec_url, {"encf": "B0100000004", "rnc_emisor": "101234567", "fecha": "2001-01-15",
+                                        "monto_total": 118, "itbis": 18})
+        check("validacion: fecha pasada bloqueada sin allowPast", s == 400 and "anterior" in j.get("error", ""), (s, j))
+        req("POST", API + "/settings", {"allow_past_dates": True})
+
+        s, _, j = req("POST", rec_url, {"encf": "E310000000001", "rnc_emisor": "130042144", "fecha": TODAY,
+                                        "monto_total": 350.93, "itbis": 53.53, "tipo_retencion_isr": "02 - HONORARIOS POR SERVICIOS"})
+        check("retencion ISR: tipo sin monto rechazado", s == 400 and "monto_retencion_renta" in (j.get("errors") or {}), (s, j))
+        s, _, j = req("POST", rec_url, {"encf": "E310000000001", "rnc_emisor": "130042144", "fecha": TODAY,
+                                        "monto_total": 350.93, "itbis": 53.53,
+                                        "tipo_retencion_isr": "02 - HONORARIOS POR SERVICIOS", "monto_retencion_renta": 0})
+        check("retencion ISR: con monto 0 aceptado", s == 201, (s, j))
+        rec2 = j["id"]
+
+        # PATCH con conflicto 409
+        s, _, cur = req("GET", API + "/records/" + rec1)
+        s, _, j = req("PATCH", API + "/records/" + rec1, {"itbis": 90, "base_updated_at": "1999-01-01T00:00:00"})
+        check("409: base_updated_at viejo", s == 409 and j.get("code") == "conflict" and j["record"]["id"] == rec1, (s, j))
+        s, _, j = req("PATCH", API + "/records/" + rec1, {"itbis": 180, "base_updated_at": cur["updated_at"]})
+        check("PATCH: con base vigente", s == 200, (s, j))
+
+        # Bulk extras sobre dos registros + borrado masivo
+        s, _, j = req("POST", API + "/records/bulk", {"ids": [rec1, rec2], "fields": {"forma_pago": "02 - CHEQUES/TRANSFERENCIAS/DEPÓSITO"}})
+        check("bulk: extras a 2 registros", s == 200 and len(j.get("updated") or []) == 2 and not j.get("errors"), (s, j))
+        s, _, j = req("POST", API + "/records/bulk", {"ids": [rec_old], "delete": True})
+        check("bulk: borrado devuelve eliminados (undo)", s == 200 and len(j.get("deleted") or []) == 1, (s, j))
+        s, _, j = req("GET", API + "/records/" + rec_old)
+        check("bulk: borrado efectivo", s == 404, (s, j))
+
+        # Exportaciones
+        s, hdrs, txt = req("GET", API + "/reports/%s/export?fmt=txt" % rid, raw=True)
+        check("export txt: cabecera + tab en RNC + fila",
+              s == 200 and txt.startswith("Líneas,RNC o Cédula") and "\t101234567,1," in txt and "B0100000001" in txt, (s, txt[:200]))
+        # XLSX en bytes crudos (no texto)
+        xr = urllib.request.Request(BASE + API + "/reports/%s/export?fmt=xlsx" % rid)
+        xr.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in cookies.items()))
+        with urllib.request.urlopen(xr) as xresp:
+            xlsx_bytes = xresp.read()
+            x_status = xresp.status
+        ok_x = False
+        try:
+            z = zipfile.ZipFile(io.BytesIO(xlsx_bytes))
+            sheet = z.read("xl/worksheets/sheet1.xml").decode("utf-8", "replace")
+            ok_x = "B0100000001" in sheet and "inlineStr" in sheet
+        except Exception:
+            ok_x = False
+        check("export xlsx: zip valido con hoja 606", x_status == 200 and ok_x, x_status)
+
+        # Importacion TXT oficial (1 duplicado + 1 nuevo)
+        y, m = PERIOD[:4], PERIOD[4:6]
+        detail_new = "|".join(["101234567", "1", "02", "B0100000099", "", "%s%s15" % (y, m), "15",
+                               "1000.00", "", "1000.00", "180.00", "", "", "", "", "", "", "", "", "", "", "", "01"])
+        detail_dup = "|".join(["101234567", "1", "02", "B0100000001", "", "%s%s15" % (y, m), "15",
+                               "1000.00", "", "1000.00", "180.00", "", "", "", "", "", "", "", "", "", "", "", "01"])
+        txt_body = "606|%s|%s\n%s\n%s\n" % (TAX, PERIOD, detail_new, detail_dup)
+        s, _, j = req("POST", API + "/import/txt", {"text": txt_body, "preview": True})
+        check("import txt: preview sin mismatch", s == 200 and j.get("stage") == "preview" and not j.get("rnc_mismatch"), (s, j))
+        s, _, j = req("POST", API + "/import/txt", {"text": txt_body, "force_rnc": True})
+        check("import txt: 1 nuevo + 1 duplicado omitido", s == 200 and j.get("imported") == 1 and j.get("skipped") == 1, (s, j))
+
+        # Importacion CSV (filas mapeadas)
+        s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
+            {"encf": "B0100000100", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 236, "itbis": 36},
+            {"encf": "B0100000100", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 236, "itbis": 36},
+        ]})
+        check("import csv: 1 + duplicado omitido", s == 200 and j.get("imported") == 1 and j.get("skipped") == 1, (s, j))
+
+        # DGII lookup (parseo de URL, sin fetch)
+        s, _, j = req("POST", API + "/dgii-lookup", {"url": "https://ecf.dgii.gov.do/ecf/ConsultaTimbre?ENCF=E310000000777&RncEmisor=101234567&FechaEmision=%s&MontoTotal=1180.00" % TODAY})
+        check("dgii-lookup: parsea URL y calcula ITBIS", s == 200 and j["fields"]["encf"] == "E310000000777"
+              and j["fields"]["monto_total"] == 1180.0 and j["fields"]["itbis"] == 180.0, (s, j))
+
+        # Escaneo remoto: sesion + push QR + duplicado
+        s, _, j = req("POST", API + "/scan-session", {"report_id": rid})
+        check("scan: sesion creada", s == 200 and bool(j.get("id")), (s, j))
+        sid = j["id"]
+        raw_qr = "https://ecf.dgii.gov.do/ecf/ConsultaTimbre?ENCF=E310000000888&RncEmisor=101234567&RncComprador=%s&FechaEmision=%s&MontoTotal=590.00" % (TAX, TODAY)
+        s, _, j = req("POST", API + "/scan-session/%s/scan" % sid, {"raw": raw_qr})
+        check("scan: push QR crea registro", s == 201 and j["record"]["encf"] == "E310000000888", (s, j))
+        s, _, j = req("POST", API + "/scan-session/%s/scan" % sid, {"raw": raw_qr})
+        check("scan: push duplicado rechazado", s == 400, (s, j))
+        s, _, j = req("DELETE", API + "/scan-session/%s" % sid)
+        check("scan: sesion cerrada", s == 200, (s, j))
+
+        # Colaboracion (share)
+        s, _, j = req("POST", API + "/share", {"report_id": rid})
+        check("share: crear", s == 200 and bool(j.get("code")), (s, j))
+        code = j["code"]
+        s, _, j = req("POST", API + "/share/%s/join" % code, {"guest_id": "g_test1", "name": "Guest"})
+        check("share: unirse", s == 200 and j.get("guest_id") == "g_test1", (s, j))
+        s, _, j = req("POST", API + "/share/%s/op" % code, {"me": "g_test1", "op": {"type": "record_changed"}})
+        check("share: op broadcast", s == 200, (s, j))
+        s, _, j = req("POST", API + "/share/%s/leave" % code, {"guest_id": "g_test1"})
+        check("share: salir", s == 200, (s, j))
+        s, _, j = req("POST", API + "/share/%s/close" % code, {})
+        check("share: cerrar (host)", s == 200, (s, j))
+
+        # Busqueda + dashboard
+        s, _, j = req("GET", API + "/search?q=B0100000001")
+        check("search: encuentra por e-NCF", s == 200 and any(r["encf"] == "B0100000001" for r in j.get("records") or []), (s, str(j)[:300]))
+        s, _, j = req("GET", "/api/dashboard")
+        imp_mod = [m for m in j.get("modules") or [] if m["id"] == "impuestos"]
+        check("dashboard: modulo impuestos con badge", imp_mod and (imp_mod[0].get("badge") or 0) >= 1, j)
+
+        # Respaldo: exportar, borrar reporte, reimportar
+        s, _, backup = req("GET", API + "/backup")
+        check("backup: exporta JSON con reportes", s == 200 and bool((((backup.get("storage") or {}).get("dgii-reportes") or {}).get("reports"))), (s, str(backup)[:200]))
+        s, _, j = req("DELETE", API + "/reports/" + rid)
+        check("reporte: eliminar (cascada)", s == 200 and len(j.get("deleted_records") or []) >= 5, (s, j))
+        s, _, j = req("POST", API + "/backup/import", backup)
+        check("backup: reimporta", s == 200 and j.get("records", 0) >= 5, (s, j))
+
+        # Pagina del modulo
+        with urllib.request.urlopen(BASE + "/modules/impuestos/") as resp:
+            page = resp.read().decode("utf-8", "replace")
+        check("pagina: se sirve bajo /erp/modules/impuestos/", "Impuestos" in page and "scanSheet" in page, page[:200])
+
+        golden_check()
+        share_unit_check()
+        return 1 if fails else 0
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+        print("\n%d fallo(s)" % len(fails))
+        if fails:
+            print("Fallaron:", ", ".join(fails))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
