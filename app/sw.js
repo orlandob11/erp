@@ -5,7 +5,7 @@
      revalidacion en segundo plano (stale-while-revalidate) para abrir
      modulos al instante; el cambio de ?v= pide la version nueva.
    Sube CACHE_NAME cuando cambies los assets para invalidar a los clientes. */
-const CACHE_NAME = "erp-v39";
+const CACHE_NAME = "erp-v40";
 const SHELL = [
   "/erp/",
   "/erp/app/style.css",

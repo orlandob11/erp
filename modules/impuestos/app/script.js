@@ -1033,6 +1033,10 @@ function renderHubSub() {
     const cnt = rep.count !== undefined && rep.count !== null ? rep.count : (rep.records ? rep.records.length : 0);
     const tot = rep.total !== undefined && rep.total !== null ? rep.total : 0;
     el.textContent = cnt + " factura(s) · " + money(tot) + " · " + periodLabel(per);
+  } else if (currentReport) {
+    const cnt = currentReport.records ? currentReport.records.length : (currentReport.count || 0);
+    const tot = currentReport.records ? currentReport.records.reduce((sm, x) => sm + (Number(x.monto_total) || 0), 0) : (currentReport.total || 0);
+    el.textContent = cnt + " factura(s) · " + money(tot) + " · " + periodLabel(currentReport.period);
   } else el.textContent = "Compras DGII · toca para abrir";
 }
 function updateFabVisibility() {
@@ -1168,6 +1172,32 @@ function renderRecords() {
   if (sa) sa.checked = recs.length > 0 && recs.every((r) => selected.has(r.id));
   updateSelectInfo();
   renderSummary();
+}
+function renderReportsList() {
+  const box = $("#reportList"); if (!box) return;
+  box.innerHTML = reportsCache.map((r) =>
+    '<div class="item" data-report-card="' + esc(r.id) + '"><div class="item-main">' +
+    '<div class="item-title">' + esc(periodLabel(r.period)) + "</div>" +
+    '<div class="item-meta">' + esc(r.name || "") + " · " + (r.count || 0) + " factura(s) · ITBIS " + esc(money(r.itbis)) + "</div></div>" +
+    '<div class="item-side"><span class="item-amount">' + esc(money(r.total)) + "</span></div>" +
+    '<button type="button" class="icon-btn" data-report-menu="' + esc(r.id) + '" aria-label="Acciones del reporte">⋮</button></div>').join("");
+  const empty = $("#reportEmpty");
+  if (!reportsCache.length) {
+    empty.classList.remove("hidden");
+    empty.innerHTML = "<p>Sin reportes todavía.</p><p class='hint'>Crea el primero con el botón flotante +.</p>";
+  } else empty.classList.add("hidden");
+}
+function findRecord(id) {
+  if (!currentReport || !currentReport.records) return null;
+  return currentReport.records.find((r) => r.id === id) || null;
+}
+function upsertRecordLocal(rec, isNew) {
+  if (!currentReport || !currentReport.records) return;
+  if (isNew) currentReport.records.push(rec);
+  else {
+    const i = currentReport.records.findIndex((r) => r.id === rec.id);
+    if (i > -1) currentReport.records[i] = rec; else currentReport.records.push(rec);
+  }
 }
 function updateSelectInfo() {
   const el = $("#selectInfo");
@@ -2462,14 +2492,19 @@ async function init() {
     return;
   }
 
-  await loadMeta();
-  await loadReports();
-  const initialId = pickInitialReport();
-  // En segundo plano (sin tocar la URL): el hub es la vista por defecto y
-  // el 606 solo se abre con ?seccion=606, una accion directa o al tocar su tarjeta.
-  if (initialId) await openReport(initialId, true, true);
-  else { renderRecords(); updateReportTitle(); }
-  const skel = $("#moduleSkeleton"); if (skel) skel.remove();
+  try {
+    await loadMeta();
+    await loadReports();
+    const initialId = pickInitialReport();
+    // En segundo plano (sin tocar la URL): el hub es la vista por defecto y
+    // el 606 solo se abre con ?seccion=606, una accion directa o al tocar su tarjeta.
+    if (initialId) await openReport(initialId, true, true);
+    else { renderRecords(); updateReportTitle(); }
+  } catch (e) {
+    console.error("Impuestos 606: error al cargar", e);
+  } finally {
+    const skel = $("#moduleSkeleton"); if (skel) skel.remove();
+  }
   renderHubSub();
 
   const accion = params.get("accion") || "";
