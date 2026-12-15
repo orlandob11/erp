@@ -734,3 +734,10 @@ button .ico{vertical-align:-.2em}
 .ms-rate{display:block;font-size:.75rem;color:var(--ink-soft);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .ms-done{width:calc(100% - 16px);margin:8px;min-height:44px}
 .en-preview{font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink-soft);margin-top:8px;min-height:1em}
+/* El desplegado de empleados va solido (sin transparencia del glass) */
+.ms-drop{background:#fff}
+.ms-searchrow input{background:#fff}
+@media(prefers-color-scheme:dark){
+  .ms-drop{background:#1c2422}
+  .ms-searchrow input{background:#1c2422}
+}
