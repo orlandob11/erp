@@ -2066,19 +2066,47 @@ def get_vacations_csv(h, m, q):
     emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
     conn = h.db()
     try:
-        if emp_id != "all" and not conn.execute("SELECT 1 FROM pay_employees WHERE id=?", (emp_id,)).fetchone():
-            return h.json({"error": "empleado no encontrado"}, 404)
-        rows = _vac_record_rows(conn, None if emp_id == "all" else emp_id)
+        ctx = _CTX[0]
+        policy = _vacation_policy(ctx, conn)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        emps = conn.execute("SELECT * FROM pay_employees ORDER BY nombre").fetchall()
+        if emp_id != "all":
+            emps = [e for e in emps if e["id"] == emp_id]
+            if not emps:
+                return h.json({"error": "empleado no encontrado"}, 404)
+
+        def _asig_txt(parts):
+            return ", ".join("%d\u00b0 a\u00f1o: %sd" % (a["year"], _fmt_days(a["days"])) for a in parts or [])
+
+        def _fila(tipo, emp, dias, periodo, monto, nota, a):
+            return [tipo, emp["nombre"] or "-", _fmt_days(dias), periodo, monto, nota or "",
+                    _asig_txt(a.get("asignaciones")), _fmt_days(a.get("anticipado") or 0),
+                    _asig_txt(a.get("anticipos_absorbidos")), _fmt_days(a.get("anticipado_pendiente") or 0),
+                    _fmt_days(a.get("sin_asignar") or 0)]
+
+        rows = []
+        for emp in emps:
+            taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio, id", (emp["id"],)).fetchall()
+            payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha, id", (emp["id"],)).fetchall()
+            alloc, _yb = _fifo_allocate(emp, taken_rows, payout_rows, holidays, policy)
+            for v in taken_rows:
+                dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+                per = (_dmy(v["inicio"]) if v["inicio"] else "-") + ((" \u2192 " + _dmy(v["fin"])) if v["fin"] else "")
+                a = alloc.get(("vacation", v["id"]), {"asignaciones": [], "sin_asignar": dias, "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
+                rows.append(_fila("Disfrutadas", emp, dias, per, "", v["nota"] or "", a))
+            for p in payout_rows:
+                a = alloc.get(("payout", p["id"]), {"asignaciones": [], "sin_asignar": _round_half(p["dias"]), "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
+                rows.append(_fila("Pagados", emp, p["dias"], _dmy(p["fecha"]) if p["fecha"] else "-", _money(p["monto_cents"] / 100), p["nota"] or "", a))
         h.audit("nomina.export_vacations_csv", emp_id)
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
-        w.writerow(["Tipo", "Empleado", "Dias", "Fecha/Periodo", "Monto (RD$)", "Nota"])
+        w.writerow(["Tipo", "Empleado", "Dias", "Fecha/Periodo", "Monto (RD$)", "Nota",
+                    "Asignado (devengado)", "Anticipado", "Absorbido por", "Anticipo pendiente", "Sin asignar"])
         for r in rows:
             w.writerow(r)
         h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", "vacaciones.csv")
     finally:
         conn.close()
-
 
 def get_vacation_balances(h, m, q):
     if not h.require_auth():
@@ -2097,7 +2125,10 @@ def get_vacation_balances(h, m, q):
                 continue
             b = vacation_balance(conn, ctx, e)
             out.append({"empleado": public_employee(e, conn), "years": b["years"], "accrued": b["accrued"],
-                        "taken": b["taken"], "paid": b["paid"], "balance": b["balance"]})
+                        "taken": b["taken"], "paid": b["paid"], "balance": b["balance"],
+                        "anticipado_pendiente": b.get("anticipado_pendiente") or 0,
+                        "anticipado_absorbido": b.get("anticipado_absorbido") or 0,
+                        "policy": b.get("policy") or "strict"})
         h.json({"balances": out})
     finally:
         conn.close()

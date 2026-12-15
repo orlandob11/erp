@@ -260,5 +260,29 @@ mod.get_vacations_csv(h, M(), {"empleado_id": ["e2"]})
 csv_text = captured.get("bytes", b"").decode("utf-8-sig")
 check("A8. CSV incluye el registro anticipado", "Luis Anticipo" in csv_text and "Disfrutadas" in csv_text, csv_text[:200])
 
+# --- B: endpoint de balances y CSV con datos de anticipo (revision) ---
+mod.get_vacation_balances(h, M(), {"empleado_id": ["e2"]})
+_bal = (captured.get("json") or (None, {}))[1].get("balances") or []
+_b0 = _bal[0] if _bal else {}
+check("B1. balances advance trae anticipado_pendiente/absorbido/policy",
+      _b0.get("anticipado_pendiente") == 6.0 and _b0.get("anticipado_absorbido") == 14.0 and _b0.get("policy") == "advance", _b0)
+mod._CTX[0] = Ctx()
+mod.get_vacation_balances(h, M(), {"empleado_id": ["e2"]})
+_bal = (captured.get("json") or (None, {}))[1].get("balances") or []
+_b0 = _bal[0] if _bal else {}
+check("B2. balances strict: pendiente/absorbido 0 y saldo intacto 14",
+      _b0.get("anticipado_pendiente") == 0.0 and _b0.get("anticipado_absorbido") == 0.0 and _b0.get("policy") == "strict" and _b0.get("balance") == 14.0, _b0)
+mod.get_vacations_csv(h, M(), {"empleado_id": ["e2"]})
+_csv_strict = captured.get("bytes", b"").decode("utf-8-sig")
+_lin = [l for l in _csv_strict.splitlines() if "Luis Anticipo" in l]
+check("B3. CSV strict: sin asignar = 20 al final de la fila", bool(_lin) and _lin[0].rstrip().endswith(";20"), _csv_strict[:300])
+mod._CTX[0] = AdvCtx()
+mod.get_vacations_csv(h, M(), {"empleado_id": ["e2"]})
+_csv_adv = captured.get("bytes", b"").decode("utf-8-sig")
+check("B4. CSV advance: encabezados de asignacion/anticipos",
+      "Asignado (devengado)" in _csv_adv and "Anticipado" in _csv_adv and "Absorbido por" in _csv_adv and "Anticipo pendiente" in _csv_adv and "Sin asignar" in _csv_adv, _csv_adv[:300])
+check("B4. CSV advance: fila muestra absorcion 1\u00b0 a\u00f1o: 14d y pendiente 6",
+      "Luis Anticipo" in _csv_adv and "1\u00b0 a\u00f1o: 14d" in _csv_adv, _csv_adv[:400])
+
 print("\nFALLOS:", fails if fails else "ninguno")
 raise SystemExit(1 if fails else 0)
