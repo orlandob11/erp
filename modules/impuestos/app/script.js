@@ -1009,7 +1009,7 @@ async function openReport(id, keepTab, silentUrl) {
   try { localStorage.setItem("f606-current-id", id); } catch (e) {}
   if (!silentUrl) pushReportUrl(r);
   renderReportSelect(); updateReportTitle(); renderSummary(); renderRecords(); renderHubSub();
-  if (!keepTab) setActiveTab("606");
+  if (!keepTab) { setActiveTab("606"); show606Detail(); }
 }
 async function reloadCurrent() {
   await loadReports();
@@ -1043,8 +1043,36 @@ function renderHubSub() {
     el.textContent = cnt + " factura(s) · " + money(tot) + " · " + periodLabel(per);
   } else el.textContent = "Compras DGII · toca para abrir";
 }
+function updateFabVisibility() {
+  const fab = $("#btnAddRecordFab");
+  if (!fab) return;
+  const detailVisible = activeTabId === "606" && $("#view606Detail") && !$("#view606Detail").classList.contains("hidden");
+  fab.classList.toggle("hidden", !detailVisible);
+}
+function show606List() {
+  const list = $("#view606Reports"), det = $("#view606Detail");
+  if (list) list.classList.remove("hidden");
+  if (det) det.classList.add("hidden");
+  renderReportsList();
+  updateFabVisibility();
+}
+function show606Detail() {
+  const list = $("#view606Reports"), det = $("#view606Detail");
+  if (list) list.classList.add("hidden");
+  if (det) det.classList.remove("hidden");
+  updateFabVisibility();
+}
+function goHub() {
+  setActiveTab("inicio");
+  const url = new URL(location.href);
+  if (url.searchParams.get("seccion")) {
+    url.searchParams.delete("seccion");
+    history.pushState({seccion: ""}, "", url.toString());
+  }
+}
 function goTo606() {
   setActiveTab("606");
+  show606List();
   const url = new URL(location.href);
   if (url.searchParams.get("seccion") !== "606") {
     url.searchParams.set("seccion", "606");
@@ -1115,7 +1143,7 @@ function renderReportsList() {
   box.innerHTML = reportsCache.map((r) =>
     '<div class="item" data-report-card="' + esc(r.id) + '"><div class="item-main">' +
     '<div class="item-title">' + esc(periodLabel(r.period)) + "</div>" +
-    '<div class="item-meta">' + esc(r.name || "") + " · " + (r.count || 0) + " factura(s)</div></div>" +
+    '<div class="item-meta">' + esc(r.name || "") + " · " + (r.count || 0) + " factura(s) · ITBIS " + esc(money(r.itbis)) + "</div></div>" +
     '<div class="item-side"><span class="item-amount">' + esc(money(r.total)) + "</span></div>" +
     '<button type="button" class="icon-btn" data-report-menu="' + esc(r.id) + '" aria-label="Acciones del reporte">⋮</button></div>').join("");
   const empty = $("#reportEmpty");
@@ -2006,6 +2034,7 @@ async function joinShare(code) {
       await openReport(r.report_id, true);
     }
     setActiveTab("606");
+    show606Detail();
     renderShareBar(r.guests || []);
     if (shareEvents) shareEvents.close();
     shareEvents = new EventSource(API + "/606/share/" + code + "/events?me=" + encodeURIComponent(shareGuestId));
@@ -2273,15 +2302,13 @@ async function init() {
     tabs: [
       {id: "inicio", label: "Impuestos", icon: "landmark"},
       {id: "606", label: "606", icon: "receipt"},
-      {id: "reportes", label: "Reportes", icon: "file"},
       {id: "607", label: "607", icon: "file", go: () => toast("El 607 llegará en una próxima versión.")},
       {id: "608", label: "608", icon: "file", go: () => toast("El 608 llegará en una próxima versión.")},
     ],
     onTab: (id) => {
-      if (id === "reportes") renderReportsList();
       if (id === "inicio") renderHubSub();
-      const fab = $("#btnAddRecordFab");
-      if (fab) fab.classList.toggle("hidden", id !== "606");
+      if (id === "606") show606List(); // entrar al 606: primero los reportes
+      updateFabVisibility();
     },
   });
   setupTapFocus($("#scanVideo"), () => scanCam && scanCam.stream ? scanCam.stream.getVideoTracks()[0] : null);
@@ -2311,7 +2338,7 @@ async function init() {
   const accion = params.get("accion") || "";
   const direct606 = params.get("seccion") === "606" || !!accion || !!params.get("share") || !!params.get("q");
   if (!direct606) setActiveTab("inicio");
-  else if (accion !== "reportes") setActiveTab("606");
+  else if (accion !== "reportes") { setActiveTab("606"); show606Detail(); }
   window.addEventListener("popstate", () => {
     const p = new URLSearchParams(location.search);
     if (p.get("seccion") === "606") { if (activeTabId === "inicio") setActiveTab("606"); }
@@ -2320,7 +2347,7 @@ async function init() {
   searchQ = params.get("q") || "";
   if (searchQ && $("#searchInput")) $("#searchInput").value = searchQ;
   if (searchQ) renderRecords();
-  if (accion === "reportes") setActiveTab("reportes");
+  if (accion === "reportes") { setActiveTab("606"); show606List(); }
   else if (accion === "nueva-factura") { if (currentReport) openRecordForm(null); else toast("Primero crea un reporte.", true); }
   else if (accion === "escanear") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
   else if (accion === "buscar") { openSheet("searchSheet"); setTimeout(() => { const i = $("#globalSearchInput"); if (i) i.focus(); }, 80); if (searchQ) runGlobalSearch(searchQ); }
@@ -2437,12 +2464,16 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!item) return;
     closeSheet("searchSheet");
     await openReport(item.dataset.searchReport, true);
+    show606Detail();
     const rec = findRecord(item.dataset.searchRec);
     if (rec) openRecordDetail(rec);
   });
   /* cabecera / reportes */
   bindOnce("#btnRefresh", "click", () => reloadCurrent());
   bindOnce("#btnOpen606", "click", goTo606);
+  bindOnce("#btnBackReports", "click", show606List);
+  bindOnce("#btnBackImpuestos", "click", goHub);
+  bindOnce("#btnBackImpuestosList", "click", goHub);
   bindOnce("#btnSoon607", "click", () => toast("El 607 llegará en una próxima versión."));
   bindOnce("#btnSoon608", "click", () => toast("El 608 llegará en una próxima versión."));
   bindOnce("#reportSelect", "change", (e) => openReport(e.target.value, true));

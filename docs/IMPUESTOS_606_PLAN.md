@@ -185,7 +185,7 @@ modules/impuestos/
   module.json        # id "impuestos", name "Impuestos", order 40, shortcuts 606
   module.py          # register: init_db (f606_* tal cual), rutas /606/, dashboard, tools, search
   app/               # página con pestañas internas (606 activa; resto placeholder)
-    index.html       # hub de submódulos al entrar (tarjeta 606 activa; 607/608 proximamente); el contenido 606 abre desde su tarjeta o con ?seccion=606
+    index.html       # hub de submódulos al entrar (tarjeta 606 activa; 607/608 proximamente); dentro del 606: primero cards de reportes -> detalle de facturas, con navegacion ‹ Reportes / ‹ Impuestos; ?seccion=606 abre directo
     script.js        # shell del módulo + submódulo 606
     style.css        # kit ERP (mismo lenguaje visual que Gastos/Nómina)
     icon-512.png     # logo del módulo (el de 606 sirve de base)

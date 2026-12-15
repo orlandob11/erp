@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>Impuestos — ERP</title>
 <link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=2">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=3">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -46,7 +46,6 @@
   <div class="seg" role="tablist">
     <button type="button" data-tab-seg="inicio">Impuestos</button>
     <button type="button" data-tab-seg="606">606 Compras</button>
-    <button type="button" data-tab-seg="reportes">Reportes</button>
   </div>
 
   <!-- ===== Inicio del modulo: hub de submódulos ===== -->
@@ -72,9 +71,25 @@
     </div>
   </section>
 
-  <!-- ===== Pestaña 606 ===== -->
+  <!-- ===== Pestaña 606: primero el listado de reportes ===== -->
   <section data-tab-panel="606" class="hidden">
-    <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
+   <div id="view606Reports">
+    <div class="section-head">
+      <button type="button" id="btnBackImpuestosList" class="btn-ghost btn-sm">‹ Impuestos</button>
+      <h2>Reportes 606</h2><span class="spacer"></span>
+      <button type="button" id="btnNewReport" class="btn-primary btn-sm">＋ Nuevo reporte</button>
+    </div>
+    <p class="hint">Un reporte por periodo (AAAAMM). Toca un reporte para ver sus facturas.</p>
+    <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
+    <div id="reportList"></div>
+    <div id="reportEmpty" class="empty hidden"></div>
+   </div>
+
+   <div id="view606Detail" class="hidden">
+    <div class="section-head">
+      <button type="button" id="btnBackReports" class="btn-ghost btn-sm">‹ Reportes</button>
+      <button type="button" id="btnBackImpuestos" class="btn-ghost btn-sm">‹ Impuestos</button>
+    </div>
 
     <div id="reportPickRow" class="report-pick-row hidden">
       <label style="flex:1;min-width:0">Reporte 606
@@ -125,15 +140,7 @@
 
     <div id="recordList"></div>
     <div id="recordEmpty" class="empty hidden"></div>
-  </section>
-
-  <!-- ===== Pestaña Reportes ===== -->
-  <section data-tab-panel="reportes" class="hidden">
-    <div class="section-head"><h2>Mis reportes 606</h2><span class="spacer"></span>
-      <button type="button" id="btnNewReport" class="btn-primary btn-sm">＋ Nuevo reporte</button></div>
-    <p class="hint">Un reporte por periodo (AAAAMM). Toca un reporte para ver sus facturas.</p>
-    <div id="reportList"></div>
-    <div id="reportEmpty" class="empty hidden"></div>
+   </div>
   </section>
 </main>
 </div>
@@ -415,6 +422,6 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/impuestos/script.js?v=2"></script>
+<script src="/erp/modules/impuestos/script.js?v=3"></script>
 </body>
 </html>
