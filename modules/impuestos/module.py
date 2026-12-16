@@ -1417,7 +1417,7 @@ def post_import_txt(h, m, q):
         return h.json({"error": "El periodo no puede ser futuro"}, 400)
     detail_count = len(parsed["lines"]) - parsed["detail_start"]
     if detail_count > IMPORT_MAX_ROWS:
-        return h.json({"error": "El archivo supera el límite de %d filas (%d líneas de detalle). Divide el archivo e impórtalo por partes." % (IMPORT_MAX_ROWS, detail_count)}, 400)
+        return h.json({"error": "El archivo supera el límite de %d filas (%d líneas de detalle). Divide el archivo e impórtalo por partes." % (IMPORT_MAX_ROWS, detail_count), "status": "rejected"}, 400)
     existing = None
     if period:
         existing = conn.execute("SELECT * FROM f606_reports WHERE period=? ORDER BY created_at ASC LIMIT 1", (period,)).fetchone()
@@ -1547,7 +1547,8 @@ def post_import_txt(h, m, q):
     conn.commit()
     h.audit("impuestos.import_txt", target["id"], {"period": target["period"], "imported": imported, "skipped": skipped, "errors": errors})
     broadcast_report_op(conn, target["id"], {"type": "records_changed", "report_id": target["id"]})
-    h.json({"ok": True, "report_id": target["id"], "period": target["period"],
+    imp_status = "rejected" if (imported == 0 and errors > 0) else ("partial" if (imported > 0 and (errors > 0 or skipped > 0)) else "complete")
+    h.json({"ok": True, "status": imp_status, "report_id": target["id"], "period": target["period"],
             "imported": imported, "skipped": skipped, "errors": errors, "err_list": err_list,
             "import_rnc": import_rnc})
 
@@ -1564,7 +1565,7 @@ def post_import_csv(h, m, q):
     if not isinstance(rows, list):
         return h.json({"error": "indica las filas a importar"}, 400)
     if len(rows) > IMPORT_MAX_ROWS:
-        return h.json({"error": "El archivo supera el límite de %d filas (%d filas). Divide el archivo e impórtalo por partes." % (IMPORT_MAX_ROWS, len(rows))}, 400)
+        return h.json({"error": "El archivo supera el límite de %d filas (%d filas). Divide el archivo e impórtalo por partes." % (IMPORT_MAX_ROWS, len(rows)), "status": "rejected"}, 400)
     conn = h.db()
     cfg = get_cfg(h, conn)
     rid = clean_str(_pick(data, "report_id", "reportId", default=""), 64)
@@ -1597,7 +1598,8 @@ def post_import_csv(h, m, q):
     if imported:
         h.audit("impuestos.import_csv", report["id"], {"imported": imported, "skipped": skipped, "errors": errors})
         broadcast_report_op(conn, report["id"], {"type": "records_changed", "report_id": report["id"]})
-    h.json({"ok": True, "report_id": report["id"], "imported": imported, "skipped": skipped,
+    imp_status = "rejected" if (imported == 0 and errors > 0) else ("partial" if (imported > 0 and (errors > 0 or skipped > 0)) else "complete")
+    h.json({"ok": True, "status": imp_status, "report_id": report["id"], "imported": imported, "skipped": skipped,
             "errors": errors, "err_list": err_list})
 
 
@@ -1654,10 +1656,14 @@ def parse_factura_url(text):
     }
 
 
-def dgii_fetch(target, timeout=10, max_bytes=2 * 1024 * 1024):
+def dgii_fetch(target, timeout=10, max_bytes=2 * 1024 * 1024, total_timeout=15):
     """GET al host de la DGII sin seguir redirects (igual que la original),
-    con timeout de conexion/lectura y tope de tamano de la respuesta."""
+    con timeout de conexion/lectura, deadline total, puerto HTTPS fijo en
+    443, chequeo de Content-Length y tope de tamano de la respuesta."""
     parsed = urlparse(target)
+    if parsed.scheme == "https" and parsed.port not in (None, 443):
+        raise ValueError("puerto HTTPS no permitido")
+    deadline = time.time() + total_timeout
     if parsed.scheme == "https":
         conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=timeout)
     else:
@@ -1674,9 +1680,18 @@ def dgii_fetch(target, timeout=10, max_bytes=2 * 1024 * 1024):
             "Cookie": "",
         })
         res = conn.getresponse()
+        clen = res.getheader("Content-Length")
+        if clen:
+            try:
+                if int(clen) > max_bytes:
+                    raise ValueError("respuesta de la DGII demasiado grande")
+            except (TypeError, ValueError):
+                pass
         chunks = []
         total = 0
         while True:
+            if time.time() > deadline:
+                raise TimeoutError("tiempo total de consulta a la DGII excedido")
             chunk = res.read(65536)
             if not chunk:
                 break
@@ -2186,16 +2201,28 @@ def post_backup_import(h, m, q):
             cid = clean_str(rec.get("id") or "", 64)
             fields_list.append((f, cid if CLIENT_ID_RE.match(cid) else ""))
         prepared.append((rid, period, name, ts, fields_list))
-    # --- Aplicacion en una sola transaccion ---
+    # --- Conflictos de identidad ANTES de escribir: si un id de reporte ya
+    # existe con otro periodo, o un id de factura ya pertenece a otro e-NCF,
+    # se aborta toda la restauracion sin tocar la base. ---
+    for rid, period, name, ts, fields_list in prepared:
+        existing_rep = get_report_row(conn, rid)
+        if existing_rep and existing_rep["period"] != period:
+            return h.json({"error": "conflicto: el reporte %s ya existe con periodo %s y el respaldo trae %s" % (rid, period_label(existing_rep["period"]), period_label(period))}, 400)
+        for f, client_id in fields_list:
+            if client_id:
+                ex_rec = get_record_row(conn, client_id)
+                if ex_rec and ex_rec["encf"].upper() != f["encf"].upper():
+                    return h.json({"error": "conflicto: el registro %s ya existe con otro e-NCF (%s)" % (client_id, ex_rec["encf"])}, 400)
+    # --- Aplicacion en una sola transaccion: el reporte existente se conserva
+    # tal cual (identidad/periodo verificados) y solo se incorporan las
+    # facturas que faltan; jamas se sobrescribe una existente. ---
     imported_r = imported_i = skipped = 0
     try:
         for rid, period, name, ts, fields_list in prepared:
-            if get_report_row(conn, rid):
-                skipped += 1
-                continue
-            conn.execute("INSERT INTO f606_reports (id,period,name,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?)",
-                         (rid, period, name, user["id"], ts, ts))
-            imported_r += 1
+            if not get_report_row(conn, rid):
+                conn.execute("INSERT INTO f606_reports (id,period,name,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                             (rid, period, name, user["id"], ts, ts))
+                imported_r += 1
             for f, client_id in fields_list:
                 if client_id and get_record_row(conn, client_id):
                     skipped += 1

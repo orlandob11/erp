@@ -306,6 +306,12 @@ def export_unit_check():
     check("csv: neutraliza formulas (=, +, @)", "'=2+5+cmd" in csv_txt and "'@evil" in csv_txt and "'+cmd" in csv_txt and "'=mod" in csv_txt, csv_txt[:400])
     check("csv: conserva ceros iniciales (tab de texto)", "\t00123456789" in csv_txt, csv_txt[:400])
     check("txt oficial: sin neutralizar (formato intacto)", "=2+5+cmd" in txt_txt and "'=2+5" not in txt_txt and "@evil" in txt_txt, txt_txt[:400])
+    _vec = [("=1+1", "'=1+1"), ("+1+1", "'+1+1"), ("-1+1", "'-1+1"), ("@SUM(A1)", "'@SUM(A1)"),
+            ("\t=cmd", "'=cmd"), ("\r=cmd", "'=cmd"), ("\n=cmd", "'=cmd"), ("  =cmd", "'=cmd"),
+            ("\x01=cmd", "'=cmd"), ("00123", "00123"), ("-1,234.00", "-1,234.00"),
+            ("2026-01-15", "2026-01-15"), ("-abc", "'-abc"), ("B0100000001", "B0100000001")]
+    _bad_vec = [(raw, mod._csv_safe_cell(raw), exp) for raw, exp in _vec if mod._csv_safe_cell(raw) != exp]
+    check("csv: vectores formula/legitimos de _csv_safe_cell", not _bad_vec, _bad_vec)
     check("import: fecha 2 digitos (impNormFecha original)", mod.parse_date_iso("15/01/26") == "2026-01-15" and mod.parse_date_iso("2026-02-03") == "2026-02-03")
     check("import: montos con $ y RD$ (impParseNum original)", mod.money_to_cents("$1,180.00") == 118000 and mod.money_to_cents("RD$ 590") == 59000)
 
@@ -331,6 +337,17 @@ def dgii_unit_check():
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif self.path == "/drip":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                try:
+                    for _i in range(10):
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+                        time.sleep(0.6)
+                except Exception:
+                    pass
             elif self.path == "/slow":
                 time.sleep(2)
                 self.send_response(200)
@@ -341,11 +358,11 @@ def dgii_unit_check():
                 self.send_response(404)
                 self.end_headers()
 
-    srv = http.server.HTTPServer(("127.0.0.1", 0), _H)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
-    big_err = slow_err = None
+    big_err = slow_err = port_err = drip_err = None
     try:
         try:
             mod.dgii_fetch("http://127.0.0.1:%d/big" % port, timeout=5)
@@ -355,10 +372,20 @@ def dgii_unit_check():
             mod.dgii_fetch("http://127.0.0.1:%d/slow" % port, timeout=1)
         except Exception as e:
             slow_err = e
+        try:
+            mod.dgii_fetch("https://ecf.dgii.gov.do:8443/ecf/ConsultaTimbre?x=1", timeout=2)
+        except Exception as e:
+            port_err = e
+        try:
+            mod.dgii_fetch("http://127.0.0.1:%d/drip" % port, timeout=5, total_timeout=1)
+        except Exception as e:
+            drip_err = e
     finally:
         srv.shutdown()
     check("dgii: respuesta >2MB rechazada", big_err is not None and "grande" in str(big_err), big_err)
     check("dgii: timeout de lectura aplicado", slow_err is not None, slow_err)
+    check("dgii: puerto HTTPS distinto de 443 rechazado", port_err is not None and "puerto" in str(port_err), port_err)
+    check("dgii: deadline total aplicado (goteo lento)", drip_err is not None and "tiempo" in str(drip_err), drip_err)
 
 
 def main():
@@ -522,6 +549,7 @@ def main():
         check("import txt: preview sin mismatch", s == 200 and j.get("stage") == "preview" and not j.get("rnc_mismatch"), (s, j))
         s, _, j = req("POST", API + "/import/txt", {"text": txt_body, "force_rnc": True})
         check("import txt: 1 nuevo + 1 duplicado omitido", s == 200 and j.get("imported") == 1 and j.get("skipped") == 1, (s, j))
+        check("import txt: estado partial (mezcla)", j.get("status") == "partial", (s, j))
 
         # Importacion CSV (filas mapeadas)
         s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
@@ -529,6 +557,10 @@ def main():
             {"encf": "B0100000100", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 236, "itbis": 36},
         ]})
         check("import csv: 1 + duplicado omitido", s == 200 and j.get("imported") == 1 and j.get("skipped") == 1, (s, j))
+        check("import csv: estado partial (mezcla)", j.get("status") == "partial", (s, j))
+        s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
+            {"encf": "B0100000100", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 236, "itbis": 36}]})
+        check("import csv: todo duplicado = complete sin errores", s == 200 and j.get("imported") == 0 and j.get("skipped") == 1 and j.get("status") == "complete", (s, j))
         s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
             {"encf": "B0100001", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 118, "itbis": 18}]})
         check("import csv: e-NCF 11/13 exigido", s == 200 and j.get("imported") == 0 and j.get("errors") == 1, (s, j))
@@ -541,6 +573,7 @@ def main():
         s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
             {"encf": "B0100000401", "rnc_emisor": "101234567", "fecha": "2099-01-15", "monto_total": 118, "itbis": 18}]})
         check("import csv: periodo posterior rechazado por fila", s == 200 and j.get("imported") == 0 and j.get("errors") == 1, (s, j))
+        check("import csv: estado rejected si nada se importo", j.get("status") == "rejected", (s, j))
 
         # DGII lookup (parseo de URL, sin fetch)
         s, _, j = req("POST", API + "/dgii-lookup", {"url": "https://ecf.dgii.gov.do/ecf/ConsultaTimbre?ENCF=E310000000777&RncEmisor=101234567&FechaEmision=%s&MontoTotal=1180.00" % TODAY})
@@ -664,6 +697,45 @@ def main():
         check("backup: historico conserva campos tras round-trip",
               s == 200 and _hrec.get("encf") == "E410000000777" and _hrec.get("rnc_emisor") == TAX and _hrec.get("monto_total") == 1180,
               (s, str(j)[:300]))
+        # 2) Restaurar el mismo backup otra vez: idempotente, sin duplicar
+        s, _, _before = req("GET", API + "/reports/" + rid)
+        _n0 = len(_before.get("records") or [])
+        s, _, j = req("POST", API + "/backup/import", backup)
+        check("restore2: segundo restore no importa nada", s == 200 and j.get("records") == 0 and j.get("reports") == 0, (s, j))
+        s, _, _after = req("GET", API + "/reports/" + rid)
+        check("restore2: conteo intacto tras re-restaurar", len(_after.get("records") or []) == _n0, (_n0, len(_after.get("records") or [])))
+        # 3+4) Faltan facturas (borrar dos): el restore las reincorpora sin duplicar el resto
+        _del2 = [r["id"] for r in (_after.get("records") or [])[:2]]
+        for _did in _del2:
+            req("DELETE", API + "/records/" + _did)
+        s, _, j = req("POST", API + "/backup/import", backup)
+        check("restore3: reincorpora solo las facturas faltantes", s == 200 and j.get("records") == 2, (s, j))
+        s, _, _after2 = req("GET", API + "/reports/" + rid)
+        _encfs = [r["encf"] for r in (_after2.get("records") or [])]
+        check("restore3: total restaurado y sin duplicados", len(_encfs) == _n0 and len(set(e.upper() for e in _encfs)) == _n0, (_n0, len(_encfs)))
+        # 5) No sobrescribe: cambiar un monto y re-restaurar el backup viejo
+        _target = (_after2.get("records") or [])[2]
+        s, _, j = req("PATCH", API + "/records/" + _target["id"], {"monto_total": 9999})
+        check("restore4: cambio posterior aplicado", s == 200 and j.get("monto_total") == 9999, (s, j))
+        s, _, j = req("POST", API + "/backup/import", backup)
+        s, _, _chk = req("GET", API + "/records/" + _target["id"])
+        check("restore4: el restore no sobrescribe lo existente", s == 200 and j.get("records") == 0 and _chk.get("monto_total") == 9999, (s, _chk))
+        # Conflicto de periodo: mismo id de reporte, otro periodo -> 400 sin tocar nada
+        _bad = json.loads(json.dumps(backup))
+        for _r in _bad["storage"]["dgii-reportes"]["reports"]:
+            if _r.get("id") == rid:
+                _r["period"] = "202001"
+        s, _, j = req("POST", API + "/backup/import", _bad)
+        check("restore5: conflicto de periodo aborta sin escribir", s == 400 and "conflicto" in j.get("error", ""), (s, j))
+        s, _, _after3 = req("GET", API + "/reports/" + rid)
+        check("restore5: datos intactos tras el conflicto", len(_after3.get("records") or []) == _n0, (s, len(_after3.get("records") or [])))
+        # Conflicto de id de factura: mismo id con otro e-NCF -> 400
+        _bad2 = json.loads(json.dumps(backup))
+        for _r in _bad2["storage"]["dgii-reportes"]["reports"]:
+            if _r.get("id") == "r_hist1" and _r.get("records"):
+                _r["records"][0]["encf"] = "E410000000778"
+        s, _, j = req("POST", API + "/backup/import", _bad2)
+        check("restore5: conflicto de id aborta sin escribir", s == 400 and "conflicto" in j.get("error", ""), (s, j))
 
         # Pagina del modulo
         with urllib.request.urlopen(BASE + "/modules/impuestos/") as resp:

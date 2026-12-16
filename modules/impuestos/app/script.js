@@ -2522,10 +2522,10 @@ async function impDoImportCsv() {
     const r = await api(API + "/606/import/csv", {method: "POST", body: {report_id: currentReport.id, rows: rows}});
     await reloadCurrent();
     closeSheet("importSheet");
-    let msg = "Importados " + r.imported;
+    let msg = (r.status === "partial" ? "Importación parcial. " : r.status === "rejected" ? "Importación rechazada. " : "") + "Importados " + r.imported;
     if (r.skipped) msg += " · Duplicados omitidos " + r.skipped;
     if (r.errors) msg += " · Errores " + r.errors + (r.err_list && r.err_list.length ? " (" + r.err_list.slice(0, 3).join("; ") + ")" : "");
-    toast(msg, r.imported === 0 && r.errors > 0);
+    toast(msg, r.status !== "complete");
   } catch (e) { toast(e.message, true); }
 }
 function setImpTab(which) {
@@ -2554,10 +2554,10 @@ async function impImportTxt(text) {
     if (r.report_id) await openReport(r.report_id);
     await loadMeta();
     closeSheet("importSheet");
-    let msg = "Importados " + r.imported;
+    let msg = (r.status === "partial" ? "Importación parcial. " : r.status === "rejected" ? "Importación rechazada. " : "") + "Importados " + r.imported;
     if (r.skipped) msg += " · Duplicados omitidos " + r.skipped;
     if (r.errors) msg += " · Errores " + r.errors + (r.err_list && r.err_list.length ? " (" + r.err_list.slice(0, 3).join("; ") + ")" : "");
-    toast(msg, r.imported === 0 && r.errors > 0);
+    toast(msg, r.status !== "complete");
   } catch (e) {
     if (e.data && e.data.code === "rnc_mismatch") {
       statusEl.textContent = e.message;
@@ -3007,7 +3007,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = JSON.parse(await f.text());
       const r = await api(API + "/606/backup/import", {method: "POST", body: data});
       await reloadCurrent();
-      toast("Respaldo importado: " + r.reports + " reporte(s), " + r.records + " factura(s).");
+      toast("Respaldo importado: " + r.reports + " reporte(s) nuevo(s), " + r.records + " factura(s) nueva(s)" + (r.skipped ? " · omitidos (ya existían): " + r.skipped : "") + ".");
     } catch (err) { toast(err.message, true); }
     e.target.value = "";
   });
