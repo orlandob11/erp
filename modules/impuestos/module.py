@@ -20,6 +20,8 @@ Tablas propias (mismo DDL que ya existia en el ERP, sin cambios):
 API propia:     /api/modules/impuestos/606/*
 Pagina propia:  /modules/impuestos/  (app/, pestana interna 606)
 """
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -1657,17 +1659,27 @@ def parse_factura_url(text):
 
 
 def dgii_fetch(target, timeout=10, max_bytes=2 * 1024 * 1024, total_timeout=15):
-    """GET al host de la DGII sin seguir redirects (igual que la original),
-    con timeout de conexion/lectura, deadline total, puerto HTTPS fijo en
-    443, chequeo de Content-Length y tope de tamano de la respuesta."""
+    """GET al host de la DGII sin seguir redirects (igual que la original).
+
+    Endurecido: puerto HTTPS fijo en 443, deadline TOTAL (conexion + peticion
+    + cabeceras + cuerpo) ajustando el timeout del socket al tiempo restante
+    antes de cada operacion bloqueante, rechazo por Content-Length declarado
+    y tope de tamano durante la lectura. TLS con verificacion por defecto."""
     parsed = urlparse(target)
     if parsed.scheme == "https" and parsed.port not in (None, 443):
         raise ValueError("puerto HTTPS no permitido")
-    deadline = time.time() + total_timeout
+    deadline = time.monotonic() + total_timeout
+
+    def _remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("tiempo total de consulta a la DGII excedido")
+        return min(timeout, left)
+
     if parsed.scheme == "https":
-        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=timeout)
+        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=_remaining())
     else:
-        conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=_remaining())
     path = parsed.path or "/"
     if parsed.query:
         path += "?" + parsed.query
@@ -1679,20 +1691,27 @@ def dgii_fetch(target, timeout=10, max_bytes=2 * 1024 * 1024, total_timeout=15):
             "Referer": "https://ecf.dgii.gov.do/",
             "Cookie": "",
         })
+        if conn.sock is not None:
+            conn.sock.settimeout(_remaining())
         res = conn.getresponse()
-        clen = res.getheader("Content-Length")
-        if clen:
+        clen_raw = res.getheader("Content-Length")
+        if clen_raw:
             try:
-                if int(clen) > max_bytes:
-                    raise ValueError("respuesta de la DGII demasiado grande")
+                clen = int(clen_raw)
             except (TypeError, ValueError):
-                pass
+                clen = None  # cabecera invalida: se ignora y manda el tope en lectura
+            if clen is not None and clen > max_bytes:
+                raise ValueError("respuesta de la DGII demasiado grande")
         chunks = []
         total = 0
         while True:
-            if time.time() > deadline:
-                raise TimeoutError("tiempo total de consulta a la DGII excedido")
-            chunk = res.read(65536)
+            if conn.sock is not None:
+                conn.sock.settimeout(_remaining())
+            else:
+                _remaining()
+            # read1: devuelve al primer bloque disponible (sin esperar llenar
+            # 64K), para que el deadline total se re-evalue entre bytes.
+            chunk = res.read1(65536) if hasattr(res, "read1") else res.read(65536)
             if not chunk:
                 break
             total += len(chunk)
@@ -1778,7 +1797,7 @@ def post_scan_session(h, m, q):
     if report_id and not report:
         return h.json({"error": "reporte no encontrado"}, 404)
     tenant = _tenant_key(_CTXS[0], conn)
-    sid = secrets.token_hex(8)
+    sid = secrets.token_hex(16)
     now = time.time()
     _prune_sessions(now)
     key = "%s:%s" % (tenant, sid)
@@ -1891,7 +1910,7 @@ def post_share_create(h, m, q):
     if report_id and not report:
         return h.json({"error": "reporte no encontrado"}, 404)
     tenant = _tenant_key(_CTXS[0], conn)
-    code = secrets.token_hex(4).upper()
+    code = secrets.token_hex(16).upper()  # 128 bits de entropia
     now = time.time()
     _prune_sessions(now)
     key = "%s:%s" % (tenant, code)
@@ -1914,6 +1933,31 @@ def post_share_create(h, m, q):
     h.json({"code": code, "report_id": sess["report_id"], "url": url, "guests": _share_guests(sess)})
 
 
+_SHARE_JOIN_FAILS = {}  # (tenant, ip, user_id) -> [timestamps de fallos]
+_SHARE_JOIN_MAX_FAILS = 10
+_SHARE_JOIN_WINDOW = 600
+
+
+def _share_join_limited(tenant, ip, user_id):
+    now = time.time()
+    key = (tenant, ip, user_id)
+    lst = [t for t in _SHARE_JOIN_FAILS.get(key, []) if now - t < _SHARE_JOIN_WINDOW]
+    if lst:
+        _SHARE_JOIN_FAILS[key] = lst
+    else:
+        _SHARE_JOIN_FAILS.pop(key, None)
+    return len(lst) >= _SHARE_JOIN_MAX_FAILS
+
+
+def _share_join_fail(tenant, ip, user_id):
+    now = time.time()
+    _SHARE_JOIN_FAILS.setdefault((tenant, ip, user_id), []).append(now)
+    for k in list(_SHARE_JOIN_FAILS.keys()):
+        _SHARE_JOIN_FAILS[k] = [t for t in _SHARE_JOIN_FAILS[k] if now - t < _SHARE_JOIN_WINDOW]
+        if not _SHARE_JOIN_FAILS[k]:
+            del _SHARE_JOIN_FAILS[k]
+
+
 def post_share_join(h, m, q):
     user = h.require_auth()
     if not user:
@@ -1921,12 +1965,17 @@ def post_share_join(h, m, q):
     data = h.body() or {}
     conn = h.db()
     tenant = _tenant_key(_CTXS[0], conn)
-    code = clean_str(m.group(1), 20).upper()
+    code = clean_str(m.group(1), 64).upper()
     key = "%s:%s" % (tenant, code)
     _prune_sessions()
+    ip = h.client_address[0] if h.client_address else ""
+    if _share_join_limited(tenant, ip, user["id"]):
+        return h.json({"error": "demasiados intentos de acceso, intentalo mas tarde"}, 429)
     sess = SHARE_SESSIONS.get(key)
     if not sess:
+        _share_join_fail(tenant, ip, user["id"])
         return h.json({"error": "sesion compartida no encontrada o expirada"}, 404)
+    _SHARE_JOIN_FAILS.pop((tenant, ip, user["id"]), None)
     # El guest_id lo genera el servidor y queda ligado a este usuario de sesion:
     # el cliente no puede inventar ni reutilizar el identificador de otro.
     guest_id = "g_" + secrets.token_hex(8)
@@ -1978,7 +2027,7 @@ def get_share_events(h, m, q):
         return
     conn = h.db()
     tenant = _tenant_key(_CTXS[0], conn)
-    code = clean_str(m.group(1), 20).upper()
+    code = clean_str(m.group(1), 64).upper()
     key = "%s:%s" % (tenant, code)
     _prune_sessions()
     sess = SHARE_SESSIONS.get(key)
@@ -1997,7 +2046,7 @@ def post_share_op(h, m, q):
     data = h.body() or {}
     conn = h.db()
     tenant = _tenant_key(_CTXS[0], conn)
-    code = clean_str(m.group(1), 20).upper()
+    code = clean_str(m.group(1), 64).upper()
     key = "%s:%s" % (tenant, code)
     _prune_sessions()
     sess = SHARE_SESSIONS.get(key)
@@ -2032,7 +2081,7 @@ def post_share_kick(h, m, q):
     data = h.body() or {}
     conn = h.db()
     tenant = _tenant_key(_CTXS[0], conn)
-    code = clean_str(m.group(1), 20).upper()
+    code = clean_str(m.group(1), 64).upper()
     key = "%s:%s" % (tenant, code)
     sess = SHARE_SESSIONS.get(key)
     if not sess:
@@ -2055,7 +2104,7 @@ def post_share_leave(h, m, q):
     data = h.body() or {}
     conn = h.db()
     tenant = _tenant_key(_CTXS[0], conn)
-    code = clean_str(m.group(1), 20).upper()
+    code = clean_str(m.group(1), 64).upper()
     key = "%s:%s" % (tenant, code)
     sess = SHARE_SESSIONS.get(key)
     if not sess:
@@ -2076,7 +2125,7 @@ def post_share_close(h, m, q):
         return
     conn = h.db()
     tenant = _tenant_key(_CTXS[0], conn)
-    code = clean_str(m.group(1), 20).upper()
+    code = clean_str(m.group(1), 64).upper()
     key = "%s:%s" % (tenant, code)
     sess = SHARE_SESSIONS.get(key)
     if not sess:
@@ -2092,6 +2141,30 @@ def post_share_close(h, m, q):
 # ---------------------------------------------------------------------------
 # Respaldo JSON completo (export/import) como la app original
 # ---------------------------------------------------------------------------
+
+def _backup_secret(h, conn):
+    """Secreto HMAC del servidor: variable de entorno o, por defecto, un
+    secreto generado en los settings de este tenant (nunca viaja en el backup)."""
+    env = os.environ.get("ERP_BACKUP_HMAC_KEY") or os.environ.get("ERP_SECRET_KEY")
+    if env:
+        return str(env).encode("utf-8")
+    try:
+        v = h.setting(conn, "impuestos_backup.hmac_secret", "")
+        if not v:
+            v = secrets.token_hex(32)
+            h.set_setting(conn, "impuestos_backup.hmac_secret", v)
+            conn.commit()
+        return str(v).encode("utf-8")
+    except Exception:
+        return b""
+
+
+def _backup_hmac(secret, storage_obj):
+    if not secret:
+        return ""
+    canonical = json.dumps(storage_obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hmac.new(secret, b"erp-impuestos-606-backup-v1\n" + canonical, hashlib.sha256).hexdigest()
+
 
 def get_backup(h, m, q):
     # Respaldo completo (todos los datos): solo administradores
@@ -2129,11 +2202,15 @@ def get_backup(h, m, q):
                             "formaPago": x["forma_pago"]})
         out_reports.append({"id": r["id"], "period": r["period"], "name": r["name"],
                             "createdAt": r["created_at"], "records": records})
-    body = {"meta": {"version": 1, "exportedAt": now_iso(), "app": "ERP Impuestos 606"},
-            "storage": {"dgii-reportes": {"reports": out_reports, "taxId": cfg["tax_id"],
-                                           "settings": {"allowPastDates": cfg["allow_past_dates"],
-                                                        "allowedNcfPrefixes": cfg["allowed_ncf_prefixes"],
-                                                        "retencionPct": cfg["retencion_pct"]}}}}
+    storage_obj = {"reports": out_reports, "taxId": cfg["tax_id"],
+                   "settings": {"allowPastDates": cfg["allow_past_dates"],
+                                "allowedNcfPrefixes": cfg["allowed_ncf_prefixes"],
+                                "retencionPct": cfg["retencion_pct"]}}
+    meta_out = {"version": 1, "exportedAt": now_iso(), "app": "ERP Impuestos 606", "integrity": "hmac-sha256"}
+    _sig = _backup_hmac(_backup_secret(h, conn), storage_obj)
+    if _sig:
+        meta_out["hmac"] = _sig
+    body = {"meta": meta_out, "storage": {"dgii-reportes": storage_obj}}
     raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
     h.audit("impuestos.backup_export", "", {"reports": len(out_reports)})
     h.send_bytes(raw, "application/json; charset=utf-8", "impuestos-606-backup.json")
@@ -2158,6 +2235,17 @@ def post_backup_import(h, m, q):
         return h.json({"error": "respaldo invalido: demasiados reportes (maximo 500)"}, 400)
     conn = h.db()
     cfg = get_cfg(h, conn)
+    # Integridad: si el respaldo trae firma HMAC se verifica contra el secreto
+    # del servidor ANTES de escribir; sin firma es un respaldo legado y se
+    # restaura como no verificado (queda registrado en auditoria/respuesta).
+    _meta_in = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    _provided_sig = clean_str(_meta_in.get("hmac") or "", 128)
+    _secret = _backup_secret(h, conn)
+    verified = False
+    if _provided_sig and _secret:
+        if not hmac.compare_digest(_backup_hmac(_secret, snap), _provided_sig):
+            return h.json({"error": "firma de integridad del respaldo invalida: no se aplico ningun cambio"}, 400)
+        verified = True
     # --- Validacion/preparacion completa (no escribe nada todavia) ---
     prepared = []
     total_records = 0
@@ -2236,8 +2324,8 @@ def post_backup_import(h, m, q):
     except Exception:
         conn.rollback()
         return h.json({"error": "respaldo invalido: no se aplico ningun cambio"}, 400)
-    h.audit("impuestos.backup_import", "", {"reports": imported_r, "records": imported_i, "skipped": skipped})
-    h.json({"ok": True, "reports": imported_r, "records": imported_i, "skipped": skipped})
+    h.audit("impuestos.backup_import", "", {"reports": imported_r, "records": imported_i, "skipped": skipped, "verified": verified})
+    h.json({"ok": True, "reports": imported_r, "records": imported_i, "skipped": skipped, "verified": verified})
 
 
 # ---------------------------------------------------------------------------

@@ -348,6 +348,28 @@ def dgii_unit_check():
                         time.sleep(0.6)
                 except Exception:
                     pass
+            elif self.path == "/lie":
+                self.send_response(200)
+                self.send_header("Content-Length", str(3 * 1024 * 1024))
+                self.end_headers()
+                try:
+                    self.wfile.write(b"ok")
+                except Exception:
+                    pass
+            elif self.path == "/slowheaders":
+                time.sleep(2)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                try:
+                    self.wfile.write(b"ok")
+                except Exception:
+                    pass
+            elif self.path == "/nobody":
+                self.send_response(200)
+                self.send_header("Content-Length", "10")
+                self.end_headers()
+                time.sleep(3)
             elif self.path == "/slow":
                 time.sleep(2)
                 self.send_response(200)
@@ -376,16 +398,43 @@ def dgii_unit_check():
             mod.dgii_fetch("https://ecf.dgii.gov.do:8443/ecf/ConsultaTimbre?x=1", timeout=2)
         except Exception as e:
             port_err = e
+        _t0 = time.time()
         try:
             mod.dgii_fetch("http://127.0.0.1:%d/drip" % port, timeout=5, total_timeout=1)
         except Exception as e:
             drip_err = e
+        drip_elapsed = time.time() - _t0
     finally:
         srv.shutdown()
     check("dgii: respuesta >2MB rechazada", big_err is not None and "grande" in str(big_err), big_err)
     check("dgii: timeout de lectura aplicado", slow_err is not None, slow_err)
     check("dgii: puerto HTTPS distinto de 443 rechazado", port_err is not None and "puerto" in str(port_err), port_err)
-    check("dgii: deadline total aplicado (goteo lento)", drip_err is not None and "tiempo" in str(drip_err), drip_err)
+    check("dgii: deadline total aplicado (goteo lento)", drip_err is not None and "tiempo" in str(drip_err) and drip_elapsed < 2.5, (drip_err, drip_elapsed))
+    # Servidor fresco para el resto (el de prueba de arriba queda tras el goteo)
+    srv.shutdown()
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    # Content-Length mentiroso (>2MB declarados): se rechaza ANTES de leer el cuerpo
+    _t0 = time.time()
+    lie_err = None
+    try:
+        mod.dgii_fetch("http://127.0.0.1:%d/lie" % port, timeout=5, total_timeout=5)
+    except Exception as e:
+        lie_err = e
+    _lie_elapsed = time.time() - _t0
+    check("dgii: Content-Length >2MB rechazado antes de leer", lie_err is not None and "grande" in str(lie_err) and _lie_elapsed < 2.5, (lie_err, _lie_elapsed))
+    # Cabeceras lentas y cuerpo ausente: el deadline total acota la espera (~1s + margen)
+    for _path, _label in (("/slowheaders", "cabeceras lentas"), ("/nobody", "cuerpo ausente")):
+        _t0 = time.time()
+        _err = None
+        try:
+            mod.dgii_fetch("http://127.0.0.1:%d%s" % (port, _path), timeout=5, total_timeout=1)
+        except Exception as e:
+            _err = e
+        _elapsed = time.time() - _t0
+        check("dgii: %s acotado por deadline total" % _label, _err is not None and _elapsed < 2.5, (_err, _elapsed))
 
 
 def main():
@@ -583,6 +632,7 @@ def main():
         # Escaneo remoto: sesion + push QR + duplicado
         s, _, j = req("POST", API + "/scan-session", {"report_id": rid})
         check("scan: sesion creada", s == 200 and bool(j.get("id")), (s, j))
+        check("scan: id de sesion >=128 bits", len(j.get("id") or "") >= 32, (s, j))
         sid = j["id"]
         raw_qr = "https://ecf.dgii.gov.do/ecf/ConsultaTimbre?ENCF=E310000000888&RncEmisor=101234567&RncComprador=%s&FechaEmision=%s&MontoTotal=590.00" % (TAX, TODAY)
         s, _, j = req("POST", API + "/scan-session/%s/scan" % sid, {"raw": raw_qr})
@@ -600,6 +650,7 @@ def main():
         admin_cookies = dict(cookies)
         s, _, j = req("POST", API + "/share", {"report_id": rid})
         check("share: crear", s == 200 and bool(j.get("code")), (s, j))
+        check("share: codigo con entropia >=128 bits", len(j.get("code") or "") >= 32, (s, j))
         code = j["code"]
         s, _, j = req("POST", API + "/share/%s/join" % code, {"guest_id": "g_falso"})
         gid_admin = j.get("guest_id") or ""
@@ -626,6 +677,12 @@ def main():
         cookies.update(admin_cookies)
         s, _, j = req("POST", API + "/share/%s/close" % code, {})
         check("share: cerrar (host)", s == 200, (s, j))
+        _rl_last = None
+        for _i in range(10):
+            _rl_last, _, _rj = req("POST", API + "/share/%s/join" % (code + "0"), {})
+        check("share: 10 joins con codigo invalido -> 404 generico", _rl_last == 404, _rl_last)
+        s, _, j = req("POST", API + "/share/%s/join" % code, {})
+        check("share: tras 10 fallos -> 429 (rate limit)", s == 429, (s, j))
 
         # Autorizacion: el miembro no puede ejecutar operaciones administrativas
         s, j = login_as("miembro@imp606.com", "miembro123")
@@ -684,14 +741,23 @@ def main():
                           "formaPago": "01 - EFECTIVO"}]}]}}}
         s, _, j = req("POST", API + "/backup/import", hist_payload)
         check("backup: restaura registro historico sin revalidar captura",
-              s == 200 and j.get("reports") == 1 and j.get("records") == 1, (s, j))
+              s == 200 and j.get("reports") == 1 and j.get("records") == 1 and j.get("verified") is False, (s, j))
         # Respaldo: exportar, borrar reporte, reimportar (round-trip)
         s, _, backup = req("GET", API + "/backup")
         check("backup: exporta JSON con reportes", s == 200 and bool((((backup.get("storage") or {}).get("dgii-reportes") or {}).get("reports"))), (s, str(backup)[:200]))
+        check("backup: export firmado HMAC", len(((backup.get("meta") or {}).get("hmac") or "")) == 64, str(backup.get("meta"))[:200])
         s, _, j = req("DELETE", API + "/reports/" + rid)
         check("reporte: eliminar (cascada)", s == 200 and len(j.get("deleted_records") or []) >= 5, (s, j))
+        _tampered = json.loads(json.dumps(backup))
+        for _r in _tampered["storage"]["dgii-reportes"]["reports"]:
+            if _r.get("id") == rid and _r.get("records"):
+                _r["records"][0]["montoTotal"] = 999999
+        s, _, j = req("POST", API + "/backup/import", _tampered)
+        check("backup: manipulado (monto alterado) -> firma invalida", s == 400 and "firma" in j.get("error", ""), (s, j))
+        s, _, j = req("GET", API + "/reports/" + rid)
+        check("backup: manipulado no restaura nada", s == 404, (s, j))
         s, _, j = req("POST", API + "/backup/import", backup)
-        check("backup: reimporta", s == 200 and j.get("records", 0) >= 5, (s, j))
+        check("backup: reimporta verificado", s == 200 and j.get("records", 0) >= 5 and j.get("verified") is True, (s, j))
         s, _, j = req("GET", API + "/reports/r_hist1")
         _hrec = (j.get("records") or [{}])[0]
         check("backup: historico conserva campos tras round-trip",
@@ -722,6 +788,7 @@ def main():
         check("restore4: el restore no sobrescribe lo existente", s == 200 and j.get("records") == 0 and _chk.get("monto_total") == 9999, (s, _chk))
         # Conflicto de periodo: mismo id de reporte, otro periodo -> 400 sin tocar nada
         _bad = json.loads(json.dumps(backup))
+        del _bad["meta"]  # sin firma (legado): debe disparar el conflicto de periodo, no HMAC
         for _r in _bad["storage"]["dgii-reportes"]["reports"]:
             if _r.get("id") == rid:
                 _r["period"] = "202001"
@@ -731,6 +798,7 @@ def main():
         check("restore5: datos intactos tras el conflicto", len(_after3.get("records") or []) == _n0, (s, len(_after3.get("records") or [])))
         # Conflicto de id de factura: mismo id con otro e-NCF -> 400
         _bad2 = json.loads(json.dumps(backup))
+        del _bad2["meta"]  # sin firma (legado): debe disparar el conflicto de id
         for _r in _bad2["storage"]["dgii-reportes"]["reports"]:
             if _r.get("id") == "r_hist1" and _r.get("records"):
                 _r["records"][0]["encf"] = "E410000000778"

@@ -3007,7 +3007,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = JSON.parse(await f.text());
       const r = await api(API + "/606/backup/import", {method: "POST", body: data});
       await reloadCurrent();
-      toast("Respaldo importado: " + r.reports + " reporte(s) nuevo(s), " + r.records + " factura(s) nueva(s)" + (r.skipped ? " · omitidos (ya existían): " + r.skipped : "") + ".");
+      toast("Respaldo importado: " + r.reports + " reporte(s) nuevo(s), " + r.records + " factura(s) nueva(s)" + (r.skipped ? " · omitidos (ya existían): " + r.skipped : "") + (r.verified === false ? " (respaldo sin firma: no verificado)" : "") + ".");
     } catch (err) { toast(err.message, true); }
     e.target.value = "";
   });
