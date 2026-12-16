@@ -2528,6 +2528,15 @@ async function impDoImportCsv() {
     toast(msg, r.imported === 0 && r.errors > 0);
   } catch (e) { toast(e.message, true); }
 }
+function setImpTab(which) {
+  const txt = which === "txt";
+  const tTxt = $("#impTabTxt"), tCsv = $("#impTabCsv");
+  const pTxt = $("#impTxtPanel"), pCsv = $("#impCsvPanel");
+  if (tTxt) tTxt.classList.toggle("active", txt);
+  if (tCsv) tCsv.classList.toggle("active", !txt);
+  if (pTxt) pTxt.classList.toggle("hidden", !txt);
+  if (pCsv) pCsv.classList.toggle("hidden", txt);
+}
 async function impImportTxt(text) {
   const statusEl = $("#impTxtStatus");
   try {
@@ -2542,7 +2551,7 @@ async function impImportTxt(text) {
     }
     const r = await api(API + "/606/import/txt", {method: "POST", body: {text: text, force_rnc: true}});
     await loadReports();
-    if (r.report_id) await openReport(r.report_id, true);
+    if (r.report_id) await openReport(r.report_id);
     await loadMeta();
     closeSheet("importSheet");
     let msg = "Importados " + r.imported;
@@ -2853,7 +2862,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const act = b.dataset.addAction;
     if (act === "manual") startAddRow();
     else if (act === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
-    else if (act === "import") openSheet("importSheet");
+    else if (act === "import") { setImpTab("csv"); openSheet("importSheet"); }
   });
   bindOnce("#btnAddRecordFab", "click", () => {
     const det = $("#view606Detail");
@@ -2879,7 +2888,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const rep = currentReport ? (reportsCache.find((r) => r.id === currentReport.id) || currentReport) : null;
     if (kind === "manual") startAddRow();
     else if (kind === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
-    else if (kind === "import") openSheet("importSheet");
+    else if (kind === "import") { setImpTab("csv"); openSheet("importSheet"); }
     else if (kind === "share") { if (shareCode) onShareLeaveClick(); else createShareFlow(); }
     else if (kind === "settings") openSettings();
     else if (kind === "rename") { if (rep) renameReportFlow(rep); }
@@ -2956,14 +2965,9 @@ document.addEventListener("DOMContentLoaded", () => {
     obs.observe(scanSheetEl, {attributes: true, attributeFilter: ["class"]});
   }
   /* importar */
-  bindOnce("#impTabTxt", "click", () => {
-    $("#impTabTxt").classList.add("active"); $("#impTabCsv").classList.remove("active");
-    $("#impTxtPanel").classList.remove("hidden"); $("#impCsvPanel").classList.add("hidden");
-  });
-  bindOnce("#impTabCsv", "click", () => {
-    $("#impTabCsv").classList.add("active"); $("#impTabTxt").classList.remove("active");
-    $("#impCsvPanel").classList.remove("hidden"); $("#impTxtPanel").classList.add("hidden");
-  });
+  bindOnce("#impTabTxt", "click", () => setImpTab("txt"));
+  bindOnce("#impTabCsv", "click", () => setImpTab("csv"));
+  bindOnce("#btnImportTxtList", "click", () => { setImpTab("txt"); openSheet("importSheet"); });
   bindOnce("#impTxtFile", "change", async (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
