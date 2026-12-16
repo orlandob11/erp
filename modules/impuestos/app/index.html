@@ -320,15 +320,15 @@
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Importar facturas</h3>
     <div class="seg" style="margin-bottom:12px">
-      <button type="button" id="impTabTxt" class="active">TXT 606 oficial</button>
-      <button type="button" id="impTabCsv">CSV</button>
+      <button type="button" id="impTabCsv" class="active">CSV</button>
+      <button type="button" id="impTabTxt">TXT 606 oficial</button>
     </div>
-    <div id="impTxtPanel">
+    <div id="impTxtPanel" class="hidden">
       <label>Archivo TXT 606<input type="file" id="impTxtFile" accept=".txt,text/plain" class="mf-input"></label>
       <p class="hint">Debe ser el TXT oficial (cabecera <code>606|RNC|AAAAMM</code>). Si el RNC no coincide con tu empresa te pedirá confirmación; si el periodo ya existe, las duplicadas se omitirán.</p>
       <div id="impTxtStatus" class="hint" style="margin-top:8px"></div>
     </div>
-    <div id="impCsvPanel" class="hidden">
+    <div id="impCsvPanel">
       <label>Archivo CSV<input type="file" id="impCsvFile" accept=".csv,text/csv,text/plain" class="mf-input"></label>
       <div class="hint" style="margin-top:6px">o pega el contenido CSV aquí:</div>
       <textarea id="impCsvPaste" rows="4" placeholder="Pega aquí el contenido CSV..." style="margin-top:6px;font-family:monospace;font-size:12px;resize:vertical"></textarea>
