@@ -306,6 +306,8 @@ def export_unit_check():
     check("csv: neutraliza formulas (=, +, @)", "'=2+5+cmd" in csv_txt and "'@evil" in csv_txt and "'+cmd" in csv_txt and "'=mod" in csv_txt, csv_txt[:400])
     check("csv: conserva ceros iniciales (tab de texto)", "\t00123456789" in csv_txt, csv_txt[:400])
     check("txt oficial: sin neutralizar (formato intacto)", "=2+5+cmd" in txt_txt and "'=2+5" not in txt_txt and "@evil" in txt_txt, txt_txt[:400])
+    check("import: fecha 2 digitos (impNormFecha original)", mod.parse_date_iso("15/01/26") == "2026-01-15" and mod.parse_date_iso("2026-02-03") == "2026-02-03")
+    check("import: montos con $ y RD$ (impParseNum original)", mod.money_to_cents("$1,180.00") == 118000 and mod.money_to_cents("RD$ 590") == 59000)
 
 
 def dgii_unit_check():

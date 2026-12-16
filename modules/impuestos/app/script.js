@@ -2415,7 +2415,7 @@ function impParseCsv(text, delim) {
     } else field += c;
   }
   if (field !== "" || row.length) { row.push(field); rows.push(row); }
-  return rows;
+  return rows.map((r) => r.map((c) => String(c === null || c === undefined ? "" : c).trim())).filter((r) => r.some((c) => c !== ""));
 }
 function impNormHeader(s) {
   return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
@@ -2513,7 +2513,7 @@ async function impDoImportCsv() {
       const m = impState.map[f.key];
       if (m === undefined || m === null || m === "") return;
       let v = m === "custom" ? (impState.custom[f.key] || "") : (row[m] !== undefined && row[m] !== null ? row[m] : "");
-      if (f.key === "exento") v = /^(si|sí|true|1)$/i.test(String(v).trim());
+      if (f.key === "exento") v = /^(si|sí|s|yes|y|true|1|x|verdadero|v)$/i.test(String(v).trim());
       obj[f.key] = v;
     });
     return obj;

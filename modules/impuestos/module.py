@@ -208,7 +208,7 @@ def money_to_cents(v):
         s = str(v).strip().replace(" ", "")
         if not s:
             return None
-        s = s.replace("RD$", "")
+        s = s.replace("RD$", "").replace("$", "").replace("%", "")
         if "," in s and "." in s:
             s = s.replace(",", "")
         elif "," in s:
@@ -269,6 +269,8 @@ def parse_date_iso(v):
             cand = "%04d-%02d-%02d" % (int(a), int(b), int(c))
         elif len(c) == 4:  # DD/MM/AAAA
             cand = "%04d-%02d-%02d" % (int(c), int(b), int(a))
+        elif len(c) == 2:  # DD/MM/AA (impNormFecha de la original: 20AA)
+            cand = "%04d-%02d-%02d" % (2000 + int(c), int(b), int(a))
         else:
             return ""
     m = DATE_RE.match(cand)
@@ -1581,6 +1583,8 @@ def post_import_csv(h, m, q):
             continue
         payload = dict(row)
         payload["_retencion_pct"] = cfg["retencion_pct"]
+        if money_to_cents(_pick(payload, "itbis_retenido", "itbisRetenido", default="")) == 0:
+            payload["itbis_retenido"] = ""
         rec, errs, _code = _create_record_validated(conn, cfg, user, report, payload, source="csvimport")
         if errs:
             errors += 1
