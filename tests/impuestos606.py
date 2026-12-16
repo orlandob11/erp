@@ -8,6 +8,7 @@ dorada de la exportacion TXT contra la app original.
 Uso:  python3 tests/impuestos606.py
 Sale con codigo 0 si todo pasa.
 """
+import hashlib
 import io
 import json
 import os
@@ -68,6 +69,12 @@ def req(method, path, body=None, raw=False, no_cookies=False):
         return e.code, e.headers, j
 
 
+def login_as(email, password):
+    cookies.clear()
+    s, _h, j = req("POST", "/api/login", {"username": email, "password": password})
+    return s, j
+
+
 def golden_check():
     """Si existe la app original ../606-v2, compara la exportacion TXT/CSV
     de los datos reales migrados contra una replica fiel de export606()."""
@@ -83,6 +90,27 @@ def golden_check():
     ie = importlib.util.module_from_spec(spec2)
     sys.path.insert(0, ROOT)
     spec2.loader.exec_module(ie)
+    # --dry-run realmente de solo lectura: no toca el archivo ni crea tablas
+    _fd, _tmpf = tempfile.mkstemp(suffix=".db")
+    os.close(_fd)
+    _c0 = sqlite3.connect(_tmpf)
+    _c0.execute("CREATE TABLE centinela(x)")
+    _c0.execute("INSERT INTO centinela VALUES(1)")
+    _c0.commit()
+    _c0.close()
+    _before = hashlib.sha256(open(_tmpf, "rb").read()).hexdigest()
+    _ro = sqlite3.connect("file:%s?mode=ro" % _tmpf, uri=True)
+    _dst = ie.import_606(_ro, os.path.dirname(ROOT), dry=True)
+    _ro.close()
+    _after = hashlib.sha256(open(_tmpf, "rb").read()).hexdigest()
+    _roc = sqlite3.connect("file:%s?mode=ro" % _tmpf, uri=True)
+    _tabs = [r[0] for r in _roc.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    _roc.close()
+    os.unlink(_tmpf)
+    check("importer: --dry-run/606 no modifica destino ni crea tablas",
+          _before == _after and not any(t.startswith("f606") for t in _tabs) and _dst.get("facturas_snapshot") == 761,
+          (_dst, _tabs))
+
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
@@ -163,7 +191,7 @@ def golden_check():
                              (rep["period"],)).fetchone()
         recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY rowid", (dbrep["id"],)).fetchall()
         total_recs += len(recs)
-        if imp._export_csv_text(recs, dbrep) != orig_csv(rep):
+        if imp._export_csv_text(recs, dbrep, "txt") != orig_csv(rep):
             all_ok = False
             print("  golden difiere en", rep["period"])
     check("golden: exportacion byte-identica a la app original (%d facturas)" % total_recs, all_ok)
@@ -247,6 +275,88 @@ def tool_unit_check():
     check("tool: idempotente si ya existe", r2.get("existe") is True and r2.get("id") == r1.get("id") and n == 1, (r2, n))
     check("tool: periodo futuro rechazado", bool(r3.get("error")), r3)
     check("tool: periodo invalido rechazado", bool(r4.get("error")), r4)
+
+
+def export_unit_check():
+    """CSV protege contra formulas; el TXT oficial conserva el formato exacto."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "imp_exp", os.path.join(ROOT, "modules", "impuestos", "module.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)")
+    mod.init_db(conn)
+    ts = mod.now_iso()
+    conn.execute("INSERT INTO f606_reports VALUES('r1','202601','202601','u1',?,?)", (ts, ts))
+    conn.commit()
+    evil = mod.normalize_fields({"encf": "=2+5+cmd", "rnc_emisor": "101234567", "fecha": "2026-01-15",
+                                 "monto_total": 118, "itbis": 18, "tipo_bien": "@evil",
+                                 "forma_pago": "+cmd", "ncf_modificado": "=mod"})
+    mod.insert_record(conn, "r1", evil, "u1")
+    legit = mod.normalize_fields({"encf": "00123", "rnc_emisor": "00123456789", "fecha": "2026-01-16",
+                                  "monto_total": 236, "itbis": 36})
+    mod.insert_record(conn, "r1", legit, "u1")
+    conn.commit()
+    report = conn.execute("SELECT * FROM f606_reports WHERE id='r1'").fetchone()
+    recs = conn.execute("SELECT * FROM f606_invoices ORDER BY rowid").fetchall()
+    csv_txt = mod._export_csv_text(recs, report, "csv")
+    txt_txt = mod._export_csv_text(recs, report, "txt")
+    check("csv: neutraliza formulas (=, +, @)", "'=2+5+cmd" in csv_txt and "'@evil" in csv_txt and "'+cmd" in csv_txt and "'=mod" in csv_txt, csv_txt[:400])
+    check("csv: conserva ceros iniciales (tab de texto)", "\t00123456789" in csv_txt, csv_txt[:400])
+    check("txt oficial: sin neutralizar (formato intacto)", "=2+5+cmd" in txt_txt and "'=2+5" not in txt_txt and "@evil" in txt_txt, txt_txt[:400])
+
+
+def dgii_unit_check():
+    """Proxy DGII: rechaza respuestas enormes y no bloquea con timeouts largos."""
+    import http.server
+    import importlib.util
+    import threading
+    spec = importlib.util.spec_from_file_location(
+        "imp_dgii", os.path.join(ROOT, "modules", "impuestos", "module.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path == "/big":
+                body = b"x" * (3 * 1024 * 1024)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/slow":
+                time.sleep(2)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _H)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    big_err = slow_err = None
+    try:
+        try:
+            mod.dgii_fetch("http://127.0.0.1:%d/big" % port, timeout=5)
+        except Exception as e:
+            big_err = e
+        try:
+            mod.dgii_fetch("http://127.0.0.1:%d/slow" % port, timeout=1)
+        except Exception as e:
+            slow_err = e
+    finally:
+        srv.shutdown()
+    check("dgii: respuesta >2MB rechazada", big_err is not None and "grande" in str(big_err), big_err)
+    check("dgii: timeout de lectura aplicado", slow_err is not None, slow_err)
 
 
 def main():
@@ -420,6 +530,15 @@ def main():
         s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
             {"encf": "B0100001", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 118, "itbis": 18}]})
         check("import csv: e-NCF 11/13 exigido", s == 200 and j.get("imported") == 0 and j.get("errors") == 1, (s, j))
+        _big_rows = [{"encf": "B0100000400", "rnc_emisor": "101234567", "fecha": TODAY, "monto_total": 118, "itbis": 18}] * 5001
+        s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": _big_rows})
+        check("import csv: >5000 filas rechazado sin truncar", s == 400 and "5000" in j.get("error", ""), (s, str(j)[:200]))
+        _big_txt = "606|%s|%s\n" % (TAX, PERIOD) + ("101234567|1|02|B0100000999||20260115|15|1000.00||1000.00|180.00|||||||||01\n" * 5001)
+        s, _, j = req("POST", API + "/import/txt", {"text": _big_txt, "force_rnc": True})
+        check("import txt: >5000 lineas rechazado sin importar", s == 400 and "5000" in j.get("error", ""), (s, str(j)[:200]))
+        s, _, j = req("POST", API + "/import/csv", {"report_id": rid, "rows": [
+            {"encf": "B0100000401", "rnc_emisor": "101234567", "fecha": "2099-01-15", "monto_total": 118, "itbis": 18}]})
+        check("import csv: periodo posterior rechazado por fila", s == 200 and j.get("imported") == 0 and j.get("errors") == 1, (s, j))
 
         # DGII lookup (parseo de URL, sin fetch)
         s, _, j = req("POST", API + "/dgii-lookup", {"url": "https://ecf.dgii.gov.do/ecf/ConsultaTimbre?ENCF=E310000000777&RncEmisor=101234567&FechaEmision=%s&MontoTotal=1180.00" % TODAY})
@@ -438,18 +557,79 @@ def main():
         s, _, j = req("DELETE", API + "/scan-session/%s" % sid)
         check("scan: sesion cerrada", s == 200, (s, j))
 
-        # Colaboracion (share)
+        # Colaboracion (share): el guest_id lo genera el servidor y queda
+        # ligado al usuario de sesion; otro usuario no puede usarlo.
+        s, _, j = req("POST", "/api/users", {"name": "Miembro", "email": "miembro@imp606.com",
+                                             "password": "miembro123", "role": "member"})
+        check("miembro: creado por el admin", s == 201, (s, j))
+        admin_cookies = dict(cookies)
         s, _, j = req("POST", API + "/share", {"report_id": rid})
         check("share: crear", s == 200 and bool(j.get("code")), (s, j))
         code = j["code"]
-        s, _, j = req("POST", API + "/share/%s/join" % code, {"guest_id": "g_test1", "name": "Guest"})
-        check("share: unirse", s == 200 and j.get("guest_id") == "g_test1", (s, j))
-        s, _, j = req("POST", API + "/share/%s/op" % code, {"me": "g_test1", "op": {"type": "record_changed"}})
-        check("share: op broadcast", s == 200, (s, j))
-        s, _, j = req("POST", API + "/share/%s/leave" % code, {"guest_id": "g_test1"})
-        check("share: salir", s == 200, (s, j))
+        s, _, j = req("POST", API + "/share/%s/join" % code, {"guest_id": "g_falso"})
+        gid_admin = j.get("guest_id") or ""
+        check("share: guest_id lo genera el servidor (ignora el del cliente)",
+              s == 200 and gid_admin.startswith("g_") and gid_admin != "g_falso", (s, j))
+        s, j = login_as("miembro@imp606.com", "miembro123")
+        check("miembro: login", s == 200, (s, j))
+        s, _, j = req("POST", API + "/share/%s/join" % code, {})
+        gid_m = j.get("guest_id") or ""
+        check("share: miembro se une con su propio guest_id", s == 200 and bool(gid_m) and gid_m != gid_admin, (s, j))
+        s, _, j = req("GET", API + "/share/%s/events?me=%s" % (code, gid_admin))
+        check("share: leer eventos con guest_id ajeno -> 403", s == 403, (s, j))
+        s, _, j = req("GET", API + "/share/%s/events?me=g_inexistente" % code)
+        check("share: leer eventos sin union -> 403", s == 403, (s, j))
+        s, _, j = req("POST", API + "/share/%s/leave" % code, {"guest_id": gid_admin})
+        check("share: retirar a otro participante -> 403", s == 403, (s, j))
+        s, _, j = req("POST", API + "/share/%s/op" % code, {"me": gid_admin, "op": {"type": "record_changed"}})
+        check("share: op suplantando guest_id -> 403", s == 403, (s, j))
+        s, _, j = req("POST", API + "/share/%s/op" % code, {"me": gid_m, "op": {"type": "record_changed"}})
+        check("share: op con guest propio -> 200", s == 200, (s, j))
+        s, _, j = req("POST", API + "/share/%s/leave" % code, {"guest_id": gid_m})
+        check("share: salir con guest propio -> 200", s == 200, (s, j))
+        cookies.clear()
+        cookies.update(admin_cookies)
         s, _, j = req("POST", API + "/share/%s/close" % code, {})
         check("share: cerrar (host)", s == 200, (s, j))
+
+        # Autorizacion: el miembro no puede ejecutar operaciones administrativas
+        s, j = login_as("miembro@imp606.com", "miembro123")
+        s, _, j = req("POST", API + "/settings", {"tax_id": "999999999"})
+        check("authz: miembro no cambia configuracion fiscal", s == 403, (s, j))
+        s, _, j = req("DELETE", API + "/records/" + rec1)
+        check("authz: miembro no elimina facturas", s == 403, (s, j))
+        s, _, j = req("POST", API + "/records/bulk", {"ids": [rec1], "delete": True})
+        check("authz: miembro no borra en masa", s == 403, (s, j))
+        s, _, j = req("GET", API + "/backup")
+        check("authz: miembro no exporta respaldo completo", s == 403, (s, j))
+        s, _, j = req("POST", API + "/backup/import", {"storage": {"dgii-reportes": {"reports": []}}})
+        check("authz: miembro no restaura respaldos", s == 403, (s, j))
+        s, _, j = req("DELETE", API + "/reports/" + rid)
+        check("authz: miembro no elimina reportes", s == 403, (s, j))
+        s, _, j = req("POST", rec_url, {"encf": "B0100000301", "rnc_emisor": "101234567", "fecha": TODAY,
+                                        "monto_total": 590, "itbis": 90})
+        check("authz: miembro si puede crear facturas (operacion)", s == 201, (s, j))
+        s, _, j = req("GET", API + "/reports")
+        check("authz: miembro si puede leer reportes", s == 200 and bool(j.get("reports")), (s, str(j)[:200]))
+        cookies.clear()
+        cookies.update(admin_cookies)
+
+        # Aislamiento entre tenants: otra empresa no ve ni toca estos datos
+        s, _, comp = req("POST", "/api/companies", {"name": "Otra SRL", "slug": "otra"})
+        check("tenant2: empresa creada", s == 201, (s, comp))
+        cid2 = comp["company"]["id"]
+        s, _, j = req("POST", "/api/users", {"name": "Admin2", "email": "admin2@otra.com",
+                                             "password": "admin12345", "role": "admin", "company_id": cid2})
+        check("tenant2: usuario creado", s == 201, (s, j))
+        s, j = login_as("admin2@otra.com", "admin12345")
+        s, _, j = req("GET", API + "/reports")
+        check("tenant2: no ve reportes de la otra empresa", s == 200 and j.get("reports") == [], (s, j))
+        s, _, j = req("POST", API + "/share/%s/join" % code, {})
+        check("tenant2: codigo share de otra empresa -> 404", s == 404, (s, j))
+        s, _, j = req("DELETE", API + "/records/" + rec1)
+        check("tenant2: factura ajena no existe en su tenant", s == 404, (s, j))
+        cookies.clear()
+        cookies.update(admin_cookies)
 
         # Busqueda + dashboard
         s, _, j = req("GET", API + "/search?q=B0100000001")
@@ -458,13 +638,30 @@ def main():
         imp_mod = [m for m in j.get("modules") or [] if m["id"] == "impuestos"]
         check("dashboard: modulo impuestos con badge", imp_mod and (imp_mod[0].get("badge") or 0) >= 1, j)
 
-        # Respaldo: exportar, borrar reporte, reimportar
+        # Respaldo: semilla historica (E41 con RNC propio y fecha fuera de las
+        # reglas actuales) debe restaurarse tal cual, sin revalidar captura.
+        hist_payload = {"storage": {"dgii-reportes": {"reports": [
+            {"id": "r_hist1", "period": "202001", "name": "202001", "createdAt": "2020-02-01T00:00:00",
+             "records": [{"id": "f_hist1", "encf": "E410000000777", "rncEmisor": TAX, "rncComprador": TAX,
+                          "fechaEmision": "15/01/2020", "montoTotal": 1180, "itbis": 180, "subtotal": 1000,
+                          "exento": False, "tipoId": "1. RNC",
+                          "tipoBienServicio": "02-GASTOS POR TRABAJOS, SUMINISTROS Y SERVICIOS",
+                          "formaPago": "01 - EFECTIVO"}]}]}}}
+        s, _, j = req("POST", API + "/backup/import", hist_payload)
+        check("backup: restaura registro historico sin revalidar captura",
+              s == 200 and j.get("reports") == 1 and j.get("records") == 1, (s, j))
+        # Respaldo: exportar, borrar reporte, reimportar (round-trip)
         s, _, backup = req("GET", API + "/backup")
         check("backup: exporta JSON con reportes", s == 200 and bool((((backup.get("storage") or {}).get("dgii-reportes") or {}).get("reports"))), (s, str(backup)[:200]))
         s, _, j = req("DELETE", API + "/reports/" + rid)
         check("reporte: eliminar (cascada)", s == 200 and len(j.get("deleted_records") or []) >= 5, (s, j))
         s, _, j = req("POST", API + "/backup/import", backup)
         check("backup: reimporta", s == 200 and j.get("records", 0) >= 5, (s, j))
+        s, _, j = req("GET", API + "/reports/r_hist1")
+        _hrec = (j.get("records") or [{}])[0]
+        check("backup: historico conserva campos tras round-trip",
+              s == 200 and _hrec.get("encf") == "E410000000777" and _hrec.get("rnc_emisor") == TAX and _hrec.get("monto_total") == 1180,
+              (s, str(j)[:300]))
 
         # Pagina del modulo
         with urllib.request.urlopen(BASE + "/modules/impuestos/") as resp:
@@ -489,6 +686,8 @@ def main():
         golden_check()
         share_unit_check()
         tool_unit_check()
+        export_unit_check()
+        dgii_unit_check()
         return 1 if fails else 0
     finally:
         proc.terminate()

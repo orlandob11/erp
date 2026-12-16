@@ -2336,9 +2336,10 @@ function cleanupShare() {
   history.replaceState({}, "", url.toString());
 }
 async function joinShare(code) {
-  shareGuestId = myGuestId();
   try {
-    const r = await api(API + "/606/share/" + code + "/join", {method: "POST", body: {guest_id: shareGuestId}});
+    // El guest_id lo genera el servidor, ligado a tu usuario de sesion
+    const r = await api(API + "/606/share/" + code + "/join", {method: "POST", body: {}});
+    shareGuestId = r.guest_id || shareGuestId;
     shareCode = code;
     if (r.report_id && (!currentReport || currentReport.id !== r.report_id)) {
       await openReport(r.report_id, true);
@@ -2372,7 +2373,6 @@ async function createShareFlow() {
     const r = await api(API + "/606/share", {method: "POST", body: {report_id: currentReport.id}});
     shareIsHost = true;
     shareCode = r.code;
-    shareGuestId = myGuestId();
     await joinShare(r.code);
     shareIsHost = true;
     renderShareBar(r.guests || []);

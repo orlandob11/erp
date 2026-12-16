@@ -17,6 +17,9 @@ Con --nomina-vacations importa ademas las vacaciones y los pagos de dias
 desde el snapshot de la app original de Nomina a las tablas del modulo
 de Nomina (requiere que los empleados ya esten en el ERP).
 
+Con --606 importa los reportes del 606 a la PRIMERA empresa registrada
+(su tenant por defecto; no hay opcion para elegir otra empresa) y
+--dry-run no modifica la base destino ni crea tablas.
 Con --nomina-contracts importa los contratos (salario/puesto por fecha)
 del mismo snapshot a pay_contracts del tenant (requiere empleados ya
 importados; se mapean por id, cedula o nombre). --force reemplaza.
@@ -205,18 +208,19 @@ def import_606(conn, root, dry=False):
     if not row:
         return {}
     snap = json.loads(row[0])
-    imp = _load_impuestos_module()
-    imp.init_db(conn)
     settings = snap.get("settings") or {}
-
-    def _set(key, value):
-        conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
-
     detected = {"reportes_snapshot": len(snap.get("reports") or []),
                 "facturas_snapshot": sum(len(r.get("records") or []) for r in snap.get("reports") or [])}
     print("  606 snapshot: %s; taxId=%s; settings=%s" % (detected, snap.get("taxId") or "(sin)", settings))
     if dry:
+        # Simulacion: no se ejecuta init_db ni ninguna escritura en el destino
+        # (la conexion puede ser de solo lectura).
         return detected
+    imp = _load_impuestos_module()
+    imp.init_db(conn)
+
+    def _set(key, value):
+        conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
 
     class _H(object):
         def setting(self, c, k, d=""):
@@ -452,6 +456,32 @@ def main():
     conn = server.get_db()
     try:
         if args.__dict__.get("606"):
+            # LIMITACION EXPLICITA: el importador 606 solo escribe en la PRIMERA
+            # empresa registrada (tenant destino por defecto del ERP). No hay
+            # parametro para elegir otra empresa; --dry-run no modifica nada.
+            _core = server.get_db()
+            try:
+                _crow = _core.execute("SELECT id, name FROM companies ORDER BY created_at LIMIT 1").fetchone()
+            finally:
+                _core.close()
+            if not _crow:
+                print("  Sin empresas en el ERP: crea la primera empresa (setup) antes de importar el 606.")
+                return 1
+            print("Destino 606: primera empresa registrada = %s (%s)" % (_crow["name"], _crow["id"]))
+            if args.dry_run:
+                _tcp = os.path.join(BASE, "tenants", _crow["id"] + ".db")
+                _ro = ro_conn(_tcp)
+                _mem = None
+                if _ro is None:
+                    _mem = sqlite3.connect(":memory:")
+                    _ro = _mem
+                try:
+                    print("Importando 606 en seco (dry-run, sin escrituras)...")
+                    stats = import_606(_ro, args.root, dry=True)
+                    print("  606 (dry-run): %s" % stats)
+                finally:
+                    _ro.close()
+                return 0
             tconn = _tenant_conn()
             if tconn is None:
                 print("  Sin empresas en el ERP: crea la primera empresa (setup) antes de importar el 606.")
@@ -464,7 +494,7 @@ def main():
                     tconn.execute("DELETE FROM f606_reports")
                     tconn.commit()
                 print("Importando 606 (solo lectura del origen)...")
-                stats = import_606(tconn, args.root, dry=args.dry_run)
+                stats = import_606(tconn, args.root, dry=False)
                 print("  606: %s" % stats)
                 tconn.commit()
                 print("Listo. La app original 606-v2 no fue tocada (solo lectura).")

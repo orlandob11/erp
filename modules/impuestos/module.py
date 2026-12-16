@@ -97,6 +97,7 @@ FORMA_PAGO_MAP = {
     "6. Notas de crédito": "06 - NOTAS DE CRÉDITO",
     "7. Mixto": "07 - MIXTO",
 }
+IMPORT_MAX_ROWS = 5000
 EXPORT_HEADERS = ["Líneas", "RNC o Cédula", "Tipo Id", "Tipo Bienes y Servicios Comprados", "NCF",
                   "NCF ó Documento Modificado", "Fecha Comprobante", "", "Fecha Pago", "",
                   "Monto Facturado en Servicios", "Monto Facturado en Bienes", "Total Monto Facturado",
@@ -796,7 +797,8 @@ def get_settings(h, m, q):
 
 
 def post_settings(h, m, q):
-    user = h.require_auth()
+    # Configuracion fiscal: solo administradores de la empresa (rol del nucleo)
+    user = h.require_admin()
     if not user:
         return
     data = h.body()
@@ -910,7 +912,7 @@ def patch_report(h, m, q):
 
 
 def delete_report(h, m, q):
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
         return
     conn = h.db()
@@ -1027,7 +1029,7 @@ def patch_record(h, m, q):
 
 
 def delete_record(h, m, q):
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
         return
     conn = h.db()
@@ -1059,6 +1061,9 @@ def post_records_bulk(h, m, q):
     conn = h.db()
     cfg = get_cfg(h, conn)
     if data.get("delete"):
+        # Borrado masivo: solo administradores (require_admin ya respondio 403 si aplica)
+        if not h.require_admin():
+            return
         deleted = []
         report_ids = set()
         for rid in ids:
@@ -1194,7 +1199,20 @@ def _export_rows(conn, records, report):
     return rows
 
 
-def _export_csv_text(records, report):
+def _csv_safe_cell(s):
+    """Formula injection: Excel interpreta como formula una celda que (tras
+    espacios/controles/tabs iniciales) empieza con = + - @. Se neutraliza con
+    comilla simple. Los numeros legitimos (montos con decimales) no se tocan."""
+    stripped = re.sub(r"^[\s\x00-\x1f\x7f]+", "", s)
+    if stripped[:1] in ("=", "+", "-", "@") and not re.match(r"^-?[\d,]+\.\d{2}$", stripped):
+        return "'" + stripped
+    return s
+
+
+def _export_csv_text(records, report, fmt="csv"):
+    """Genera el contenido de exportacion. fmt='txt' es el formato oficial
+    DGII y se conserva byte-identico; fmt='csv' protege contra formulas."""
+    sanitize = (fmt == "csv")
     rows = _export_rows(None, records, report)
     text_cols = {"RNC o Cédula", "NCF"}
     lines = []
@@ -1202,6 +1220,8 @@ def _export_csv_text(records, report):
         cells = []
         for idx, c in enumerate(row):
             s = "" if c is None else str(c)
+            if sanitize:
+                s = _csv_safe_cell(s)
             if EXPORT_HEADERS[idx] in text_cols and re.match(r"^\d+$", s) and s:
                 s = "\t" + s
             if re.search(r'[",\n]', s):
@@ -1301,10 +1321,10 @@ def do_export(h, conn, report, records, fmt):
         body = _xlsx_bytes(records, report)
         ctype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     elif fmt == "txt":
-        body = _export_csv_text(records, report).encode("utf-8")
+        body = _export_csv_text(records, report, "txt").encode("utf-8")
         ctype = "text/plain; charset=utf-8"
     else:
-        body = _export_csv_text(records, report).encode("utf-8")
+        body = _export_csv_text(records, report, "csv").encode("utf-8")
         ctype = "text/csv; charset=utf-8"
     h.audit("impuestos.export606", report["id"] if report else "", {"fmt": fmt, "count": len(records)})
     h.send_bytes(body, ctype, _export_filename(report, fmt))
@@ -1380,6 +1400,8 @@ def post_import_txt(h, m, q):
     if data is None:
         return h.json({"error": "datos invalidos"}, 400)
     text = data.get("text") or ""
+    if "\ufffd" in text:
+        return h.json({"error": "El archivo no parece texto UTF-8 valido. Guárdalo como UTF-8 e inténtalo de nuevo."}, 400)
     parsed = _parse_txt(text)
     if not parsed:
         return h.json({"error": "Archivo vacío."}, 400)
@@ -1391,6 +1413,9 @@ def post_import_txt(h, m, q):
         return h.json({"error": "Periodo en cabecera inválido: %s" % period}, 400)
     if period and period > period_now():
         return h.json({"error": "El periodo no puede ser futuro"}, 400)
+    detail_count = len(parsed["lines"]) - parsed["detail_start"]
+    if detail_count > IMPORT_MAX_ROWS:
+        return h.json({"error": "El archivo supera el límite de %d filas (%d líneas de detalle). Divide el archivo e impórtalo por partes." % (IMPORT_MAX_ROWS, detail_count)}, 400)
     existing = None
     if period:
         existing = conn.execute("SELECT * FROM f606_reports WHERE period=? ORDER BY created_at ASC LIMIT 1", (period,)).fetchone()
@@ -1536,6 +1561,8 @@ def post_import_csv(h, m, q):
     rows = data.get("rows")
     if not isinstance(rows, list):
         return h.json({"error": "indica las filas a importar"}, 400)
+    if len(rows) > IMPORT_MAX_ROWS:
+        return h.json({"error": "El archivo supera el límite de %d filas (%d filas). Divide el archivo e impórtalo por partes." % (IMPORT_MAX_ROWS, len(rows))}, 400)
     conn = h.db()
     cfg = get_cfg(h, conn)
     rid = clean_str(_pick(data, "report_id", "reportId", default=""), 64)
@@ -1544,7 +1571,7 @@ def post_import_csv(h, m, q):
         return h.json({"error": "reporte no encontrado"}, 404)
     imported = skipped = errors = 0
     err_list = []
-    for idx, row in enumerate(rows[:5000]):
+    for idx, row in enumerate(rows):
         if not isinstance(row, dict):
             errors += 1
             continue
@@ -1623,13 +1650,14 @@ def parse_factura_url(text):
     }
 
 
-def dgii_fetch(target):
-    """GET al host de la DGII sin seguir redirects (igual que la original)."""
+def dgii_fetch(target, timeout=10, max_bytes=2 * 1024 * 1024):
+    """GET al host de la DGII sin seguir redirects (igual que la original),
+    con timeout de conexion/lectura y tope de tamano de la respuesta."""
     parsed = urlparse(target)
     if parsed.scheme == "https":
-        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=10)
+        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=timeout)
     else:
-        conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=10)
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
     path = parsed.path or "/"
     if parsed.query:
         path += "?" + parsed.query
@@ -1642,8 +1670,17 @@ def dgii_fetch(target):
             "Cookie": "",
         })
         res = conn.getresponse()
-        body = res.read()
-        return res.status, body
+        chunks = []
+        total = 0
+        while True:
+            chunk = res.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("respuesta de la DGII demasiado grande")
+            chunks.append(chunk)
+        return res.status, b"".join(chunks)
     finally:
         conn.close()
 
@@ -1871,7 +1908,9 @@ def post_share_join(h, m, q):
     sess = SHARE_SESSIONS.get(key)
     if not sess:
         return h.json({"error": "sesion compartida no encontrada o expirada"}, 404)
-    guest_id = clean_str(_pick(data, "guest_id", "guestId", "me", default=""), 64) or ("g_" + secrets.token_hex(6))
+    # El guest_id lo genera el servidor y queda ligado a este usuario de sesion:
+    # el cliente no puede inventar ni reutilizar el identificador de otro.
+    guest_id = "g_" + secrets.token_hex(8)
     name = clean_str(_pick(data, "name", default=""), 80) or user.get("name") or user.get("username") or "Invitado"
     sess["guests"][guest_id] = {"id": guest_id, "name": name, "user_id": user["id"]}
     sess["exp"] = time.time() + SHARE_TTL
@@ -1927,6 +1966,8 @@ def get_share_events(h, m, q):
     if not sess:
         return h.json({"error": "sesion compartida no encontrada o expirada"}, 404)
     guest_id = clean_str((q.get("me") or q.get("guest_id") or [""])[0], 64)
+    if not _share_guest_bound(sess, user, guest_id):
+        return h.json({"error": "debes unirte a la sesion compartida con tu usuario antes de leer sus eventos"}, 403)
     _share_sse(h, user, sess, guest_id)
 
 
@@ -1945,8 +1986,20 @@ def post_share_op(h, m, q):
         return h.json({"error": "sesion compartida no encontrada o expirada"}, 404)
     op = data.get("op") if isinstance(data.get("op"), dict) else {}
     me = clean_str(_pick(data, "me", "guest_id", default=""), 64)
+    if me and not _share_guest_bound(sess, user, me):
+        return h.json({"error": "identificador de participante no valido para tu usuario"}, 403)
+    if not me and not _share_is_host(sess, user):
+        return h.json({"error": "unete a la sesion compartida antes de enviar operaciones"}, 403)
     _share_broadcast(sess, {"type": "op", "op": op}, except_guest=me)
     h.json({"ok": True})
+
+
+def _share_guest_bound(sess, user, gid):
+    """True si el guest_id pertenece a esta sesion y esta ligado al usuario en sesion."""
+    if not gid:
+        return False
+    g = sess.get("guests", {}).get(gid)
+    return bool(g and g.get("user_id") == user["id"])
 
 
 def _share_is_host(sess, user):
@@ -1968,6 +2021,8 @@ def post_share_kick(h, m, q):
     if not _share_is_host(sess, user):
         return h.json({"error": "solo el anfitrión puede expulsar"}, 403)
     gid = clean_str(_pick(data, "guest_id", "guestId", default=""), 64)
+    if gid not in sess["guests"]:
+        return h.json({"error": "participante no encontrado en la sesion"}, 404)
     sess["guests"].pop(gid, None)
     _share_broadcast(sess, {"type": "kicked", "guest_id": gid})
     _share_broadcast(sess, {"type": "guests", "guests": _share_guests(sess)})
@@ -1987,6 +2042,10 @@ def post_share_leave(h, m, q):
     if not sess:
         return h.json({"error": "sesion compartida no encontrada"}, 404)
     gid = clean_str(_pick(data, "guest_id", "guestId", "me", default=""), 64)
+    if gid not in sess["guests"]:
+        return h.json({"error": "participante no encontrado en la sesion"}, 404)
+    if not _share_guest_bound(sess, user, gid) and not _share_is_host(sess, user):
+        return h.json({"error": "no puedes retirar a otro participante"}, 403)
     sess["guests"].pop(gid, None)
     _share_broadcast(sess, {"type": "guests", "guests": _share_guests(sess)})
     h.json({"ok": True, "guests": _share_guests(sess)})
@@ -2016,7 +2075,8 @@ def post_share_close(h, m, q):
 # ---------------------------------------------------------------------------
 
 def get_backup(h, m, q):
-    user = h.require_auth()
+    # Respaldo completo (todos los datos): solo administradores
+    user = h.require_admin()
     if not user:
         return
     conn = h.db()
@@ -2061,47 +2121,92 @@ def get_backup(h, m, q):
 
 
 def post_backup_import(h, m, q):
-    user = h.require_auth()
+    # Restauracion de respaldos: solo administradores; validacion estructural
+    # completa ANTES de escribir y una sola transaccion (sin parciales).
+    # Los registros se restauran tal cual (source de respaldo: no se les
+    # reaplican reglas de captura a datos historicos ya guardados).
+    user = h.require_admin()
     if not user:
         return
     data = h.body(16 * 1024 * 1024)
-    if data is None:
+    if data is None or not isinstance(data, dict):
         return h.json({"error": "respaldo invalido"}, 400)
     snap = (((data.get("storage") or {}).get("dgii-reportes")) or data.get("data") or data) or {}
-    reports = snap.get("reports") or []
-    if not isinstance(reports, list):
-        return h.json({"error": "respaldo invalido"}, 400)
+    if not isinstance(snap, dict) or not isinstance(snap.get("reports"), list):
+        return h.json({"error": "respaldo invalido: falta la lista de reportes"}, 400)
+    reports_raw = snap["reports"]
+    if len(reports_raw) > 500:
+        return h.json({"error": "respaldo invalido: demasiados reportes (maximo 500)"}, 400)
     conn = h.db()
     cfg = get_cfg(h, conn)
-    imported_r = imported_i = 0
-    for r in reports:
+    # --- Validacion/preparacion completa (no escribe nada todavia) ---
+    prepared = []
+    total_records = 0
+    for r in reports_raw:
         if not isinstance(r, dict):
-            continue
-        period = clean_str(r.get("period") or r.get("name") or "", 6).replace("-", "")
-        name = clean_str(r.get("name") or period, 80) or period
+            return h.json({"error": "respaldo invalido: reporte no es un objeto"}, 400)
+        period = clean_str(r.get("period") or r.get("name") or "", 10).replace("-", "")
+        if not valid_period(period):
+            return h.json({"error": "respaldo invalido: periodo invalido (%s)" % (period or "vacio")}, 400)
+        if period > period_now():
+            return h.json({"error": "respaldo invalido: periodo futuro (%s)" % period_label(period)}, 400)
+        recs_raw = r.get("records")
+        if recs_raw is None:
+            recs_raw = []
+        if not isinstance(recs_raw, list):
+            return h.json({"error": "respaldo invalido: records no es una lista"}, 400)
+        total_records += len(recs_raw)
+        if total_records > 20000:
+            return h.json({"error": "respaldo invalido: demasiados registros (maximo 20000)"}, 400)
         rid = clean_str(r.get("id") or "", 64)
         if not rid or not CLIENT_ID_RE.match(rid):
             rid = new_id("r_")
-        if get_report_row(conn, rid):
-            continue
-        ts = clean_str(r.get("createdAt") or now_iso(), 30) or now_iso()
-        conn.execute("INSERT INTO f606_reports (id,period,name,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?)",
-                     (rid, period, name, user["id"], ts, ts))
-        imported_r += 1
-        report = get_report_row(conn, rid)
-        for rec in r.get("records") or []:
+        name = clean_str(r.get("name") or period, 80) or period
+        ts_raw = clean_str(r.get("createdAt") or "", 30)
+        ts = ts_raw[:19] if re.match(r"^\d{4}-\d{2}-\d{2}", ts_raw) else now_iso()
+        fields_list = []
+        for rec in recs_raw:
             if not isinstance(rec, dict):
-                continue
+                return h.json({"error": "respaldo invalido: registro no es un objeto"}, 400)
+            # Tipos: montos presentes deben ser numericos
+            for kk in ("montoTotal", "monto_total", "itbis", "subtotal", "montoServicios", "montoBienes",
+                       "itbisRetenido", "itbisProporcional", "itbisCosto", "itbisPercibido", "isc",
+                       "otrosImpuestos", "propinaLegal", "montoRetencionRenta", "isrPercibido"):
+                if kk in rec and rec.get(kk) not in (None, "") and money_to_cents(rec.get(kk)) is None:
+                    return h.json({"error": "respaldo invalido: monto no numerico en %s" % kk}, 400)
             payload = dict(rec)
             payload["_retencion_pct"] = cfg["retencion_pct"]
-            # El respaldo guarda montos en pesos con claves originales; se
-            # revalidan pero sin bloquear por duplicados ya restaurados.
-            out, _errs, _c = _create_record_validated(conn, cfg, user, report, payload, source="import")
-            if out:
+            f = normalize_fields(payload)
+            if not f["encf"]:
+                return h.json({"error": "respaldo invalido: registro sin e-NCF"}, 400)
+            cid = clean_str(rec.get("id") or "", 64)
+            fields_list.append((f, cid if CLIENT_ID_RE.match(cid) else ""))
+        prepared.append((rid, period, name, ts, fields_list))
+    # --- Aplicacion en una sola transaccion ---
+    imported_r = imported_i = skipped = 0
+    try:
+        for rid, period, name, ts, fields_list in prepared:
+            if get_report_row(conn, rid):
+                skipped += 1
+                continue
+            conn.execute("INSERT INTO f606_reports (id,period,name,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                         (rid, period, name, user["id"], ts, ts))
+            imported_r += 1
+            for f, client_id in fields_list:
+                if client_id and get_record_row(conn, client_id):
+                    skipped += 1
+                    continue
+                if conn.execute("SELECT 1 FROM f606_invoices WHERE UPPER(encf)=UPPER(?)", (f["encf"],)).fetchone():
+                    skipped += 1
+                    continue
+                insert_record(conn, rid, f, user["id"], client_id=client_id)
                 imported_i += 1
-    conn.commit()
-    h.audit("impuestos.backup_import", "", {"reports": imported_r, "records": imported_i})
-    h.json({"ok": True, "reports": imported_r, "records": imported_i})
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        return h.json({"error": "respaldo invalido: no se aplico ningun cambio"}, 400)
+    h.audit("impuestos.backup_import", "", {"reports": imported_r, "records": imported_i, "skipped": skipped})
+    h.json({"ok": True, "reports": imported_r, "records": imported_i, "skipped": skipped})
 
 
 # ---------------------------------------------------------------------------
