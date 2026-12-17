@@ -1248,6 +1248,7 @@ async function saveAddRow(presetRnc) {
   // validateManual de la original (mismos mensajes), en vivo antes de enviar
   const errs = {};
   if (!payload.encf) errs.encf = "e-NCF es obligatorio";
+  else if (/^E/i.test(payload.encf) && payload.encf.length !== 13) errs.encf = "El e-NCF electrónico (E...) debe tener 13 caracteres";
   else if (payload.encf.length !== 11 && payload.encf.length !== 13) errs.encf = "Debe tener 11 o 13 caracteres";
   if (!payload.rnc_emisor) errs.rnc_emisor = "RNC Emisor es obligatorio";
   else if (payload.rnc_emisor.length !== 9 && payload.rnc_emisor.length !== 11) errs.rnc_emisor = "Debe tener 9 o 11 dígitos";
@@ -1388,6 +1389,7 @@ async function saveInlineEdit(id) {
   const encf = val("encf").trim();
   if (rnc && rnc.length !== 9 && rnc.length !== 11) { markInlineErr(tr, "rnc_emisor"); toast("RNC inválido (debe tener 9 o 11 dígitos).", true); return; }
   if (!encf) { markInlineErr(tr, "encf"); toast("e-NCF es obligatorio.", true); return; }
+  if (/^E/i.test(encf) && encf.length !== 13 && encf.toUpperCase() !== String(rec.encf || "").toUpperCase()) { markInlineErr(tr, "encf"); toast("El e-NCF electrónico (E...) debe tener 13 caracteres.", true); return; }
   if (encf.length !== 11 && encf.length !== 13) { markInlineErr(tr, "encf"); toast("e-NCF inválido (11 o 13 caracteres).", true); return; }
   const payload = {
     encf: encf, rnc_emisor: rnc, fecha: val("fecha").trim(),

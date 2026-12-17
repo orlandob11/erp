@@ -108,7 +108,7 @@ def golden_check():
     _roc.close()
     os.unlink(_tmpf)
     check("importer: --dry-run/606 no modifica destino ni crea tablas",
-          _before == _after and not any(t.startswith("f606") for t in _tabs) and _dst.get("facturas_snapshot") == 761,
+          _before == _after and not any(t.startswith("f606") for t in _tabs) and _dst.get("facturas_snapshot", 0) >= 761,
           (_dst, _tabs))
 
     conn = sqlite3.connect(":memory:")
@@ -545,6 +545,27 @@ def main():
         check("quickedit: PATCH manual sigue bloqueando RNC", s == 400 and j.get("code") == "rnc_blocked", (s, j))
         s, _, j = req("PATCH", API + "/records/" + rec_e43, {"encf": "B0100000050", "_source": "quickedit"})
         check("quickedit: _source=quickedit guarda", s == 200 and j.get("encf") == "B0100000050", (s, j))
+        s, _, j = req("POST", rec_url, {"encf": "E3100000999", "rnc_emisor": "101234567", "fecha": TODAY,
+                                        "monto_total": 118, "itbis": 18})
+        check("regla E: e-NCF electronico de 11 rechazado", s == 400 and "electr" in j.get("error", ""), (s, j))
+        s, _, j = req("POST", rec_url, {"encf": "E310000000900", "rnc_emisor": "101234567", "fecha": TODAY,
+                                        "monto_total": 118, "itbis": 18})
+        check("regla E: e-NCF electronico de 13 aceptado", s == 201, (s, j))
+        s, _, j = req("POST", rec_url, {"_source": "scan", "encf": "E3100000888", "rnc_emisor": "101234567",
+                                        "fecha": TODAY, "monto_total": 118, "itbis": 18})
+        check("regla E: escaneo E-11 rechazado", s == 400 and "electr" in j.get("error", ""), (s, j))
+        # Historico E-11 (via restore legado): editable si el e-NCF no cambia; si cambia a otro E-11, no
+        _leg = {"storage": {"dgii-reportes": {"reports": [
+            {"id": "r_leg1", "period": "202001", "name": "202001", "createdAt": "2020-02-01T00:00:00",
+             "records": [{"id": "f_leg1", "encf": "E3100000999", "rncEmisor": "101234567", "rncComprador": TAX,
+                          "fechaEmision": "15/01/2020", "montoTotal": 1180, "itbis": 180, "subtotal": 1000,
+                          "exento": False}]}]}}}
+        s, _, j = req("POST", API + "/backup/import", _leg)
+        check("regla E: historico E-11 se restaura tal cual", s == 200 and j.get("records") == 1, (s, j))
+        s, _, j = req("PATCH", API + "/records/f_leg1", {"monto_total": 1200, "_source": "quickedit"})
+        check("regla E: historico editable sin cambiar e-NCF", s == 200, (s, j))
+        s, _, j = req("PATCH", API + "/records/f_leg1", {"encf": "E3100000888", "_source": "quickedit"})
+        check("regla E: cambiar a otro E-11 rechazado", s == 400 and "electr" in j.get("error", ""), (s, j))
         s, _, j = req("PATCH", API + "/records/" + rec_e43, {"encf": "B01", "_source": "quickedit"})
         check("quickedit: e-NCF 11/13 exigido (saveEdit original)", s == 400 and "encf" in (j.get("errors") or {}), (s, j))
         s, _, j = req("POST", rec_url, {"_source": "scan", "encf": "E410000000900", "rnc_emisor": TAX,

@@ -560,6 +560,16 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
         errs["encf"] = "e-NCF es obligatorio"
     elif source in ("manual", "quickedit", "csvimport") and len(encf) not in (11, 13):
         errs["encf"] = "Debe tener 11 o 13 caracteres"
+    # Regla e-NCF electronico: si empieza con E debe tener 13 caracteres.
+    # Aplica a toda captura nueva; un registro historico (source legacy) o un
+    # e-NCF ya guardado que no cambia en una edicion queda exceptuado.
+    if encf and encf[:1].upper() == "E" and len(encf) != 13 and source != "legacy":
+        _unchanged = False
+        if exclude_id:
+            _ex = conn.execute("SELECT encf FROM f606_invoices WHERE id=?", (exclude_id,)).fetchone()
+            _unchanged = bool(_ex and _ex["encf"].upper() == encf.upper())
+        if not _unchanged:
+            errs["encf"] = "El e-NCF electrónico (E...) debe tener 13 caracteres"
     if encf and not is_ncf_allowed(cfg, encf):
         errs["encf"] = "NCF no permitido (%s). Permitidos: %s" % (encf, cfg["allowed_ncf_prefixes"])
     if encf:
@@ -578,11 +588,11 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
     elif rnc and len(rnc) not in (9, 11):
         errs["rnc_emisor"] = "Debe tener 9 o 11 dígitos"
 
-    if source != "scan" and not f["fecha"]:
+    if source not in ("scan", "legacy") and not f["fecha"]:
         errs["fecha"] = "Fecha Emisión es obligatoria"
 
     total = f["monto_total_cents"]
-    if source != "scan" and (total is None or total <= 0):
+    if source not in ("scan", "legacy") and (total is None or total <= 0):
         errs["monto_total"] = "Debe ser mayor a 0"
     elif total is not None and total < 0:
         errs["monto_total"] = "Debe ser mayor a 0"
