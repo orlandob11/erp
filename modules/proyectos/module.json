@@ -1,0 +1,30 @@
+{
+  "id": "proyectos",
+  "name": "Proyectos",
+  "version": "1.0.0",
+  "description": "Gestión de proyectos con fases, tareas, hitos y seguimiento de tiempo.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 20,
+  "shortcuts": [
+    {
+      "id": "nuevo-proyecto",
+      "label": "Nuevo proyecto",
+      "icon": "folder-plus",
+      "url": "/erp/modules/proyectos/?accion=nuevo"
+    },
+    {
+      "id": "mis-tareas",
+      "label": "Mis tareas",
+      "icon": "checklist",
+      "url": "/erp/modules/proyectos/?accion=tareas"
+    },
+    {
+      "id": "proyectos-activos",
+      "label": "Proyectos activos",
+      "icon": "folder-open",
+      "url": "/erp/modules/proyectos/?accion=activos"
+    }
+  ]
+}

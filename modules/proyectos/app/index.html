@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Proyectos — ERP</title>
+<link rel="icon" href="/erp/modules/proyectos/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/modules/proyectos/style.css?v=1">
+</head>
+<body>
+<div id="loadingBar" class="loading-bar hidden"><span></span></div>
+<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
+<div id="mainView">
+  <header class="topbar">
+    <a id="btnHome" class="home-btn" href="/erp/" title="Volver al inicio del ERP" aria-label="Volver al inicio">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
+      <span>Inicio</span>
+    </a>
+    <span class="mod-title-text" id="modTitle">Proyectos</span>
+    <span class="spacer"></span>
+    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    <a id="btnAvatar" class="avatar" href="/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
+  </header>
+
+  <main class="wrap">
+    <!-- Vista: Lista de proyectos -->
+    <section id="view-projects">
+      <div class="seg" role="tablist">
+        <button type="button" data-tab-seg="active" class="active">Activos</button>
+        <button type="button" data-tab-seg="all">Todos</button>
+        <button type="button" data-tab-seg="completed">Completados</button>
+      </div>
+      <div id="gtab-active" data-tab-panel="active">
+        <div class="section-head only-desktop" style="margin-bottom:10px"><span class="spacer"></span>
+          <button type="button" id="btnNewProject" class="btn-primary btn-sm">＋ Nuevo proyecto</button></div>
+        <div id="moduleSkeleton" class="hidden" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
+        <div class="summary" id="summaryCards"></div>
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="searchInput" type="search" placeholder="Buscar proyecto, descripción…" autocomplete="off">
+          </div>
+        </div>
+        <div id="projectList"></div>
+        <div id="projectEmpty" class="empty hidden"><p>No hay proyectos. Crea tu primero.</p></div>
+      </div>
+      <div id="gtab-all" class="hidden" data-tab-panel="all">
+        <div id="projectListAll"></div>
+        <div id="projectEmptyAll" class="empty hidden"><p>No hay proyectos.</p></div>
+      </div>
+      <div id="gtab-completed" class="hidden" data-tab-panel="completed">
+        <div id="projectListCompleted"></div>
+        <div id="projectEmptyCompleted" class="empty hidden"><p>No hay proyectos completados.</p></div>
+      </div>
+    </section>
+
+    <!-- Vista: Detalle de proyecto (Kanban + lista) -->
+    <section id="view-project-detail" class="hidden">
+      <button id="btnBackProjects" class="back-btn">‹ Volver a proyectos</button>
+      <div class="project-header">
+        <div class="project-header-main">
+          <div class="project-color-dot" id="projColorDot"></div>
+          <div>
+            <h2 id="projName"></h2>
+            <div class="project-meta" id="projMeta"></div>
+          </div>
+        </div>
+        <div class="project-header-actions">
+          <button type="button" id="btnNewPhase" class="btn-primary btn-sm">＋ Fase</button>
+          <button type="button" id="btnEditProject" class="btn-ghost btn-sm">Editar</button>
+        </div>
+      </div>
+
+      <!-- Kanban de fases -->
+      <div id="kanbanBoard" class="kanban-board"></div>
+
+      <!-- Lista de tareas (vista alternativa) -->
+      <div id="taskListView" class="hidden">
+        <div class="section-head"><h2>Tareas</h2><span class="spacer"></span>
+          <button type="button" id="btnNewTask" class="btn-primary btn-sm">＋ Tarea</button></div>
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="taskSearchInput" type="search" placeholder="Buscar tareas…" autocomplete="off">
+          </div>
+          <select id="taskFilterStatus" class="btn-ghost btn-sm" style="min-width:140px">
+            <option value="">Todos los estados</option>
+            <option value="todo">Por hacer</option>
+            <option value="in_progress">En progreso</option>
+            <option value="review">En revisión</option>
+            <option value="done">Hecho</option>
+          </select>
+        </div>
+        <div id="taskList"></div>
+        <div id="taskEmpty" class="empty hidden"><p>No hay tareas.</p></div>
+      </div>
+
+      <!-- Tabs del detalle -->
+      <div class="seg" role="tablist" style="margin-top:16px">
+        <button type="button" data-tab-seg="kanban" class="active">Kanban</button>
+        <button type="button" data-tab-seg="tasks">Lista</button>
+        <button type="button" data-tab-seg="milestones">Hitos</button>
+        <button type="button" data-tab-seg="time">Tiempo</button>
+      </div>
+      <div id="dtab-kanban" data-tab-panel="kanban"></div>
+      <div id="dtab-tasks" class="hidden" data-tab-panel="tasks"></div>
+      <div id="dtab-milestones" class="hidden" data-tab-panel="milestones">
+        <div class="section-head"><h2>Hitos</h2><span class="spacer"></span>
+          <button type="button" id="btnNewMilestone" class="btn-primary btn-sm">＋ Hito</button></div>
+        <div id="milestoneList"></div>
+        <div id="milestoneEmpty" class="empty hidden"><p>Sin hitos definidos.</p></div>
+      </div>
+      <div id="dtab-time" class="hidden" data-tab-panel="time">
+        <div class="section-head"><h2>Registro de tiempo</h2><span class="spacer"></span>
+          <button type="button" id="btnNewTimeEntry" class="btn-primary btn-sm">＋ Registrar horas</button></div>
+        <div id="timeEntryList"></div>
+        <div id="timeEmpty" class="empty hidden"><p>Sin registros de tiempo.</p></div>
+      </div>
+    </section>
+
+    <!-- Vista: Mis tareas -->
+    <section id="view-my-tasks" class="hidden">
+      <button id="btnBackMyTasks" class="back-btn">‹ Volver a proyectos</button>
+      <div class="section-head"><h2>Mis tareas</h2></div>
+      <div class="search-row">
+        <div class="search-box"><span aria-hidden="true">⌕</span>
+          <input id="myTaskSearch" type="search" placeholder="Buscar mis tareas…" autocomplete="off">
+        </div>
+        <select id="myTaskFilter" class="btn-ghost btn-sm" style="min-width:160px">
+          <option value="active">Activas (por hacer, en progreso, revisión)</option>
+          <option value="todo">Por hacer</option>
+          <option value="in_progress">En progreso</option>
+          <option value="review">En revisión</option>
+          <option value="done">Completadas</option>
+          <option value="overdue">Vencidas</option>
+        </select>
+      </div>
+      <div id="myTaskList"></div>
+      <div id="myTaskEmpty" class="empty hidden"><p>Sin tareas asignadas.</p></div>
+    </section>
+  </main>
+
+  <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Proyectos"></nav>
+  <button id="fab" class="fab" aria-label="Nuevo proyecto">＋</button>
+</div>
+
+<!-- ============ SHEET: PROYECTO ============ -->
+<div id="projectSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="projectSheetTitle">Nuevo proyecto</h3>
+    <form id="projectForm">
+      <label>Nombre<input id="prjName" required maxlength="120" placeholder="Ej.: Rediseño web, App móvil…"></label>
+      <label>Descripción<textarea id="prjDesc" rows="3" maxlength="2000" placeholder="Alcance, objetivos…"></textarea></label>
+      <div class="row-2">
+        <label>Fecha inicio<input id="prjStart" type="date"></label>
+        <label>Fecha fin<input id="prjEnd" type="date"></label>
+      </div>
+      <label>Color<input id="prjColor" type="color" value="#0f766e"></label>
+      <p class="form-err hidden" id="prjErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="btnDeleteProject" class="btn-danger hidden">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelProject" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary" id="btnSaveProject">Guardar proyecto</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: FASE ============ -->
+<div id="phaseSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Nueva fase</h3>
+    <form id="phaseForm">
+      <label>Nombre<input id="phName" required maxlength="120" placeholder="Ej.: Diseño, Desarrollo, Testing…"></label>
+      <label>Descripción<textarea id="phDesc" rows="2" maxlength="2000"></textarea></label>
+      <div class="row-2">
+        <label>Fecha inicio<input id="phStart" type="date"></label>
+        <label>Fecha fin<input id="phEnd" type="date"></label>
+      </div>
+      <p class="form-err hidden" id="phErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelPhase" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Crear fase</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: TAREA ============ -->
+<div id="taskSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="taskSheetTitle">Nueva tarea</h3>
+    <form id="taskForm">
+      <label>Título<input id="tskTitle" required maxlength="200" placeholder="Ej.: Implementar autenticación"></label>
+      <label>Descripción<textarea id="tskDesc" rows="3" maxlength="5000" placeholder="Detalles, criterios de aceptación…"></textarea></label>
+      <div class="row-2">
+        <label>Fase<select id="tskPhase"><option value="">— Sin fase —</option></select></label>
+        <label>Prioridad<select id="tskPriority"><option value="low">Baja</option><option value="medium" selected>Media</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label>
+      </div>
+      <div class="row-2">
+        <label>Asignado a<select id="tskAssignee"><option value="">— Sin asignar —</option></select></label>
+        <label>Fecha límite<input id="tskDue" type="date"></label>
+      </div>
+      <label>Horas estimadas<input id="tskEstHours" type="number" step="0.5" min="0" placeholder="0"></label>
+      <p class="form-err hidden" id="tskErr"></p>
+      <div class="sheet-actions">
+        <button type="button" id="btnDeleteTask" class="btn-danger hidden">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelTask" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary" id="btnSaveTask">Guardar tarea</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: HITO ============ -->
+<div id="milestoneSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Nuevo hito</h3>
+    <form id="milestoneForm">
+      <label>Nombre<input id="msName" required maxlength="120" placeholder="Ej.: Entrega v1.0, Demo cliente…"></label>
+      <label>Descripción<textarea id="msDesc" rows="2" maxlength="2000"></textarea></label>
+      <label>Fecha límite<input id="msDue" type="date" required></label>
+      <p class="form-err hidden" id="msErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelMilestone" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Crear hito</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: REGISTRO TIEMPO ============ -->
+<div id="timeEntrySheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Registrar horas</h3>
+    <form id="timeEntryForm">
+      <label>Tarea<select id="teTask" required><option value="">Selecciona una tarea</option></select></label>
+      <div class="row-2">
+        <label>Fecha<input id="teDate" type="date" required></label>
+        <label>Horas<input id="teHours" type="number" step="0.25" min="0.25" required placeholder="1.5"></label>
+      </div>
+      <label>Descripción (opcional)<textarea id="teDesc" rows="2" maxlength="1000" placeholder="Qué se hizo…"></textarea></label>
+      <p class="form-err hidden" id="teErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelTimeEntry" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Registrar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: EDITAR PROYECTO ============ -->
+<div id="editProjectSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Editar proyecto</h3>
+    <form id="editProjectForm">
+      <label>Nombre<input id="eprjName" required maxlength="120"></label>
+      <label>Descripción<textarea id="eprjDesc" rows="3" maxlength="2000"></textarea></label>
+      <div class="row-2">
+        <label>Fecha inicio<input id="eprjStart" type="date"></label>
+        <label>Fecha fin<input id="eprjEnd" type="date"></label>
+      </div>
+      <label>Color<input id="eprjColor" type="color"></label>
+      <label>Estado<select id="eprjStatus"><option value="active">Activo</option><option value="on_hold">En pausa</option><option value="completed">Completado</option><option value="cancelled">Cancelado</option></select></label>
+      <p class="form-err hidden" id="eprjErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelEditProject" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar cambios</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: EDITAR FASE ============ -->
+<div id="editPhaseSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Editar fase</h3>
+    <form id="editPhaseForm">
+      <label>Nombre<input id="ephName" required maxlength="120"></label>
+      <label>Descripción<textarea id="ephDesc" rows="2" maxlength="2000"></textarea></label>
+      <div class="row-2">
+        <label>Fecha inicio<input id="ephStart" type="date"></label>
+        <label>Fecha fin<input id="ephEnd" type="date"></label>
+      </div>
+      <label>Estado<select id="ephStatus"><option value="pending">Pendiente</option><option value="in_progress">En progreso</option><option value="completed">Completada</option></select></label>
+      <p class="form-err hidden" id="ephErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelEditPhase" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar cambios</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ SHEET: EDITAR HITO ============ -->
+<div id="editMilestoneSheet" class="sheet-backdrop hidden">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Editar hito</h3>
+    <form id="editMilestoneForm">
+      <label>Nombre<input id="emsName" required maxlength="120"></label>
+      <label>Descripción<textarea id="emsDesc" rows="2" maxlength="2000"></textarea></label>
+      <label>Fecha límite<input id="emsDue" type="date" required></label>
+      <label>Completado<select id="emsCompleted"><option value="">No completado</option><option value="now">Ahora</option></select></label>
+      <p class="form-err hidden" id="emsErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" id="btnCancelEditMilestone" class="btn-ghost">Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar cambios</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ VISOR CONFIRMACIÓN (kit) ============ -->
+<div id="dialogRoot"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="/erp/modules/proyectos/script.js?v=1"></script>
+</body>
+</html>

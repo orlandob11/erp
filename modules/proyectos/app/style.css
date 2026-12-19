@@ -1,0 +1,371 @@
+:root{
+  --bg:#f4f6f5; --card:rgba(255,255,255,.78); --ink:#16201d; --ink-soft:#5b6b66; --line:#e2e8e5;
+  --glass-line:rgba(255,255,255,.65);
+  --specular:inset 0 1px 0 rgba(255,255,255,.55);
+  --brand:#0f766e; --brand-dark:#0b5f59; --brand-soft:#e6f4f1;
+  --amber:#b45309; --amber-bg:#fef3c7; --green:#15803d; --green-bg:#dcfce7;
+  --grey-bg:#eef1f0; --red:#b91c1c; --red-bg:#fee2e2;
+  --radius:16px; --tap:44px;
+  --shadow:0 4px 20px rgba(16,40,36,.08);
+  --nav-h:48px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#161e1c; --card:rgba(22,30,28,.78); --ink:#f4f6f5; --ink-soft:#a8b8b3; --line:#2d3a36;
+    --glass-line:rgba(255,255,255,.12);
+    --specular:inset 0 1px 0 rgba(255,255,255,.06);
+    --brand:#2dd4bf; --brand-dark:#0f766e; --brand-soft:#0f766e33;
+    --amber:#f59e0b; --amber-bg:#78350f; --green:#4ade80; --green-bg:#064e2a;
+    --grey-bg:#1e2a27; --red:#f87171; --red-bg:#450a0a;
+    --shadow:0 4px 20px rgba(0,0,0,.35)
+  }
+}
+/* ===== Proyectos: colores propios ===== */
+:root {
+  --prj-active: #0f766e;
+  --prj-hold: #b45309;
+  --prj-done: #15803d;
+  --prj-cancel: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --prj-active: #2dd4bf;
+    --prj-hold: #f59e0b;
+    --prj-done: #4ade80;
+    --prj-cancel: #f87171;
+  }
+}
+
+/* Garantia global anti-desborde horizontal: ningun elemento puede superar
+   el ancho de su contenedor (y la pagina nunca es mas ancha que la pantalla).
+   min-width:0 permite que los items flex/grid encojan por debajo de su
+   contenido intrinseco (la causa clasica del scroll horizontal). */
+*,*::before,*::after{box-sizing:border-box;min-width:0;max-width:100%}
+html{-webkit-text-size-adjust:100%;max-width:100%;overflow-x:hidden;overflow-x:clip}
+body{margin:0;max-width:100%;overflow-x:hidden;overflow-x:clip;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
+/* Fondo ambiental para que el cristal translucido tenga brillo detras */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(430px 330px at 10% -4%, rgba(45,212,191,.30), transparent 65%),
+    radial-gradient(470px 370px at 96% 106%, rgba(245,158,11,.20), transparent 65%),
+    radial-gradient(390px 310px at 86% 14%, rgba(15,118,110,.17), transparent 65%)}
+img,svg,video,iframe{max-width:100%}
+.hidden{display:none!important}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit}
+h2{font-size:1.25rem;margin:.2rem 0 .6rem}
+h3{margin:.2rem 0 .7rem;font-size:1.05rem}
+h4{margin:1rem 0 .5rem}
+
+/* ---------- botones ---------- */
+.btn-primary{background:linear-gradient(180deg,#16a08f,#0f766e);color:#fff;border:none;border-radius:12px;
+  padding:.7rem 1.1rem;font-weight:600;min-height:var(--tap);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px rgba(15,118,110,.22)}
+.btn-primary:active{background:var(--brand-dark)}
+.btn-primary:disabled{opacity:.5}
+.btn-big{width:100%;padding:.85rem 1.1rem}
+.btn-sm{min-height:40px;padding:.45rem .9rem;font-size:.92rem}
+.btn-ghost{background:var(--card);color:var(--brand-dark);border:1.5px solid var(--line);
+  border-radius:12px;padding:.65rem 1rem;font-weight:600;min-height:var(--tap)}
+.btn-danger{background:var(--red);color:#fff;border:none;border-radius:12px;
+  padding:.65rem 1rem;font-weight:600;min-height:var(--tap)}
+.btn-danger-ghost{background:var(--card);color:var(--red);border:1.5px solid #f3caca;
+  border-radius:12px;padding:.65rem 1rem;font-weight:600;min-height:var(--tap)}
+.icon-btn{background:none;border:none;font-size:1.35rem;color:var(--brand-dark);
+  min-width:var(--tap);min-height:var(--tap);border-radius:50%}
+.icon-btn.light{color:#fff}
+.copy-text{display:block;width:100%;max-width:100%;min-width:0;padding:.72rem .8rem;
+  border:1.5px solid var(--line);border-radius:12px;font-size:.92rem;line-height:1.5;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);background:var(--card)}
+.spacer{flex:1}
+
+/* ---------- auth ---------- */
+.auth-wrap{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:20px}
+.auth-card{background:var(--card);border-radius:24px;box-shadow:var(--shadow);
+  padding:28px 22px;width:100%;max-width:min(420px,100%)}
+.auth-logo{text-align:center}
+.auth-card h1{font-size:1.45rem;text-align:center;margin:.6rem 0 .3rem}
+.auth-sub{color:var(--ink-soft);text-align:center;font-size:.95rem;margin:0 0 1.2rem}
+.auth-note{color:var(--ink-soft);font-size:.85rem;text-align:center;margin-top:.8rem}
+
+/* ---------- formularios ---------- */
+label{display:block;font-size:.9rem;font-weight:600;color:var(--ink-soft);margin:0 0 .85rem;min-width:0}
+label input,label select,label textarea{display:block;width:100%;max-width:100%;min-width:0;margin-top:.35rem;
+  padding:.72rem .8rem;border:1.5px solid var(--line);border-radius:12px;background:var(--card);
+  color:var(--ink);font-size:1rem;font-weight:400;min-height:var(--tap)}
+/* Los inputs de fecha traen un ancho intrinseco en varios navegadores
+   (iOS/Android) que ignora el width:100% y desborda el padding del modal:
+   forzar que encogan y respeten el ancho disponible. */
+input[type="date"]{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+input[type="date"]::-webkit-date-and-time-value{min-width:0}
+.sheet form{min-width:0;max-width:100%}
+label textarea{resize:vertical}
+label input:focus,label select:focus,label textarea:focus{outline:2px solid var(--brand);outline-offset:1px;border-color:var(--brand)}
+.form-err{background:var(--red-bg);color:var(--red);border-radius:10px;padding:.6rem .8rem;
+  font-size:.9rem;font-weight:600;margin:0 0 .8rem;overflow-wrap:anywhere}
+
+/* ---------- topbar / layout ---------- */
+.topbar{display:flex;align-items:center;gap:8px;padding:.6rem .8rem;margin:10px 10px 0;
+  background:rgba(255,255,255,.55);border:1px solid var(--glass-line);border-radius:16px;
+  -webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);
+  box-shadow:0 8px 24px rgba(16,40,36,.12),inset 0 1px 0 rgba(255,255,255,.5)}
+.topbar .brand{display:none;align-items:center;gap:8px;font-weight:800;font-size:1.1rem;color:var(--brand-dark);text-decoration:none}
+.topbar .brand svg{flex:none}
+@media (prefers-color-scheme: dark){
+  .topbar{background:rgba(22,30,28,.55);border-color:var(--glass-line)}
+  .topbar .brand{color:#2dd4bf}
+}
+.mod-title-text{font-weight:800;font-size:1.08rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-btn{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.62);border:1px solid var(--glass-line);border-radius:99px;color:var(--brand-dark);text-decoration:none;font-weight:700;font-size:.92rem;min-height:40px;padding:.45rem .85rem .45rem .7rem;flex:none;box-shadow:var(--specular),var(--shadow);-webkit-backdrop-filter:blur(12px) saturate(1.5);backdrop-filter:blur(12px) saturate(1.5)}
+.home-btn:active{transform:scale(.96)}
+.home-btn svg{flex:none}
+@media (prefers-color-scheme: dark){
+  .home-btn{background:rgba(22,30,28,.62);color:#2dd4bf}
+}
+.only-desktop{display:none!important}
+
+@media (min-width: 900px){
+  .topbar{margin:12px 12px 0}
+  .topbar .brand{display:flex}
+  #btnRefresh{margin-left:0}
+  .wrap{margin-left:auto;max-width:940px;padding:24px 32px 48px}
+  .only-desktop{display:flex!important}
+}
+
+/* ---------- segmentado / tabs ---------- */
+.seg{display:flex;gap:5px;background:rgba(255,255,255,.5);border:1px solid var(--glass-line);border-radius:16px;padding:5px;margin-bottom:14px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.seg button{flex:1;background:none;border:none;border-radius:11px;min-height:40px;font-weight:700;font-size:.92rem;color:var(--ink-soft);padding:.4rem .3rem}
+.seg button.active{background:var(--brand);color:#fff;box-shadow:0 3px 10px rgba(15,118,110,.25)}
+@media (prefers-color-scheme: dark){
+  .seg{background:rgba(22,30,28,.55)}
+  .seg button.active{background:var(--brand)}
+}
+
+/* tab-bar dinámico dentro del módulo (mismos estilos que la bottom-nav original) */
+.module-tabbar{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px)+10px);z-index:30;padding:5px;background:rgba(255,255,255,.55);border:1px solid var(--glass-line);border-radius:28px;-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);box-shadow:0 12px 32px rgba(16,40,36,.18),inset 0 1px 0 rgba(255,255,255,.5);display:flex}
+.module-tabbar .nav-btn{flex:1}
+@media (min-width:900px){.module-tabbar{display:none!important}}
+@media (max-width:899px){.seg{display:none}}
+
+/* ============ Project cards ============ */
+.project-card{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:10px;align-items:flex-start;width:100%;text-align:left}
+.project-card:active{border-color:var(--brand)}
+.project-color{flex:none;width:12px;border-radius:8px;min-height:70px}
+.project-main{flex:1;min-width:0}
+.project-name{font-weight:800;font-size:1.05rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.project-meta{color:var(--ink-soft);font-size:.83rem;margin-top:3px;overflow-wrap:anywhere}
+.project-dates{font-size:.8rem;color:var(--ink-soft);margin-top:2px}
+.project-progress{display:flex;align-items:center;gap:8px;margin-top:8px}
+.progress-bar{flex:1;height:6px;background:var(--grey-bg);border-radius:99px;overflow:hidden}
+.progress-bar span{display:block;height:100%;background:var(--brand);border-radius:99px}
+.project-status{flex:none;font-size:.7rem;font-weight:700;border-radius:99px;padding:2px 8px;white-space:nowrap}
+.status-active{background:var(--brand-soft);color:var(--brand)}
+.status-on_hold{background:var(--amber-bg);color:var(--amber)}
+.status-completed{background:var(--green-bg);color:var(--green)}
+.status-cancelled{background:var(--red-bg);color:var(--red)}
+.project-actions{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.project-actions .btn-primary,.project-actions .btn-ghost{flex:1;min-width:min(120px,100%)}
+
+/* ============ Project header (detalle) ============ */
+.project-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.project-header-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+.project-color-dot{width:16px;height:16px;border-radius:50%;flex:none;box-shadow:var(--specular),var(--shadow)}
+.project-header-main h2{font-size:1.2rem;font-weight:800;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.project-meta{color:var(--ink-soft);font-size:.88rem;overflow-wrap:anywhere}
+.project-header-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ============ Kanban Board ============ */
+.kanban-board{display:flex;gap:12px;overflow-x:auto;padding-bottom:12px;min-height:400px}
+.kanban-column{flex:0 0 300px;min-width:280px;max-height:calc(100vh-280px);background:var(--grey-bg);border-radius:16px;padding:10px;display:flex;flex-direction:column;overflow-y:auto}
+.kanban-column-header{display:flex;align-items:center;justify-content:space-between;padding:8px 4px;margin-bottom:8px}
+.kanban-column-title{font-weight:800;font-size:.9rem;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.02em}
+.kanban-column-count{background:var(--card);border:1px solid var(--line);border-radius:99px;padding:2px 8px;font-size:.75rem;font-weight:700;color:var(--ink)}
+.kanban-tasks{flex:1;min-height:100px}
+.kanban-task{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;cursor:grab;transition:box-shadow .15s,transform .15s}
+.kanban-task:hover{box-shadow:var(--shadow)}
+.kanban-task.dragging{opacity:.5;transform:rotate(2deg);box-shadow:0 12px 24px rgba(16,40,36,.2)}
+.kanban-task-title{font-weight:700;font-size:.95rem;margin-bottom:4px;overflow-wrap:anywhere}
+.kanban-task-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:.75rem;color:var(--ink-soft)}
+.kanban-task-priority{font-weight:700;padding:1px 6px;border-radius:4px}
+.priority-low{background:var(--grey-bg);color:var(--ink-soft)}
+.priority-medium{background:var(--brand-soft);color:var(--brand)}
+.priority-high{background:var(--amber-bg);color:var(--amber)}
+.priority-urgent{background:var(--red-bg);color:var(--red)}
+.kanban-task-assignee{background:var(--card);border:1px solid var(--line);padding:1px 6px;border-radius:99px}
+.kanban-add-task{background:var(--card);border:1.5px dashed var(--line);border-radius:12px;padding:10px;text-align:center;color:var(--ink-soft);font-weight:600;cursor:pointer}
+.kanban-add-task:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
+
+/* ============ Task List ============ */
+.task-item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px;align-items:flex-start;width:100%;text-align:left}
+.task-item:active{border-color:var(--brand)}
+.task-main{flex:1;min-width:0}
+.task-title{font-weight:700;font-size:1rem;overflow-wrap:anywhere;margin-bottom:4px}
+.task-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:.8rem;color:var(--ink-soft)}
+.task-phase{background:var(--grey-bg);padding:1px 8px;border-radius:99px;font-size:.75rem}
+.task-priority{font-weight:700;padding:1px 6px;border-radius:4px}
+.task-due{display:flex;align-items:center;gap:4px}
+.task-due.overdue{color:var(--red);font-weight:700}
+.task-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none;max-width:40%}
+.task-assignee{font-size:.8rem;color:var(--ink-soft);text-align:right}
+.task-hours{font-size:.85rem;font-weight:600;color:var(--brand-dark)}
+
+/* ============ Milestones ============ */
+.milestone-item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:10px;align-items:flex-start}
+.milestone-item.completed{opacity:.7}
+.milestone-item.completed .milestone-name{text-decoration:line-through;color:var(--ink-soft)}
+.milestone-dot{flex:none;width:14px;height:14px;border-radius:50%;margin-top:4px;box-shadow:var(--specular),var(--shadow);border:2px solid var(--card)}
+.milestone-main{flex:1;min-width:0}
+.milestone-name{font-weight:800;font-size:1rem;overflow-wrap:anywhere}
+.milestone-desc{color:var(--ink-soft);font-size:.85rem;margin-top:3px;overflow-wrap:anywhere}
+.milestone-date{font-size:.85rem;font-weight:600;color:var(--brand-dark);white-space:nowrap}
+.milestone-date.overdue{color:var(--red)}
+.milestone-actions{display:flex;gap:6px;margin-top:8px}
+
+/* ============ Time Entries ============ */
+.time-entry-item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px;align-items:center}
+.time-entry-main{flex:1;min-width:0}
+.time-entry-task{font-weight:700;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.time-entry-meta{display:flex;gap:12px;font-size:.8rem;color:var(--ink-soft);margin-top:3px}
+.time-entry-hours{background:var(--brand-soft);color:var(--brand);font-weight:800;padding:4px 10px;border-radius:99px;font-size:.9rem}
+.time-entry-date{white-space:nowrap}
+.time-entry-desc{color:var(--ink-soft);font-size:.85rem;overflow-wrap:anywhere}
+
+/* ============ My Tasks View ============ */
+.my-task-item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px;align-items:flex-start}
+.my-task-main{flex:1;min-width:0}
+.my-task-title{font-weight:700;font-size:1rem;overflow-wrap:anywhere}
+.my-task-project{color:var(--brand-dark);font-weight:600;font-size:.85rem;margin-top:2px}
+.my-task-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:.75rem;color:var(--ink-soft);margin-top:4px}
+.my-task-due{display:flex;align-items:center;gap:4px}
+.my-task-due.overdue{color:var(--red);font-weight:700}
+
+/* ============ Sheets específicos ============ */
+.sheet form{min-width:0;max-width:100%}
+.sheet label{margin-bottom:1rem}
+.sheet .row-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@media (max-width:560px){.sheet .row-2{grid-template-columns:minmax(0,1fr)}}
+
+/* ============ Drag & Drop ============ */
+.kanban-column.drag-over{background:var(--brand-soft);border:2px dashed var(--brand)}
+.kanban-task.drag-over{border-color:var(--brand);box-shadow:0 0 0 2px var(--brand)}
+
+/* ============ Animaciones ============ */
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+.project-card,.task-item,.milestone-item,.time-entry-item,.my-task-item,.kanban-task{animation:fadeIn .2s ease-out}
+
+/* ============ Skeleton ============ */
+.skel-project{height:110px;border-radius:var(--radius);margin-bottom:10px}
+.skel-task{height:80px;border-radius:var(--radius);margin-bottom:8px}
+
+/* ============ Responsive Kanban ============ */
+@media (max-width:640px){
+  .kanban-board{flex-direction:column}
+  .kanban-column{flex:none;width:100%;min-width:0;max-height:400px}
+}
+
+/* ============ loading bar / page loader ============ */
+.loading-bar{position:fixed;top:0;left:0;right:0;height:3px;background:var(--brand);z-index:100;transform-origin:left;transform:scaleX(0);transition:transform .15s}
+.loading-bar:not(.hidden){transform:scaleX(1)}
+.loading-bar span{display:block;height:100%;background:linear-gradient(90deg,var(--brand),var(--amber));border-radius:0 2px 2px 0}
+.page-loader{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,.9);z-index:99;gap:10px}
+.page-loader.hidden{display:none}
+@media (prefers-color-scheme: dark){.page-loader{background:rgba(22,30,28,.95)}}
+.spinner{width:36px;height:36px;border:3px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ============ badges ============ */
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:99px;font-size:.7rem;font-weight:700;white-space:nowrap}
+.badge-todo{background:var(--grey-bg);color:var(--ink-soft)}
+.badge-in_progress{background:var(--brand-soft);color:var(--brand)}
+.badge-review{background:var(--amber-bg);color:var(--amber)}
+.badge-done{background:var(--green-bg);color:var(--green)}
+.badge-cancelled{background:var(--red-bg);color:var(--red)}
+
+/* ============ search box ============ */
+.search-row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.search-box{flex:1;min-width:200px;position:relative}
+.search-box span{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-soft);font-size:1.1rem;pointer-events:none}
+.search-box input{width:100%;padding:.6rem 1rem .6rem 38px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font-size:.95rem;min-height:44px}
+.search-box input:focus{outline:2px solid var(--brand);outline-offset:1px;border-color:var(--brand)}
+
+/* ============ summary cards ============ */
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.summary-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.summary-card .label{font-size:.75rem;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.02em}
+.summary-card .value{font-size:1.5rem;font-weight:800;color:var(--ink);margin-top:2px}
+
+/* ============ empty state ============ */
+.empty{text-align:center;padding:40px 20px;color:var(--ink-soft)}
+.empty p{margin:.5rem 0}
+
+/* ============ dialogs / toasts ============ */
+.dialog-backdrop{position:fixed;inset:0;background:rgba(16,40,36,.45);display:flex;align-items:flex-end;justify-content:center;padding:20px;z-index:100;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.dialog{background:var(--card);border:1px solid var(--line);border-radius:24px 24px 0 0;width:100%;max-width:100%;max-height:85vh;overflow-y:auto;box-shadow:0 -4px 32px rgba(16,40,36,.2);animation:slideUp .25s ease-out}
+@keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.dialog h3{font-size:1.1rem;margin:0;padding:16px 20px;border-bottom:1px solid var(--line)}
+.dialog .dialog-msg{padding:16px 20px;color:var(--ink-soft);font-size:.95rem}
+.dialog .dialog-actions{display:flex;gap:8px;padding:16px 20px;border-top:1px solid var(--line);justify-content:flex-end}
+.dialog .dialog-actions .btn-ghost,.dialog .dialog-actions .btn-primary,.dialog .dialog-actions .btn-danger{flex:none;min-width:100px}
+
+.sheet-backdrop{position:fixed;inset:0;background:rgba(16,40,36,.45);display:flex;align-items:flex-end;justify-content:center;padding:20px;z-index:100;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.sheet{background:var(--card);border:1px solid var(--line);border-radius:24px 24px 0 0;width:100%;max-width:100%;max-height:85vh;overflow-y:auto;box-shadow:0 -4px 32px rgba(16,40,36,.2);animation:slideUp .25s ease-out}
+.sheet.dragging{animation:none;box-shadow:0 -8px 40px rgba(16,40,36,.3)}
+.sheet-sm{max-width:min(360px,100%)}
+.sheet-grip{width:40px;height:4px;background:var(--line);border-radius:2px;margin:10px auto 6px}
+.sheet-close{position:absolute;top:12px;right:12px;width:36px;height:36px;border:none;background:var(--grey-bg);border-radius:50%;color:var(--ink-soft);display:flex;align-items:center;justify-content:center}
+.sheet-close:hover{background:var(--line);color:var(--ink)}
+.sheet form{padding:0 20px 20px}
+.sheet h3{font-size:1.1rem;margin:16px 0 8px;padding-right:40px}
+.sheet-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.sheet-actions .btn-ghost,.sheet-actions .btn-primary,.sheet-actions .btn-danger{flex:none;min-width:100px}
+.sheet .form-err{background:var(--red-bg);color:var(--red);border-radius:10px;padding:.6rem .8rem;font-size:.9rem;font-weight:600;margin:0 0 .8rem;overflow-wrap:anywhere}
+
+.toast{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px)+100px);left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.7rem 1rem;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow);z-index:200;animation:slideUp .2s ease-out}
+.toast.hidden{display:none}
+.toast.err{background:var(--red-bg);border-color:var(--red);color:var(--red)}
+.toast-undo{background:none;border:none;color:var(--brand);font-weight:700;padding:0}
+
+/* ============ avatar ============ */
+.avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--brand),var(--amber));color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.9rem;border:none;cursor:pointer;box-shadow:var(--shadow)}
+.avatar:hover{transform:scale(1.05)}
+
+/* ============ FAB ============ */
+.fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom,0px)+80px);width:56px;height:56px;border-radius:50%;background:linear-gradient(180deg,#16a08f,#0f766e);color:#fff;border:none;font-size:1.5rem;box-shadow:0 8px 24px rgba(15,118,110,.35);z-index:50;display:flex;align-items:center;justify-content:center}
+.fab.report{bottom:calc(env(safe-area-inset-bottom,0px)+16px);right:16px}
+.fab:active{transform:scale(.95)}
+
+/* ============ back button ============ */
+.back-btn{display:inline-flex;align-items:center;gap:6px;background:none;border:none;color:var(--brand-dark);font-weight:700;font-size:.95rem;padding:.4rem 0;margin-bottom:12px}
+.back-btn svg{flex:none}
+
+/* ============ section head ============ */
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.section-head h2{font-size:1.15rem;font-weight:800;margin:0}
+
+/* ============ wrap / main ============ */
+.wrap{padding:16px;max-width:100%}
+.mainView{display:flex;flex-direction:column;min-height:100vh}
+
+/* ============ avatar in topbar ============ */
+#btnAvatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--brand),var(--amber));color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.9rem;border:none;cursor:pointer;box-shadow:var(--shadow);text-decoration:none}
+
+/* ============ loading skeleton base ============ */
+.skel{background:linear-gradient(90deg,var(--grey-bg) 25%,var(--line) 50%,var(--grey-bg) 75%);background-size:200% 100%;animation:shimmer 1.5s infinite;border-radius:var(--radius)}
+@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.skel-summary{height:80px;margin-bottom:10px}
+.skel-card{height:140px;margin-bottom:10px}
+
+/* ============ Dark mode adjustments for module-specific ============ */
+@media (prefers-color-scheme: dark){
+  .kanban-column{background:var(--grey-bg)}
+  .kanban-task{background:var(--card)}
+  .milestone-item.completed .milestone-name{color:var(--ink-soft)}
+  .sheet-close:hover{background:var(--line)}
+  .home-btn{background:rgba(22,30,28,.62);color:#2dd4bf}
+  .seg{background:rgba(22,30,28,.55)}
+  .seg button.active{background:var(--brand)}
+  .module-tabbar{background:rgba(22,30,28,.55)}
+  .topbar{background:rgba(22,30,28,.55);border-color:var(--glass-line)}
+}
