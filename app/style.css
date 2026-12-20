@@ -92,15 +92,7 @@ label input:focus,label select:focus,label textarea:focus{outline:2px solid var(
 .inline-form input{flex:1 1 0;padding:.65rem .8rem;border:1.5px solid var(--line);border-radius:12px;min-height:var(--tap);width:100%}
 
 /* ---------- layout ---------- */
-.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:6px;
-  background:rgba(255,255,255,.55);border-bottom:1px solid var(--glass-line);
-  -webkit-backdrop-filter:blur(16px) saturate(1.5);backdrop-filter:blur(16px) saturate(1.5);
-  padding:calc(env(safe-area-inset-top,0px) + 6px) 14px 6px}
-.brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.12rem;flex:1;min-width:0}
-.brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.avatar{width:40px;height:40px;border-radius:50%;background:rgba(15,118,110,.88);color:#fff;
-  border:1px solid rgba(255,255,255,.35);font-weight:700;font-size:1rem;
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+
 .wrap{width:100%;max-width:620px;margin:0 auto;padding:16px 14px calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 56px);min-width:0}
 @media(min-width:760px){.wrap{max-width:720px;padding-top:24px}}
 
@@ -120,7 +112,7 @@ label input:focus,label select:focus,label textarea:focus{outline:2px solid var(
 .nav-ico{font-size:1.2rem;line-height:1}
 .nav-badge{position:absolute;top:5px;left:calc(50% + 6px);background:var(--amber);color:#fff;
   font-size:.68rem;font-weight:700;border-radius:99px;padding:1px 6px}
-.fab{position:fixed;right:18px;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 28px);z-index:31;
+.fab{position:fixed;right:18px;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 15px);z-index:31;
   width:58px;height:58px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
   background:rgba(15,118,110,.85);color:#fff;font-size:1.7rem;
   -webkit-backdrop-filter:blur(10px) saturate(1.4);backdrop-filter:blur(10px) saturate(1.4);
@@ -372,9 +364,9 @@ button.sum-card{cursor:pointer}
   .sb-user{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .bottom-nav{display:none}
   .fab{display:none}
-  .topbar{top:12px;margin:12px 12px 0 264px;border-radius:18px}
-  .topbar .brand{display:none}
-  #btnRefresh{margin-left:auto}
+  
+  
+  
   .wrap{margin-left:264px;margin-right:auto;max-width:940px;padding:24px 32px 48px}
 }
 /* Alternancia lista/columnas de gastos (solo escritorio) */
@@ -400,7 +392,7 @@ button.sum-card{cursor:pointer}
     radial-gradient(430px 330px at 10% -4%, rgba(45,212,191,.20), transparent 65%),
     radial-gradient(470px 370px at 96% 106%, rgba(245,158,11,.13), transparent 65%),
     radial-gradient(390px 310px at 86% 14%, rgba(15,118,110,.18), transparent 65%)}
-  .topbar{background:rgba(16,22,20,.55)}
+  
   .bottom-nav{background:rgba(22,30,28,.55)}
   .nav-btn.active{background:rgba(255,255,255,.14)}
   .sheet{background:#1a2220}
@@ -430,22 +422,14 @@ button.sum-card{cursor:pointer}
    vuelve con el boton superior izquierdo. Al agregar un modulo solo se
    suma un icono a la rejilla (#appGrid, ver MODULES en script.js). */
 .sidebar,.bottom-nav{display:none!important}
-.topbar .brand{flex:none}
-.mod-title-text{font-weight:800;font-size:1.08rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.home-btn{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.62);
-  border:1px solid var(--glass-line);border-radius:99px;color:var(--brand-dark);
-  font-weight:700;font-size:.92rem;min-height:40px;padding:.45rem .85rem .45rem .7rem;flex:none;
-  box-shadow:var(--specular),var(--shadow);
-  -webkit-backdrop-filter:blur(12px) saturate(1.5);backdrop-filter:blur(12px) saturate(1.5)}
-.home-btn:active{transform:scale(.96)}
-.home-btn svg{flex:none}
+
 .wrap{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 36px)}
-.fab{bottom:calc(env(safe-area-inset-bottom,0px) + 18px)}
+.fab{bottom:calc(env(safe-area-inset-bottom,0px) + 5px)}
 .only-desktop{display:none!important}
 @media(min-width:900px){
-  .topbar{margin:12px 12px 0}
-  .topbar .brand{display:flex}
-  #btnRefresh{margin-left:0}
+  
+  
+  
   .wrap{margin-left:auto;max-width:1120px;padding:24px 32px 48px}
   .only-desktop{display:flex!important}
 }
@@ -482,7 +466,7 @@ button.sum-card{cursor:pointer}
 .app-name{font-size:.84rem;font-weight:700;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app-sub{font-size:.68rem;color:var(--ink-soft);line-height:1.25;overflow-wrap:anywhere}
 @media(prefers-color-scheme:dark){
-  .home-btn{background:rgba(22,30,28,.62);color:#2dd4bf}
+  
   .app-badge{border-color:#101614}
 }
 @media(prefers-reduced-motion:reduce){.app-icon{transition:none}}
@@ -516,7 +500,7 @@ button.sum-card{cursor:pointer}
 @media(prefers-reduced-motion:reduce){.dialog-backdrop,.dialog{animation:none}}
 @media(prefers-color-scheme:dark){.dialog{background:rgba(26,34,32,.94)}}
 /* boton flotante del chat IA (sheet global) */
-.ai-fab{position:fixed;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);z-index:34;
+.ai-fab{position:fixed;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 5px);z-index:34;
   width:54px;height:54px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
   background:linear-gradient(145deg,#c084fc,#0f766e);color:#fff;font-size:1.4rem;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 24px rgba(16,40,36,.3);
@@ -589,7 +573,6 @@ button.sum-card{cursor:pointer}
 @media(prefers-reduced-motion:reduce){.shortcut-menu{animation:none}}
 @media(prefers-color-scheme:dark){.shortcut-menu{background:rgba(26,34,32,.88)}}
 
-
 /* markdown en mensajes del asistente + indicador de escritura */
 .chat-msg p{margin:0 0 .5em}
 .chat-msg p:last-child{margin-bottom:0}
@@ -639,7 +622,6 @@ button .ico{vertical-align:-.2em}
 .sheet-close:active{transform:scale(.94)}
 @media(prefers-reduced-motion:reduce){.sheet{transition:none}}
 
-
 /* chat: el input siempre abajo, tambien expandido a pantalla completa */
 .sheet.chat-sheet{display:flex;flex-direction:column;overflow:hidden}
 .sheet.chat-sheet .chat-messages{flex:1 1 auto;min-height:90px;max-height:46dvh;overflow-y:auto}
@@ -647,12 +629,10 @@ button .ico{vertical-align:-.2em}
 .sheet.chat-sheet .chat-form{position:sticky;bottom:0;z-index:5;background:inherit;margin-top:8px;
   padding:10px 0 calc(env(safe-area-inset-bottom,0px) + 4px)}
 
-
 /* expandido a altura completa real + input del chat al borde inferior */
 .sheet.expanded{height:100dvh;max-height:100dvh;border-radius:0}
 .sheet.chat-sheet{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 8px)}
 .sheet.chat-sheet .chat-form{padding-bottom:0}
-
 
 /* topbar del chat + historial */
 .chat-topbar{display:flex;align-items:center;gap:10px;padding:8px 2px 12px;border-bottom:1px solid var(--line);margin-bottom:10px;touch-action:none;cursor:grab}

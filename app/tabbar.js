@@ -1,0 +1,142 @@
+/* Tab-bar inferior compartida de modulos ERP (ver tabbar.css).
+   El core renderiza los botones; cada modulo declara su contenido:
+     ERP.setModuleTabs([{id,label,icon,...extra}], activeId, onSelect)
+   - onSelect(tab) es opcional: si el modulo ya maneja sus clicks
+     (initModuleTabs propio), no se pasa y el core solo renderiza.
+   - ERP.setActiveModuleTab(id) re-renderiza marcando otro tab activo.
+   Los iconos salen de window.icon del modulo (kit de cada pagina).
+   Un solo listener delegado de click para todas las paginas.
+
+   Efecto lens (estilo iOS): una pastilla de cristal (.tab-lens) marca el tab
+   activo; al arrastrar sobre la barra la lupa sigue el puntero, magnifica el
+   icono del tab mas cercano y al soltar hace snap con spring sobre ese tab,
+   disparando su click sintetico (mismo flujo que un tap: listeners del
+   modulo + onSelect). Sin arrastre, el comportamiento es el click normal. */
+(function () {
+  "use strict";
+  var state = { items: [], active: null, onSelect: null };
+  var lens = null;
+  var drag = null; /* {pointerId, startX, captured, downId} */
+  var ignoreClick = null; /* {id, until} click nativo tras un arrastre (red de seguridad) */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function barEl() { return document.getElementById("moduleTabbar"); }
+  function ensureLens(bar) {
+    if (!lens) {
+      lens = document.createElement("span");
+      lens.className = "tab-lens";
+      lens.setAttribute("aria-hidden", "true");
+    }
+    if (lens.parentNode !== bar) bar.insertBefore(lens, bar.firstChild);
+    bar.classList.add("has-lens");
+  }
+  function placeLens(animate) {
+    var bar = barEl();
+    if (!bar || !lens || lens.parentNode !== bar) return;
+    var btn = bar.querySelector(".nav-btn.active") || bar.querySelector(".nav-btn");
+    if (!btn) { lens.style.width = "0px"; return; }
+    if (!animate) lens.style.transition = "none";
+    lens.style.width = btn.offsetWidth + "px";
+    lens.style.transform = "translateX(" + btn.offsetLeft + "px)";
+    if (!animate) { void lens.offsetWidth; lens.style.transition = ""; }
+  }
+  function render() {
+    var bar = barEl();
+    if (!bar) return;
+    bar.classList.toggle("hidden", !state.items.length);
+    var iconFn = window.icon;
+    bar.innerHTML = state.items.map(function (t) {
+      return '<button type="button" class="nav-btn' + (t.id === state.active ? " active" : "") + '" data-mtab="' + esc(t.id) + '">' +
+        '<span class="nav-ico">' + (iconFn ? iconFn(t.icon) : "") + "</span><span>" + esc(t.label) + "</span></button>";
+    }).join("");
+    if (state.items.length) { ensureLens(bar); placeLens(true); }
+  }
+  function tabBtnAt(bar, clientX) {
+    var btns = bar.querySelectorAll(".nav-btn");
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < btns.length; i++) {
+      var r = btns[i].getBoundingClientRect();
+      var c = r.left + r.width / 2;
+      var d = Math.abs(clientX - c);
+      if (d < bestD) { bestD = d; best = btns[i]; }
+    }
+    return best;
+  }
+  function markNear(bar, btn) {
+    var btns = bar.querySelectorAll(".nav-btn");
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("lens-near", btns[i] === btn);
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-mtab]") : null;
+    if (!b) return;
+    if (ignoreClick && b.dataset.mtab === ignoreClick.id && Date.now() < ignoreClick.until) { ignoreClick = null; return; }
+    var t = null;
+    for (var i = 0; i < state.items.length; i++) if (state.items[i].id === b.dataset.mtab) { t = state.items[i]; break; }
+    if (!t) return;
+    state.active = t.id;
+    render();
+    if (state.onSelect) state.onSelect(t);
+  });
+  document.addEventListener("pointerdown", function (e) {
+    var bar = barEl();
+    if (!bar || !state.items.length) return;
+    var b = e.target.closest ? e.target.closest("[data-mtab]") : null;
+    if (!b || !bar.contains(b)) return;
+    drag = { pointerId: e.pointerId, startX: e.clientX, captured: false, downId: b.dataset.mtab };
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    var bar = barEl();
+    if (!bar || !lens) return;
+    if (!drag.captured && Math.abs(e.clientX - drag.startX) < 7) return;
+    if (!drag.captured) {
+      drag.captured = true;
+      try { bar.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+      bar.classList.add("dragging");
+    }
+    var btn = tabBtnAt(bar, e.clientX);
+    if (!btn) return;
+    var br = bar.getBoundingClientRect();
+    var x = e.clientX - br.left;
+    lens.style.width = btn.offsetWidth + "px";
+    lens.style.transform = "translateX(" + Math.max(0, Math.min(x - btn.offsetWidth / 2, br.width - btn.offsetWidth)) + "px)";
+    markNear(bar, btn);
+  });
+  function endDrag(e, commit) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    var wasDrag = drag.captured;
+    var bar = barEl();
+    drag = null;
+    if (!bar) return;
+    bar.classList.remove("dragging");
+    var btn = commit ? tabBtnAt(bar, e.clientX) : null;
+    markNear(bar, null);
+    if (!wasDrag) return;
+    if (btn) {
+      /* Snap con spring (transicion CSS por defecto) y click sintetico del tab destino:
+         reutiliza el flujo normal (listener del modulo + onSelect de este core). */
+      lens.style.width = btn.offsetWidth + "px";
+      lens.style.transform = "translateX(" + btn.offsetLeft + "px)";
+      btn.click();
+      /* El click nativo posterior al pointerup (si el navegador lo retargetiza al boton) no debe duplicar la seleccion. */
+      ignoreClick = { id: btn.dataset.mtab, until: Date.now() + 400 };
+    } else {
+      placeLens(true);
+    }
+  }
+  document.addEventListener("pointerup", function (e) { endDrag(e, true); });
+  document.addEventListener("pointercancel", function (e) { endDrag(e, false); });
+  window.addEventListener("resize", function () { placeLens(false); });
+  window.ERP = window.ERP || {};
+  window.ERP.setModuleTabs = function (items, activeId, onSelect) {
+    state.items = items || [];
+    state.active = activeId || (state.items[0] && state.items[0].id) || null;
+    if (onSelect !== undefined) state.onSelect = onSelect;
+    render();
+  };
+  window.ERP.setActiveModuleTab = function (id) { state.active = id; render(); };
+  window.ERP.renderModuleTabbar = render;
+})();

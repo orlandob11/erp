@@ -1,12 +1,13 @@
 "use strict";
 /* Módulo Proyectos (independiente): página propia en /modules/proyectos/,
    API en /api/modules/proyectos/*. Estilo visual heredado del kit ERP. */
-const $ = (s, r) => (r || document).querySelector(s);
-const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
 let me = null, currency = "RD$", company = "";
 let currentView = "projects";
-let projectsCache = [], currentProject = null, currentProjectPhases = [], currentProjectTasks = [];
+let currentDetailTab = "kanban";
+let projectsCache = [], currentProject = null, currentProjectPhases = [], currentProjectTasks = [], currentProjectMilestones = [];
+let myTasksCache = [];
+let usersCache = {}; // id -> nombre (best-effort: /api/users es solo-admin)
 let projectFilter = "active", projectSearch = "";
 let taskFilterStatus = "", taskSearch = "";
 let myTaskFilter = "active", myTaskSearch = "";
@@ -21,156 +22,41 @@ const TASK_STATUS_LABEL = { todo: "Por hacer", in_progress: "En progreso", revie
 const PRIORITY_LABEL = { low: "Baja", medium: "Media", high: "Alta", urgent: "Urgente" };
 const PRIORITY_CLASS = { low: "priority-low", medium: "priority-medium", high: "priority-high", urgent: "priority-urgent" };
 
-const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function fmtC(cents) { return currency + " " + (Number(cents || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function fmtN(n) { return (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-function todayISO() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
-function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso); }
+function assigneeLabel(id) {
+  if (!id) return "";
+  if (me && id === me.id) return (me.name || me.username || "Yo") + " (yo)";
+  return usersCache[id] || "Usuario";
+}
+function assigneeInitials(id) {
+  const label = assigneeLabel(id).replace(/\s*\(yo\)\s*$/, "");
+  return label.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?";
+}
+async function loadUsersMap() {
+  try {
+    const d = await api("/erp/api/users", { quiet: true });
+    (d.users || []).forEach(u => { usersCache[u.id] = u.name || u.username || ""; });
+  } catch (e) { /* no-admin: sin nombres de otros usuarios */ }
+}
 function daysAgo(iso) { if (!iso) return 0; return Math.max(0, Math.floor((Date.now() - new Date(String(iso).slice(0, 10) + "T12:00:00").getTime()) / 86400000)); }
 function isOverdue(iso) { if (!iso) return false; return String(iso).slice(0, 10) < todayISO(); }
 
 /* ---------- Carga / API ---------- */
-let _apiInFlight = 0, _loaderTimer = null;
-function loadingStart(quiet) { if (quiet) return; _apiInFlight++; const bar = $("#loadingBar"); if (bar) bar.classList.remove("hidden"); clearTimeout(_loaderTimer); _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 350); }
-function loadingEnd(quiet) { if (quiet) return; _apiInFlight = Math.max(0, _apiInFlight - 1); if (_apiInFlight > 0) return; clearTimeout(_loaderTimer); const bar = $("#loadingBar"); if (bar) bar.classList.add("hidden"); const p = $("#pageLoader"); if (p) p.classList.add("hidden"); }
 
-async function api(path, opts) {
-  opts = opts || {};
-  loadingStart(opts.quiet);
-  try {
-    const res = await fetch(path, {
-      method: opts.method || "GET",
-      headers: Object.assign({ "X-ERP-Request": "1" }, opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      credentials: "same-origin",
-    });
-    let data = null;
-    try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
-    if (!res.ok) {
-      const err = new Error((data && data.error) || ("Error " + res.status));
-      err.status = res.status; err.data = data;
-      if (res.status === 401 && me && path !== "/erp/api/me") location.href = "/erp/";
-      throw err;
-    }
-    return data;
-  } finally {
-    loadingEnd(opts.quiet);
-  }
-}
 
 /* ---------- Toast / Dialog / Undo (kit) ---------- */
-const ICONS = {
-  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
-  "folder-plus": '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 10v6M9 13h6"/>',
-  "folder-open": '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M6 19h12"/>',
-  checklist: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
-  "check-square": '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
-  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
-  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
-  flag: '<path d="M13.5 22H18a2 2 0 0 0 2-2V4"/><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4"/><path d="M6 14h12"/>',
-  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
-  edit: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  arrowLeft: '<path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/>',
-  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/>',
-};
-function icon(name) { return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>"; }
 
-function toast(msg, optsOrErr, onAction) {
-  const isErr = optsOrErr === true;
-  const opts = (optsOrErr && typeof optsOrErr === "object") ? optsOrErr : {};
-  const action = opts.onAction || onAction || null;
-  const t = $("#toast");
-  t.innerHTML = '<span class="toast-msg">' + esc(msg) + "</span>" + (action ? '<button type="button" class="toast-undo">' + esc(opts.actionLabel || "Deshacer") + "</button>" : "") + (isErr ? "" : '<span class="toast-bar"></span>');
-  t.className = "toast" + (isErr ? " err" : "");
-  clearTimeout(toast._timer);
-  const hide = () => t.classList.add("hidden");
-  toast._timer = setTimeout(hide, opts.ms || 3200);
-  if (action) {
-    const btn = t.querySelector(".toast-undo");
-    if (btn) btn.addEventListener("click", () => { clearTimeout(toast._timer); hide(); action(); });
-  }
-}
 
-async function undoableDelete(opts) {
-  opts = opts || {};
-  const ok = await confirmDialog({ title: opts.title || "Eliminar", message: opts.message || "Esta acción se puede deshacer durante unos segundos.", confirmText: opts.confirmText || "Eliminar", cancelText: opts.cancelText || "Cancelar", danger: true });
-  if (!ok) return false;
-  let cancelled = false;
-  if (opts.optimistic) opts.optimistic();
-  toast(opts.doneText || "Eliminado", { actionLabel: opts.undoLabel || "Deshacer", ms: opts.undoWindowMs || 6000, onAction: () => { cancelled = true; if (opts.restore) opts.restore(); } });
-  await new Promise((r) => setTimeout(r, opts.undoWindowMs || 6000));
-  if (cancelled) return false;
-  try { if (opts.execute) await opts.execute(); if (opts.onDone) opts.onDone(); return true; }
-  catch (e) { if (opts.restore) opts.restore(); toast(e.message, true); return false; }
-}
 
-function _dialog(html, onMount) {
-  const root = $("#dialogRoot");
-  if (!root) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true">' + html + "</div></div>";
-    const bd = root.firstElementChild;
-    const close = (v) => { root.innerHTML = ""; document.removeEventListener("keydown", onKey); resolve(v); };
-    const onKey = (e) => { if (e.key === "Escape") close(null); };
-    document.addEventListener("keydown", onKey);
-    bd.addEventListener("click", (e) => { if (e.target === bd) close(null); });
-    if (onMount) onMount(root.querySelector(".dialog"), close);
-  });
-}
-function confirmDialog(opts) {
-  opts = opts || {};
-  return _dialog(
-    "<h3>" + esc(opts.title || "Confirmar") + "</h3>" +
-    (opts.message ? '<p class="dialog-msg">' + esc(opts.message) + "</p>" : "") +
-    '<div class="dialog-actions">' +
-    '<button type="button" class="btn-ghost" data-dlg="cancel">' + esc(opts.cancelText || "Cancelar") + "</button>" +
-    '<button type="button" class="' + (opts.danger ? "btn-danger" : "btn-primary") + '" data-dlg="ok">' + esc(opts.confirmText || "Aceptar") + "</button></div>",
-    (dlg, close) => {
-      dlg.querySelector('[data-dlg="ok"]').addEventListener("click", () => close(true));
-      dlg.querySelector('[data-dlg="cancel"]').addEventListener("click", () => close(false));
-    });
-}
+
 
 /* ---------- Sheets ---------- */
-function openSheet(id) {
-  const bd = $("#" + id);
-  if (!bd) return;
-  bd.classList.remove("hidden");
-  const sheet = bd.querySelector(".sheet");
-  if (sheet) { sheet.style.transform = ""; sheet.style.transition = ""; }
-  // Focus first input
-  setTimeout(() => { const inp = bd.querySelector("input, select, textarea"); if (inp) inp.focus(); }, 100);
-}
-function closeSheet(id) {
-  const bd = $("#" + id);
-  if (!bd) return;
-  bd.classList.add("hidden");
-}
-function setupSheetDrag(id) {
-  const bd = $("#" + id);
-  if (!bd) return;
-  const sheet = bd.querySelector(".sheet");
-  if (!sheet) return;
-  const grip = bd.querySelector(".sheet-grip");
-  const title = sheet.querySelector("h3");
-  let startY = 0, currentY = 0, dragging = false;
-  function onMove(e) { if (!dragging) return; currentY = (e.touches ? e.touches[0].clientY : e.clientY) - startY; if (currentY > 0) { sheet.style.transform = "translateY(" + currentY + "px)"; sheet.classList.add("dragging"); } }
-  function onEnd() { if (!dragging) return; dragging = false; document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onEnd); document.removeEventListener("touchmove", onMove); document.removeEventListener("touchend", onEnd); sheet.style.transition = "transform .2s"; if (currentY > 100) { closeSheet(id); } else { sheet.style.transform = ""; } sheet.classList.remove("dragging"); currentY = 0; }
-  function onStart(e) { if (e.target.closest("button, input, select, textarea, a")) return; dragging = true; startY = (e.touches ? e.touches[0].clientY : e.clientY) - currentY; sheet.style.transition = "none"; document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onEnd); document.addEventListener("touchmove", onMove, { passive: true }); document.addEventListener("touchend", onEnd); }
-  if (grip) { grip.addEventListener("mousedown", onStart); grip.addEventListener("touchstart", onStart, { passive: true }); }
-  if (title) { title.addEventListener("mousedown", onStart); title.addEventListener("touchstart", onStart, { passive: true }); }
-  bd.querySelectorAll("[data-sheet-close]").forEach(btn => btn.addEventListener("click", () => closeSheet(id)));
-  bd.addEventListener("click", (e) => { if (e.target === bd) closeSheet(id); });
-}
 function resetSheetForm(id) {
   const bd = $("#" + id);
   if (!bd) return;
   const form = bd.querySelector("form");
   if (form) form.reset();
-  bd.querySelectorAll(".hidden").forEach(el => el.classList.add("hidden"));
   bd.querySelectorAll(".form-err").forEach(el => { el.textContent = ""; el.classList.add("hidden"); });
 }
 
@@ -181,24 +67,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (!userData) { location.href = "/erp/"; return; }
   me = userData.user; currency = userData.currency || "RD$"; company = userData.company || "";
   $("#btnAvatar").textContent = (me.name || me.username || "?")[0].toUpperCase();
+  loadUsersMap();
 
-  // Inicializar sheets
-  ["projectSheet", "phaseSheet", "taskSheet", "milestoneSheet", "timeEntrySheet", "editProjectSheet", "editPhaseSheet", "editMilestoneSheet"].forEach(setupSheetDrag);
-  setupSheetDrag("aiChatSheet"); // por si acaso
+  // Inicializar sheets (canonico: descubre todos los .sheet-backdrop, incluido el chat IA)
 
   // Eventos globales
   $("#btnHome").addEventListener("click", (e) => { e.preventDefault(); location.href = "/erp/"; });
   $("#btnRefresh").addEventListener("click", () => refreshCurrentView());
-  $("#fab").addEventListener("click", () => { if (currentView === "projects" || currentView === "project-detail") openProjectSheet(); else if (currentView === "my-tasks") openTaskSheet(); });
+  $("#fab").addEventListener("click", () => { if (currentView === "projects") openProjectSheet(); else openTaskSheet(); });
   $("#btnBackProjects").addEventListener("click", () => showView("projects"));
   $("#btnBackMyTasks").addEventListener("click", () => showView("projects"));
 
   // Tabs principales
-  $$("#view-projects .seg button").forEach(btn => btn.addEventListener("click", () => { $$("#view-projects .seg button").forEach(b => b.classList.remove("active")); btn.classList.add("active"); projectFilter = btn.dataset.tabSeg; renderProjects(); }));
+  $$("#view-projects .seg button").forEach(btn => btn.addEventListener("click", () => { $$("#view-projects .seg button").forEach(b => b.classList.remove("active")); btn.classList.add("active"); projectFilter = btn.dataset.tabSeg; loadProjects(); }));
   $$("#view-project-detail .seg button").forEach(btn => btn.addEventListener("click", () => { $$("#view-project-detail .seg button").forEach(b => b.classList.remove("active")); btn.classList.add("active"); switchDetailTab(btn.dataset.tabSeg); }));
 
   // Module tabbar (mobile)
-  $("#moduleTabbar").addEventListener("click", (e) => { const btn = e.target.closest(".nav-btn"); if (btn) { showView(btn.dataset.view); }});
+  // El click del tab-bar lo delega app/tabbar.js (via onModuleTab en updateModuleTabbar).
 
   // Search
   $("#searchInput").addEventListener("input", debounce(() => { projectSearch = $("#searchInput").value.trim(); renderProjects(); }, 200));
@@ -222,28 +107,34 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Botones delete
   $("#btnDeleteProject").addEventListener("click", () => deleteProject(editingProject));
+  $("#btnDeleteProjectEdit").addEventListener("click", () => deleteProject(editingProject));
   $("#btnDeleteTask").addEventListener("click", () => deleteTask(editingTask));
+  $("#btnDeletePhaseEdit").addEventListener("click", () => deletePhase(editingPhase));
+
+  // Botón nuevo proyecto (escritorio)
+  $("#btnNewProject").addEventListener("click", () => openProjectSheet());
+  $("#btnMyTasks").addEventListener("click", () => showView("my-tasks"));
 
   // Botones nueva fase/tarea/hito/tiempo
   $("#btnNewPhase").addEventListener("click", () => openPhaseSheet());
   $("#btnNewTask").addEventListener("click", () => openTaskSheet());
   $("#btnNewMilestone").addEventListener("click", () => openMilestoneSheet());
   $("#btnNewTimeEntry").addEventListener("click", () => openTimeEntrySheet());
-  $("#btnEditProject").addEventListener("click", () => openEditProjectSheet());
+  $("#btnEditProject").addEventListener("click", () => openEditProjectSheet(currentProject && currentProject.id));
 
   // Parse URL para deep links
   const params = new URLSearchParams(location.search);
+  let startView = "projects";
   if (params.get("accion") === "nuevo") openProjectSheet();
-  else if (params.get("accion") === "tareas") showView("my-tasks");
+  else if (params.get("accion") === "tareas") { startView = "my-tasks"; showView("my-tasks"); }
   else if (params.get("accion") === "activos") { projectFilter = "active"; renderProjects(); }
-  else if (params.get("proyecto")) { showProjectDetail(params.get("proyecto")); if (params.get("tarea")) setTimeout(() => openTaskSheet(params.get("tarea")), 300); }
+  else if (params.get("proyecto")) { startView = "project-detail"; showProjectDetail(params.get("proyecto")); if (params.get("tarea")) setTimeout(() => openTaskSheet(params.get("tarea")), 300); }
 
   // Cargar lista inicial
   await loadProjects();
-  showView("projects");
+  showView(startView);
 });
 
-function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
 
 /* ---------- Vistas ---------- */
 function showView(view) {
@@ -253,7 +144,7 @@ function showView(view) {
   $("#view-" + view.replace("_", "-")).classList.remove("hidden");
   if (view === "projects") { $("#view-projects .seg").classList.remove("hidden"); updateModuleTabbar("projects"); }
   else if (view === "project-detail") { $("#view-project-detail .seg").classList.remove("hidden"); updateModuleTabbar("project-detail"); }
-  else if (view === "my-tasks") { updateModuleTabbar("my-tasks"); }
+  else if (view === "my-tasks") { updateModuleTabbar("my-tasks"); loadMyTasks(); }
   // FAB
   const fab = $("#fab");
   if (view === "projects") { fab.textContent = "＋"; fab.setAttribute("aria-label", "Nuevo proyecto"); fab.classList.remove("report"); }
@@ -262,15 +153,28 @@ function showView(view) {
   window.scrollTo(0, 0);
 }
 
+/* Tab-bar dinamico del modulo (mismo patron que initModuleTabs de _template/gastos):
+   en lista/mis-tareas cambia de vista; en el detalle cambia de tab (kanban/lista/hitos/tiempo). */
+function onModuleTab(t) {
+  if (t.detail) switchDetailTab(t.detail);
+  else if (t.view) showView(t.view);
+}
 function updateModuleTabbar(activeView) {
-  const tabbar = $("#moduleTabbar");
-  const items = [
-    { view: "projects", label: "Proyectos", icon: "folder" },
-    { view: "my-tasks", label: "Mis tareas", icon: "checklist" },
-  ];
-  tabbar.innerHTML = items.map(i => '<button type="button" class="nav-btn' + (i.view === activeView ? " active" : "") + '" data-view="' + i.view + '"><span class="nav-ico">' + icon(i.icon) + '</span><span>' + i.label + '</span></button>').join("");
-  tabbar.classList.remove("hidden");
-  // Close on outside click handled by setupSheetDrag
+  if (!window.ERP || !ERP.setModuleTabs) return;
+  if (activeView === "project-detail") {
+    ERP.setModuleTabs([
+      { id: "projects", view: "projects", label: "Proyectos", icon: "folder" },
+      { id: "kanban", detail: "kanban", label: "Kanban", icon: "kanban" },
+      { id: "tasks", detail: "tasks", label: "Lista", icon: "checklist" },
+      { id: "milestones", detail: "milestones", label: "Hitos", icon: "flag" },
+      { id: "time", detail: "time", label: "Tiempo", icon: "clock" },
+    ], currentDetailTab, onModuleTab);
+  } else {
+    ERP.setModuleTabs([
+      { id: "projects", view: "projects", label: "Proyectos", icon: "folder" },
+      { id: "my-tasks", view: "my-tasks", label: "Mis tareas", icon: "checklist" },
+    ], activeView, onModuleTab);
+  }
 }
 
 /* ---------- Proyectos: lista ---------- */
@@ -280,6 +184,25 @@ async function loadProjects() {
     projectsCache = data.projects || [];
   } catch (e) { projectsCache = []; toast(e.message, true); }
   renderProjects();
+  await loadSummary();
+}
+
+async function loadSummary() {
+  const box = $("#summaryCards");
+  if (!box) return;
+  try {
+    const d = await api("/erp/api/modules/proyectos/dashboard", { quiet: true });
+    const byStatus = d.projects_by_status || {};
+    const mine = d.my_tasks_by_status || {};
+    const pending = (mine.todo || 0) + (mine.in_progress || 0) + (mine.review || 0);
+    const cards = [
+      ["Proyectos activos", byStatus.active || 0, ""],
+      ["Mis tareas pendientes", pending, ""],
+      ["Tareas vencidas", d.overdue_count || 0, d.overdue_count ? "warn" : ""],
+      ["Horas esta semana", fmtN(d.hours_this_week || 0) + " h", "ok"],
+    ];
+    box.innerHTML = cards.map(c => '<div class="card sum-card' + (c[2] ? " " + c[2] : "") + '"><span class="sum-label">' + esc(c[0]) + '</span><span class="sum-amount">' + esc(c[1]) + '</span></div>').join("");
+  } catch (e) { box.innerHTML = ""; }
 }
 
 function refreshCurrentView() {
@@ -305,6 +228,7 @@ function renderProjects() {
   [list, listAll, listCompleted].forEach(el => { if (el) el.innerHTML = ""; });
   [empty, emptyAll, emptyCompleted].forEach(el => { if (el) el.classList.add("hidden"); });
   if (skeleton) skeleton.classList.add("hidden");
+  [["active", "#gtab-active"], ["all", "#gtab-all"], ["completed", "#gtab-completed"]].forEach(([f, sel]) => { const p = $(sel); if (p) p.classList.toggle("hidden", projectFilter !== f); });
 
   const renderFn = (p) => projectCardHTML(p);
 
@@ -323,24 +247,31 @@ function renderProjects() {
 
 function projectCardHTML(p) {
   const progress = computeProjectProgress(p);
-  return '<div class="project-card" data-id="' + esc(p.id) + '">' +
+  const total = p.tasks_total || 0, done = p.tasks_done || 0;
+  const progressText = total ? (progress + "% · " + done + "/" + total + " tareas") : "Sin tareas";
+  const dateParts = [];
+  if (p.start_date) dateParts.push("Inicio: " + dmy(p.start_date));
+  if (p.end_date) dateParts.push("Fin: " + dmy(p.end_date));
+  const endOverdue = p.end_date && isOverdue(p.end_date) && (p.status === "active" || p.status === "on_hold");
+  return '<div class="item project-card" data-id="' + esc(p.id) + '">' +
     '<div class="project-color" style="background:' + esc(p.color) + '"></div>' +
-    '<div class="project-main">' +
-    '<div class="project-name">' + esc(p.name) + '</div>' +
-    '<div class="project-meta">' + (p.description ? esc(p.description).slice(0, 100) + (p.description.length > 100 ? "…" : "") : "Sin descripción") + '</div>' +
-    '<div class="project-dates">' + (p.start_date ? "Inicio: " + dmy(p.start_date) : "") + (p.start_date && p.end_date ? " · " : "") + (p.end_date ? "Fin: " + dmy(p.end_date) : "") + '</div>' +
-    '<div class="project-progress"><div class="progress-bar"><span style="width:' + progress + '%"></span></div><span class="project-status status-' + p.status + '">' + (STATUS_LABEL[p.status] || p.status) + '</span></div>' +
+    '<div class="item-main project-main">' +
+    '<div class="item-title project-name" title="' + esc(p.name) + '">' + esc(p.name) + '</div>' +
+    '<div class="item-meta project-meta">' + (p.description ? esc(p.description).slice(0, 100) + (p.description.length > 100 ? "…" : "") : "Sin descripción") + '</div>' +
+    (dateParts.length ? '<div class="project-dates' + (endOverdue ? ' overdue' : '') + '">' + icon("calendar") + ' ' + esc(dateParts.join(" · ")) + (endOverdue ? " · Vencido" : "") + '</div>' : "") +
+    '<div class="project-progress"><div class="progress-bar"><span style="width:' + progress + '%"></span></div><span class="project-progress-pct">' + esc(progressText) + '</span><span class="project-status status-' + p.status + '">' + (STATUS_LABEL[p.status] || p.status) + '</span></div>' +
     '</div>' +
-    '<div class="project-actions">' +
-    '<button type="button" class="btn-ghost btn-sm btn-open-project" title="Abrir">Abrir</button>' +
-    '<button type="button" class="btn-ghost btn-sm btn-edit-project" title="Editar">' + icon("edit") + '</button>' +
+    '<div class="item-side project-actions">' +
+    '<button type="button" class="btn-primary btn-sm btn-open-project" title="Abrir">Abrir</button>' +
+    '<button type="button" class="btn-ghost btn-sm btn-edit-project" title="Editar" aria-label="Editar proyecto">' + icon("edit") + '</button>' +
     '</div>' +
     '</div>';
 }
 
 function computeProjectProgress(p) {
-  // Se calcula en el frontend basado en tareas cargadas; placeholder 0
-  return 0;
+  if (typeof p.progress === "number") return Math.max(0, Math.min(100, p.progress));
+  const total = p.tasks_total || 0;
+  return total ? Math.round((p.tasks_done || 0) * 100 / total) : 0;
 }
 
 function attachProjectCardEvents() {
@@ -372,6 +303,7 @@ async function loadProjectDetail(pid) {
     const data = await api("/erp/api/modules/proyectos/projects/" + pid);
     currentProjectPhases = data.phases || [];
     currentProjectTasks = data.tasks || [];
+    currentProjectMilestones = data.milestones || [];
     renderKanban();
     renderTaskList();
     renderMilestones(data.milestones || []);
@@ -380,6 +312,8 @@ async function loadProjectDetail(pid) {
 }
 
 function switchDetailTab(tab) {
+  currentDetailTab = tab;
+  updateModuleTabbar("project-detail");
   $$("#view-project-detail [data-tab-panel]").forEach(p => p.classList.add("hidden"));
   $$("#view-project-detail .seg button").forEach(b => b.classList.remove("active"));
   const panel = $("#dtab-" + tab);
@@ -388,8 +322,8 @@ function switchDetailTab(tab) {
   if (btn) btn.classList.add("active");
   if (tab === "kanban") { $("#kanbanBoard").classList.remove("hidden"); $("#taskListView").classList.add("hidden"); renderKanban(); }
   else if (tab === "tasks") { $("#kanbanBoard").classList.add("hidden"); $("#taskListView").classList.remove("hidden"); renderTaskList(); }
-  else if (tab === "milestones") renderMilestones();
-  else if (tab === "time") renderTimeEntries();
+  else if (tab === "milestones") { $("#kanbanBoard").classList.add("hidden"); $("#taskListView").classList.add("hidden"); renderMilestones(); }
+  else if (tab === "time") { $("#kanbanBoard").classList.add("hidden"); $("#taskListView").classList.add("hidden"); renderTimeEntries(); }
 }
 
 /* ---------- Kanban ---------- */
@@ -411,6 +345,7 @@ function kanbanColumnHTML(ph) {
     '<div class="kanban-column-header">' +
     '<span class="kanban-column-title">' + esc(ph.name) + '</span>' +
     '<span class="kanban-column-count">' + tasksInPhase.length + '</span>' +
+    '<button type="button" class="btn-ghost btn-sm btn-edit-phase" data-phase-id="' + esc(ph.id) + '" title="Editar fase" aria-label="Editar fase">' + icon("edit") + '</button>' +
     '</div>' +
     '<div class="kanban-tasks" data-phase-id="' + esc(ph.id) + '">' +
     tasksInPhase.map(t => kanbanTaskHTML(t)).join("") +
@@ -425,7 +360,7 @@ function kanbanTaskHTML(t) {
     '<div class="kanban-task-title">' + esc(t.title) + '</div>' +
     '<div class="kanban-task-meta">' +
     '<span class="kanban-task-priority ' + PRIORITY_CLASS[t.priority] + '">' + PRIORITY_LABEL[t.priority] + '</span>' +
-    (t.assignee_id ? '<span class="kanban-task-assignee">👤 ' + esc(t.assignee_id.slice(0, 8)) + '</span>' : "") +
+    (t.assignee_id ? '<span class="kanban-task-assignee"><span class="task-avatar">' + esc(assigneeInitials(t.assignee_id)) + '</span>' + esc(assigneeLabel(t.assignee_id)) + '</span>' : "") +
     (t.due_date ? '<span class="kanban-task-due' + (overdue ? " overdue" : "") + '">' + icon("calendar") + ' ' + dmy(t.due_date) + '</span>' : "") +
     '</div>' +
     '</div>';
@@ -445,6 +380,9 @@ function attachKanbanEvents() {
   });
   $$(".kanban-add-task").forEach(el => {
     el.addEventListener("click", () => openTaskSheet(null, el.dataset.phaseId));
+  });
+  $$(".btn-edit-phase").forEach(el => {
+    el.addEventListener("click", (e) => { e.stopPropagation(); openEditPhaseSheet(el.dataset.phaseId); });
   });
 }
 
@@ -498,19 +436,22 @@ function renderTaskList() {
 
 function taskItemHTML(t) {
   const overdue = isOverdue(t.due_date) && t.status !== "done";
-  return '<div class="task-item" data-id="' + esc(t.id) + '">' +
-    '<div class="task-main">' +
-    '<div class="task-title">' + esc(t.title) + '</div>' +
-    '<div class="task-meta">' +
-    (t.phase_id ? '<span class="task-phase">' + esc((currentProjectPhases.find(p => p.id === t.phase_id) || {}).name || t.phase_id) + '</span>' : "") +
+  const est = Number(t.estimated_hours) || 0, act = Number(t.actual_hours) || 0;
+  const hoursText = est && act ? (fmtN(act) + "/" + fmtN(est) + " h") : est ? (fmtN(est) + " h est.") : act ? (fmtN(act) + " h") : "";
+  return '<div class="item task-item" data-id="' + esc(t.id) + '">' +
+    '<div class="task-bar bar-' + esc(t.status) + '"></div>' +
+    '<div class="item-main task-main">' +
+    '<div class="item-title task-title" title="' + esc(t.title) + '">' + esc(t.title) + '</div>' +
+    '<div class="item-meta task-meta">' +
+    (t.phase_id && (currentProjectPhases.find(p => p.id === t.phase_id) || {}).name ? '<span class="task-phase">' + esc((currentProjectPhases.find(p => p.id === t.phase_id) || {}).name) + '</span>' : "") +
     '<span class="task-priority ' + PRIORITY_CLASS[t.priority] + '">' + PRIORITY_LABEL[t.priority] + '</span>' +
-    (t.due_date ? '<span class="task-due' + (overdue ? " overdue" : "") + '">' + icon("calendar") + ' ' + dmy(t.due_date) + '</span>' : "") +
+    (t.due_date ? '<span class="task-due' + (overdue ? " overdue" : "") + '">' + icon("calendar") + ' ' + dmy(t.due_date) + (overdue ? " · Vencida" : "") + '</span>' : "") +
     '</div>' +
     '</div>' +
-    '<div class="task-side">' +
-    (t.assignee_id ? '<div class="task-assignee">👤 ' + esc(t.assignee_id.slice(0, 8)) + '</div>' : "") +
-    (t.estimated_hours ? '<div class="task-hours">' + icon("clock") + ' ' + t.estimated_hours + 'h est.</div>' : "") +
+    '<div class="item-side task-side">' +
     '<span class="badge badge-' + t.status + '">' + (TASK_STATUS_LABEL[t.status] || t.status) + '</span>' +
+    (t.assignee_id ? '<span class="task-assignee"><span class="task-avatar">' + esc(assigneeInitials(t.assignee_id)) + '</span>' + esc(assigneeLabel(t.assignee_id)) + '</span>' : "") +
+    (hoursText ? '<div class="task-hours">' + icon("clock") + ' ' + esc(hoursText) + '</div>' : "") +
     '</div>' +
     '</div>';
 }
@@ -518,7 +459,7 @@ function taskItemHTML(t) {
 /* ---------- Milestones ---------- */
 function renderMilestones(milestones) {
   const list = $("#milestoneList"), empty = $("#milestoneEmpty");
-  const data = milestones || (currentProject ? (currentProject.milestones || []) : []);
+  const data = milestones || currentProjectMilestones;
   if (!data.length) { list.innerHTML = ""; empty.classList.remove("hidden"); return; }
   empty.classList.add("hidden");
   list.innerHTML = data.map(ms => milestoneItemHTML(ms)).join("");
@@ -528,14 +469,14 @@ function renderMilestones(milestones) {
 function milestoneItemHTML(ms) {
   const completed = !!ms.completed_at;
   const overdue = !completed && isOverdue(ms.due_date);
-  return '<div class="milestone-item' + (completed ? " completed" : "") + '" data-id="' + esc(ms.id) + '">' +
+  return '<div class="item milestone-item' + (completed ? " completed" : "") + '" data-id="' + esc(ms.id) + '">' +
     '<div class="milestone-dot" style="background:' + (completed ? "var(--green)" : (overdue ? "var(--red)" : "var(--brand)")) + '"></div>' +
-    '<div class="milestone-main">' +
-    '<div class="milestone-name">' + esc(ms.name) + '</div>' +
-    (ms.description ? '<div class="milestone-desc">' + esc(ms.description) + '</div>' : "") +
+    '<div class="item-main milestone-main">' +
+    '<div class="item-title milestone-name">' + esc(ms.name) + '</div>' +
+    (ms.description ? '<div class="item-meta milestone-desc">' + esc(ms.description) + '</div>' : "") +
     '<div class="milestone-date' + (overdue ? " overdue" : "") + '">' + icon("flag") + ' ' + dmy(ms.due_date) + (completed ? ' · Completado: ' + dmy(ms.completed_at) : "") + '</div>' +
     '</div>' +
-    '<div class="milestone-actions">' +
+    '<div class="item-side milestone-actions">' +
     '<button type="button" class="btn-ghost btn-sm btn-edit-ms" title="Editar">' + icon("edit") + '</button>' +
     '<button type="button" class="btn-danger btn-sm btn-del-ms" title="Eliminar">' + icon("trash") + '</button>' +
     '</div>' +
@@ -569,9 +510,12 @@ async function loadMyTasks() {
       const td = await api("/erp/api/modules/proyectos/projects/" + p.id + "/tasks?mine=1", { quiet: true }).catch(() => ({ tasks: [] }));
       allTasks.push(...(td.tasks || []).map(t => ({ ...t, project_name: p.name, project_color: p.color })));
     }
+    myTasksCache = allTasks;
     renderMyTasksList(allTasks);
   } catch (e) { toast(e.message, true); }
 }
+
+function renderMyTasks() { renderMyTasksList(myTasksCache); }
 
 function renderMyTasksList(tasks) {
   const list = $("#myTaskList"), empty = $("#myTaskEmpty");
@@ -583,21 +527,22 @@ function renderMyTasksList(tasks) {
   if (filtered.length === 0) { list.innerHTML = ""; empty.classList.remove("hidden"); return; }
   empty.classList.add("hidden");
   list.innerHTML = filtered.map(t => myTaskItemHTML(t)).join("");
-  $$("#myTaskList .my-task-item").forEach(el => el.addEventListener("click", () => { showProjectDetail(t.project_id); setTimeout(() => openTaskSheet(t.id), 300); }));
+  $$("#myTaskList .my-task-item").forEach(el => el.addEventListener("click", () => { showProjectDetail(el.dataset.project); setTimeout(() => openTaskSheet(el.dataset.id), 300); }));
 }
 
 function myTaskItemHTML(t) {
   const overdue = isOverdue(t.due_date) && t.status !== "done";
-  return '<div class="my-task-item" data-id="' + esc(t.id) + '" data-project="' + esc(t.project_id) + '">' +
-    '<div class="my-task-main">' +
-    '<div class="my-task-title">' + esc(t.title) + '</div>' +
+  return '<div class="item my-task-item" data-id="' + esc(t.id) + '" data-project="' + esc(t.project_id) + '">' +
+    '<div class="task-bar bar-' + esc(t.status) + '"></div>' +
+    '<div class="item-main my-task-main">' +
+    '<div class="item-title my-task-title" title="' + esc(t.title) + '">' + esc(t.title) + '</div>' +
     '<div class="my-task-project" style="color:' + esc(t.project_color) + '">' + esc(t.project_name) + '</div>' +
-    '<div class="my-task-meta">' +
+    '<div class="item-meta my-task-meta">' +
     '<span class="task-priority ' + PRIORITY_CLASS[t.priority] + '">' + PRIORITY_LABEL[t.priority] + '</span>' +
-    '<span class="badge badge-' + t.status + '">' + (TASK_STATUS_LABEL[t.status] || t.status) + '</span>' +
-    (t.due_date ? '<span class="my-task-due' + (overdue ? " overdue" : "") + '">' + icon("calendar") + ' ' + dmy(t.due_date) + '</span>' : "") +
+    (t.due_date ? '<span class="my-task-due' + (overdue ? " overdue" : "") + '">' + icon("calendar") + ' ' + dmy(t.due_date) + (overdue ? ' · Vencida' : '') + '</span>' : "") +
     '</div>' +
     '</div>' +
+    '<div class="item-side task-side"><span class="badge badge-' + t.status + '">' + (TASK_STATUS_LABEL[t.status] || t.status) + '</span></div>' +
     '</div>';
 }
 
@@ -607,22 +552,25 @@ function openProjectSheet() {
   resetSheetForm("projectSheet");
   $("#projectSheetTitle").textContent = "Nuevo proyecto";
   $("#btnDeleteProject").classList.add("hidden");
+  $("#btnSaveProject").textContent = "Guardar proyecto";
   $("#prjStart").value = todayISO();
+  $("#prjColor").value = "#0f766e";
+  $("#prjStatus").value = "active";
   openSheet("projectSheet");
 }
 
 function openEditProjectSheet(pid) {
-  const p = projectsCache.find(x => x.id === pid) || currentProject;
+  const p = projectsCache.find(x => x.id === pid) || (currentProject && currentProject.id === pid ? currentProject : null) || currentProject;
   if (!p) return;
   editingProject = p.id;
-  $("#projectSheetTitle").textContent = "Editar proyecto";
-  $("#prjName").value = p.name;
-  $("#prjDesc").value = p.description || "";
-  $("#prjStart").value = p.start_date || "";
-  $("#prjEnd").value = p.end_date || "";
-  $("#prjColor").value = p.color || "#0f766e";
-  $("#btnDeleteProject").classList.remove("hidden");
-  openSheet("projectSheet");
+  resetSheetForm("editProjectSheet");
+  $("#eprjName").value = p.name;
+  $("#eprjDesc").value = p.description || "";
+  $("#eprjStart").value = p.start_date || "";
+  $("#eprjEnd").value = p.end_date || "";
+  $("#eprjColor").value = p.color || "#0f766e";
+  $("#eprjStatus").value = p.status || "active";
+  openSheet("editProjectSheet");
 }
 
 async function saveProject(e) {
@@ -630,21 +578,35 @@ async function saveProject(e) {
   const name = $("#prjName").value.trim();
   if (!name) return;
   const payload = {
-    name, description: $("#prjDesc").value.trim(),
+    name, description: $("#prjDesc").value.trim(), status: $("#prjStatus").value,
     start_date: $("#prjStart").value, end_date: $("#prjEnd").value,
     color: $("#prjColor").value,
   };
   try {
-    if (editingProject) {
-      await api("/erp/api/modules/proyectos/projects/" + editingProject, { method: "PATCH", body: payload });
-      toast("Proyecto actualizado");
-    } else {
-      const data = await api("/erp/api/modules/proyectos/projects", { method: "POST", body: payload });
-      toast("Proyecto creado");
-    }
+    await api("/erp/api/modules/proyectos/projects", { method: "POST", body: payload });
+    toast("Proyecto creado");
     closeSheet("projectSheet");
     await loadProjects();
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("prjErr", err); toast(err.message, true); }
+}
+
+async function saveEditProject(e) {
+  e.preventDefault();
+  if (!editingProject) return;
+  const name = $("#eprjName").value.trim();
+  if (!name) return;
+  const payload = {
+    name, description: $("#eprjDesc").value.trim(), status: $("#eprjStatus").value,
+    start_date: $("#eprjStart").value, end_date: $("#eprjEnd").value,
+    color: $("#eprjColor").value,
+  };
+  try {
+    await api("/erp/api/modules/proyectos/projects/" + editingProject, { method: "PATCH", body: payload });
+    toast("Proyecto actualizado");
+    closeSheet("editProjectSheet");
+    await loadProjects();
+    if (currentProject && currentProject.id === editingProject) showProjectDetail(editingProject);
+  } catch (err) { showErr("eprjErr", err); toast(err.message, true); }
 }
 
 async function deleteProject(pid) {
@@ -654,6 +616,7 @@ async function deleteProject(pid) {
   try {
     await api("/erp/api/modules/proyectos/projects/" + pid, { method: "DELETE" });
     closeSheet("projectSheet");
+    closeSheet("editProjectSheet");
     toast("Proyecto eliminado");
     await loadProjects();
     if (currentProject && currentProject.id === pid) showView("projects");
@@ -661,21 +624,10 @@ async function deleteProject(pid) {
 }
 
 /* ---------- Sheets: Phase ---------- */
-function openPhaseSheet(phaseId) {
-  editingPhase = phaseId || null;
+function openPhaseSheet() {
+  editingPhase = null;
   resetSheetForm("phaseSheet");
-  if (phaseId) {
-    const ph = currentProjectPhases.find(x => x.id === phaseId);
-    if (ph) {
-      $("#phName").value = ph.name;
-      $("#phDesc").value = ph.description || "";
-      $("#phStart").value = ph.start_date || "";
-      $("#phEnd").value = ph.end_date || "";
-      document.querySelector("#phaseSheet h3").textContent = "Editar fase";
-    }
-  } else {
-    document.querySelector("#phaseSheet h3").textContent = "Nueva fase";
-  }
+  $("#phaseSheetTitle").textContent = "Nueva fase";
   openSheet("phaseSheet");
 }
 
@@ -685,16 +637,11 @@ async function savePhase(e) {
   if (!name) return;
   const payload = { name, description: $("#phDesc").value.trim(), start_date: $("#phStart").value, end_date: $("#phEnd").value };
   try {
-    if (editingPhase) {
-      await api("/erp/api/modules/proyectos/phases/" + editingPhase, { method: "PATCH", body: payload });
-      toast("Fase actualizada");
-    } else {
-      await api("/erp/api/modules/proyectos/projects/" + currentProject.id + "/phases", { method: "POST", body: payload });
-      toast("Fase creada");
-    }
+    await api("/erp/api/modules/proyectos/projects/" + currentProject.id + "/phases", { method: "POST", body: payload });
+    toast("Fase creada");
     closeSheet("phaseSheet");
     await loadProjectDetail(currentProject.id);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("phErr", err); toast(err.message, true); }
 }
 
 async function saveEditPhase(e) {
@@ -706,7 +653,32 @@ async function saveEditPhase(e) {
     toast("Fase actualizada");
     closeSheet("editPhaseSheet");
     await loadProjectDetail(currentProject.id);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("ephErr", err); toast(err.message, true); }
+}
+
+function openEditPhaseSheet(pid) {
+  const ph = currentProjectPhases.find(x => x.id === pid);
+  if (!ph) return;
+  editingPhase = ph.id;
+  resetSheetForm("editPhaseSheet");
+  $("#ephName").value = ph.name;
+  $("#ephDesc").value = ph.description || "";
+  $("#ephStart").value = ph.start_date || "";
+  $("#ephEnd").value = ph.end_date || "";
+  $("#ephStatus").value = ph.status || "pending";
+  openSheet("editPhaseSheet");
+}
+
+async function deletePhase(pid) {
+  if (!pid) return;
+  const ok = await confirmDialog({ title: "Eliminar fase", message: "Las tareas de esta fase quedarán sin fase. ¿Continuar?", danger: true });
+  if (!ok) return;
+  try {
+    await api("/erp/api/modules/proyectos/phases/" + pid, { method: "DELETE" });
+    closeSheet("editPhaseSheet");
+    toast("Fase eliminada");
+    await loadProjectDetail(currentProject.id);
+  } catch (err) { showErr("ephErr", err); toast(err.message, true); }
 }
 
 /* ---------- Sheets: Task ---------- */
@@ -717,9 +689,15 @@ function openTaskSheet(taskId, phaseId) {
   const phaseSelect = $("#tskPhase");
   phaseSelect.innerHTML = '<option value="">— Sin fase —</option>' + currentProjectPhases.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join("");
   if (phaseId) phaseSelect.value = phaseId;
-  // Cargar usuarios (simplificado: solo yo por ahora)
+  // Cargar usuarios: yo siempre; el resto solo si /api/users respondió (admin)
   const assigneeSelect = $("#tskAssignee");
-  assigneeSelect.innerHTML = '<option value="">— Sin asignar —</option><option value="' + esc(me.id) + '">' + esc(me.name || me.username) + ' (yo)</option>';
+  let assigneeOptions = '<option value="">— Sin asignar —</option><option value="' + esc(me.id) + '">' + esc(me.name || me.username) + ' (yo)</option>';
+  Object.keys(usersCache).filter(id => id !== me.id).forEach(id => { assigneeOptions += '<option value="' + esc(id) + '">' + esc(usersCache[id]) + '</option>'; });
+  const currentAssignee = taskId ? ((currentProjectTasks.find(x => x.id === taskId) || {}).assignee_id || "") : "";
+  if (currentAssignee && currentAssignee !== me.id && !usersCache[currentAssignee]) {
+    assigneeOptions += '<option value="' + esc(currentAssignee) + '">' + esc(assigneeLabel(currentAssignee)) + '</option>';
+  }
+  assigneeSelect.innerHTML = assigneeOptions;
   if (taskId) {
     const t = currentProjectTasks.find(x => x.id === taskId);
     if (t) {
@@ -730,11 +708,11 @@ function openTaskSheet(taskId, phaseId) {
       $("#tskAssignee").value = t.assignee_id || "";
       $("#tskDue").value = t.due_date || "";
       $("#tskEstHours").value = t.estimated_hours || "";
-      document.querySelector("#taskSheet h3").textContent = "Editar tarea";
+      $("#taskSheetTitle").textContent = "Editar tarea";
       $("#btnDeleteTask").classList.remove("hidden");
     }
   } else {
-    document.querySelector("#taskSheet h3").textContent = "Nueva tarea";
+    $("#taskSheetTitle").textContent = "Nueva tarea";
     $("#btnDeleteTask").classList.add("hidden");
     $("#tskDue").value = todayISO();
   }
@@ -763,7 +741,7 @@ async function saveTask(e) {
     }
     closeSheet("taskSheet");
     await loadProjectDetail(currentProject.id);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("tskErr", err); toast(err.message, true); }
 }
 
 async function deleteTask(tid) {
@@ -787,7 +765,7 @@ function openMilestoneSheet() {
 }
 
 function openEditMilestoneSheet(msId) {
-  const ms = (currentProject.milestones || []).find(x => x.id === msId);
+  const ms = currentProjectMilestones.find(x => x.id === msId);
   if (!ms) return;
   editingMilestone = msId;
   $("#emsName").value = ms.name;
@@ -807,7 +785,7 @@ async function saveMilestone(e) {
     toast("Hito creado");
     closeSheet("milestoneSheet");
     await loadProjectDetail(currentProject.id);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("msErr", err); toast(err.message, true); }
 }
 
 async function saveEditMilestone(e) {
@@ -820,7 +798,7 @@ async function saveEditMilestone(e) {
     toast("Hito actualizado");
     closeSheet("editMilestoneSheet");
     await loadProjectDetail(currentProject.id);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("emsErr", err); toast(err.message, true); }
 }
 
 async function deleteMilestone(msId) {
@@ -854,5 +832,6 @@ async function saveTimeEntry(e) {
     toast("Horas registradas");
     closeSheet("timeEntrySheet");
     await loadProjectDetail(currentProject.id);
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { showErr("teErr", err); toast(err.message, true); }
 }
+

@@ -6,7 +6,10 @@
 <meta name="theme-color" content="#0f766e">
 <title>Impuestos — ERP</title>
 <link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=10">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=2">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=5">
+<link rel="stylesheet" href="/erp/app/kit.css?v=3">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=12">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -31,16 +34,7 @@
 </main>
 
 <div id="mainView">
-<header class="topbar">
-  <a id="btnHome" class="home-btn" href="/erp/" title="Volver al inicio del ERP" aria-label="Volver al inicio">
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
-    <span>Inicio</span>
-  </a>
-  <span class="mod-title-text" id="modTitle">Impuestos</span>
-  <span class="spacer"></span>
-  <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
-  <a id="btnAvatar" class="avatar" href="/erp/" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
-</header>
+<header class="topbar" data-erp-topbar data-title="Impuestos"></header>
 
 <main class="wrap">
   <div class="seg" role="tablist">
@@ -132,7 +126,7 @@
 
     <div id="selectionTotals" class="selection-totals hidden"></div>
     <div class="table-wrap" id="tableWrap">
-      <table class="inv-table" id="invTable">
+      <table class="tbl inv-table" id="invTable">
         <thead>
           <tr>
             <th class="c"><input type="checkbox" id="selectAll" title="Seleccionar todo"></th>
@@ -450,6 +444,9 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/modules/impuestos/script.js?v=16"></script>
+<script src="/erp/app/topbar.js?v=1"></script>
+<script src="/erp/app/tabbar.js?v=2"></script>
+<script src="/erp/app/kit.js?v=1"></script>
+<script src="/erp/modules/impuestos/script.js?v=18"></script>
 </body>
 </html>

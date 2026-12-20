@@ -79,13 +79,21 @@ def migrate_v2(conn):
 
 # ---------- Helpers de serialización ----------
 def _project_row_to_dict(row):
-    return {
+    d = {
         "id": row["id"], "name": row["name"], "description": row["description"],
         "status": row["status"], "color": row["color"],
         "start_date": row["start_date"], "end_date": row["end_date"],
         "owner_id": row["owner_id"], "created_by": row["created_by"],
         "created_at": row["created_at"], "updated_at": row["updated_at"],
     }
+    # Conteos de tareas solo cuando el listado los agrega (JOIN en _api_list_projects)
+    if "tasks_total" in row.keys():
+        total = row["tasks_total"] or 0
+        done = row["tasks_done"] or 0
+        d["tasks_total"] = total
+        d["tasks_done"] = done
+        d["progress"] = int(round(done * 100 / total)) if total else 0
+    return d
 
 
 def _phase_row_to_dict(row):
@@ -133,13 +141,16 @@ def _api_list_projects(h, match, query):
         return
     conn = h.db()
     try:
-        sql = "SELECT * FROM prj_projects WHERE 1=1"
+        # Agrega conteos de tareas para la barra de progreso de la lista
+        sql = ("SELECT p.*, COUNT(t.id) AS tasks_total, "
+               "COALESCE(SUM(CASE WHEN t.status='done' THEN 1 ELSE 0 END), 0) AS tasks_done "
+               "FROM prj_projects p LEFT JOIN prj_tasks t ON t.project_id=p.id WHERE 1=1")
         params = []
-        # build_list_query maneja status y mine
+        # build_list_query maneja status y mine (campos calificados por el JOIN)
         sql, params = build_list_query(sql, params, user, query,
-                                        status_field="status", allowed_statuses=PROJECT_STATUSES,
-                                        mine_param="mine", owner_field="owner_id")
-        sql += " ORDER BY created_at DESC"
+                                        status_field="p.status", allowed_statuses=PROJECT_STATUSES,
+                                        mine_param="mine", owner_field="p.owner_id")
+        sql += " GROUP BY p.id ORDER BY p.created_at DESC"
         rows = conn.execute(sql, params).fetchall()
         h.json({"projects": [_project_row_to_dict(r) for r in rows]})
     finally:

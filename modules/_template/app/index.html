@@ -6,18 +6,15 @@
 <meta name="theme-color" content="#0f766e">
 <title>Plantilla UI — ERP</title>
 <link rel="icon" href="/erp/modules/mimodulo/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=2">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=5">
+<link rel="stylesheet" href="/erp/app/kit.css?v=3">
 <link rel="stylesheet" href="/erp/modules/mimodulo/style.css">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
 <div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
-<header class="topbar">
-  <a class="home-btn" href="/erp/">
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
-    <span>Inicio</span>
-  </a>
-  <span class="mod-title-text">Kit UI (plantilla)</span>
-</header>
+<header class="topbar" data-erp-topbar data-title="Kit UI (plantilla)"></header>
 
 <main class="wrap">
   <h2>Kit de componentes del ERP</h2>
@@ -159,6 +156,9 @@
 <div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
 <div id="toast" class="toast hidden"></div>
+<script src="/erp/app/topbar.js?v=1"></script>
+<script src="/erp/app/tabbar.js?v=2"></script>
+<script src="/erp/app/kit.js?v=1"></script>
 <script src="/erp/modules/mimodulo/script.js"></script>
 </body>
 </html>
