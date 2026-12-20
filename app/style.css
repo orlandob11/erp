@@ -655,3 +655,5 @@ button .ico{vertical-align:-.2em}
 @media(max-width:899px){
   input,select,textarea{font-size:16px!important}
 }
+
+.chat-stop{width:48px;height:48px;min-height:48px;border-radius:50%;flex:none;padding:0;font-size:1rem}

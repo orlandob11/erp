@@ -39,6 +39,7 @@ async function api(path, opts) {
       headers: Object.assign({"X-ERP-Request": "1"}, opts.body !== undefined ? {"Content-Type": "application/json"} : {}),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
+      signal: opts.signal,
     });
     let data = null;
     try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
@@ -813,10 +814,14 @@ function renderMarkdown(md) {
   return s;
 }
 let chatHistory = [];
+let aiAbort = null, aiReqId = null;
 let aiContinueDepth = 0; /* continuaciones automaticas tras confirmar (tope anti-bucle) */
 let aiInFlight = 0, aiUnread = false, aiConvUpdatedAt = "";
 function aiSheetOpen() { const bd = $("#aiChatSheet"); return !!(bd && !bd.classList.contains("hidden")); }
 function refreshAiFabBadge() {
+  const _stop = $("#btnChatStop"), _send = $("#btnChatSend");
+  if (_stop) _stop.classList.toggle("hidden", aiInFlight === 0);
+  if (_send) _send.classList.toggle("hidden", aiInFlight > 0);
   const fab = $("#btnAIChatFloat"), badge = $("#aiFabBadge");
   if (!fab) return;
   fab.classList.toggle("working", aiInFlight > 0);
@@ -958,8 +963,11 @@ async function sendChat(text) {
   chatHistory.push({role: "user", content: text, ts: Date.now()});
   saveChat();
   const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const _ctl = new AbortController(); aiAbort = _ctl;
+  const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8); aiReqId = reqId;
+  chatScrollBottom();
   try {
-    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory, req_id: reqId}, quiet: true, signal: _ctl.signal});
     const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
@@ -971,18 +979,21 @@ async function sendChat(text) {
     saveChat();
   } catch (e) {
     const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
-    if (e.data && e.data.code === "ai_not_configured") {
+    if (e && e.name === "AbortError") {
+      addChatMsg("system", "Generación detenida.");
+    } else if (e.data && e.data.code === "ai_not_configured") {
       const div = addChatMsg("system", e.message);
       const b = document.createElement("button");
       b.type = "button"; b.className = "btn-primary btn-sm"; b.textContent = "Configurar IA";
       b.style.marginTop = "8px";
-      b.addEventListener("click", () => { location.href = "/?view=cuenta"; });
+      b.addEventListener("click", () => { location.href = "/erp/?view=cuenta"; });
       div.appendChild(document.createElement("br"));
       div.appendChild(b);
     } else {
       addChatMsg("system", "Error: " + e.message);
     }
   }
+  aiAbort = null; aiReqId = null;
   aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
   chatScroll();
 }
@@ -1055,9 +1066,12 @@ async function continueAIChat(label) {
   if (aiContinueDepth >= 5) return;
   aiContinueDepth++;
   const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const _ctl = new AbortController(); aiAbort = _ctl;
+  const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8); aiReqId = reqId;
+  chatScrollBottom();
   const sysMsg = {role: "user", content: "[Sistema: la acción \"" + label + "\" ya fue confirmada y ejecutada por el usuario. Si la petición original aún tenía acciones pendientes, hazlas ahora (las de escritura volverán a pedir confirmación). No repitas la acción ya ejecutada. Si ya terminaste todo, responde con un resumen breve.]"};
   try {
-    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg])}, quiet: true});
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg]), req_id: reqId}, quiet: true, signal: _ctl.signal});
     const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (r.reply) { addChatMsg("assistant", r.reply); chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()}); }
     (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
@@ -1065,6 +1079,7 @@ async function continueAIChat(label) {
     if (r.updated_at) { aiConvUpdatedAt = r.updated_at; if (aiSheetOpen()) { try { localStorage.setItem("erp-ai-seen-ts", aiConvUpdatedAt); } catch (e) {} } }
     saveChat();
   } catch (e) { const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove(); }
+  aiAbort = null; aiReqId = null;
   aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
 }
 function initAIChat() {
@@ -1139,6 +1154,19 @@ function initAIChat() {
   if (fab) fab.addEventListener("click", open);
   const top = $("#btnAIChat");
   if (top) top.addEventListener("click", open);
+  const sendBtn0 = $("#btnChatSend");
+  if (sendBtn0 && !$("#btnChatStop")) {
+    const stopBtn = document.createElement("button");
+    stopBtn.type = "button"; stopBtn.id = "btnChatStop";
+    stopBtn.className = "btn-danger chat-send chat-stop hidden";
+    stopBtn.setAttribute("aria-label", "Detener generación"); stopBtn.title = "Detener";
+    stopBtn.textContent = "■";
+    sendBtn0.parentNode.insertBefore(stopBtn, sendBtn0);
+    stopBtn.addEventListener("click", () => {
+      if (aiAbort) aiAbort.abort();
+      if (aiReqId) api("/erp/api/ai/stop", {method: "POST", body: {req_id: aiReqId}, quiet: true}).catch(() => {});
+    });
+  }
 }
 initAIChat();
 

@@ -862,6 +862,44 @@ class AIError(Exception):
     pass
 
 
+# Generaciones de IA en curso (para el boton Detener): (user_id, req_id) -> Event
+_AI_ACTIVE = {}
+_AI_ACTIVE_LOCK = threading.Lock()
+
+
+def _ai_begin(user_id, req_id):
+    if not req_id:
+        return None
+    ev = threading.Event()
+    with _AI_ACTIVE_LOCK:
+        _AI_ACTIVE[(user_id, req_id)] = ev
+    return ev
+
+
+def _ai_end(user_id, req_id, ev):
+    if ev is None:
+        return
+    with _AI_ACTIVE_LOCK:
+        if _AI_ACTIVE.get((user_id, req_id)) is ev:
+            del _AI_ACTIVE[(user_id, req_id)]
+
+
+def _ai_stop(user_id, req_id):
+    with _AI_ACTIVE_LOCK:
+        if req_id:
+            ev = _AI_ACTIVE.get((user_id, req_id))
+        else:
+            ev = None
+            for (uid, _rid), e in _AI_ACTIVE.items():
+                if uid == user_id and not e.is_set():
+                    ev = e
+                    break
+    if ev is not None:
+        ev.set()
+        return True
+    return False
+
+
 def _ai_config(conn, override=None):
     override = override or {}
     provider = str(override.get("provider") or get_setting(conn, "ai_provider", "openai"))
@@ -929,12 +967,13 @@ def _tools_for_provider(kind, tools):
     return [{"functionDeclarations": [{"name": t["name"], "description": t["description"], "parameters": t["parameters"]} for t in tools]}]
 
 
-def _provider_call(cfg, history, tools):
+def _provider_call(cfg, history, tools, system_extra=""):
     """history interna: items user/assistant(texto) | assistant_tool{ calls } | tool{ id,name,content }.
     Devuelve (texto, [{id,name,args}])."""
     kind = cfg["kind"]
+    system = AI_SYSTEM + (("\n" + system_extra) if system_extra else "")
     if kind == "openai":
-        msgs = [{"role": "system", "content": AI_SYSTEM}]
+        msgs = [{"role": "system", "content": system}]
         for it in history:
             if it["role"] == "assistant_tool":
                 msgs.append({"role": "assistant", "content": None, "tool_calls": [
@@ -987,7 +1026,7 @@ def _provider_call(cfg, history, tools):
         if cfg["key"]:
             headers["x-api-key"] = cfg["key"]
         data = _http_json(cfg["base"] + "/messages",
-                          {"model": cfg["model"], "max_tokens": 1024, "system": AI_SYSTEM, "messages": msgs,
+                          {"model": cfg["model"], "max_tokens": 4096, "system": system, "messages": msgs,
                            "tools": _tools_for_provider(kind, tools) if tools else None}, headers)
         text, calls = "", []
         for block in data.get("content") or []:
@@ -1021,7 +1060,7 @@ def _provider_call(cfg, history, tools):
     if cfg["key"]:
         headers["x-goog-api-key"] = cfg["key"]
     data = _http_json("%s/models/%s:generateContent" % (cfg["base"], cfg["model"]),
-                      {"systemInstruction": {"parts": [{"text": AI_SYSTEM}]}, "contents": contents,
+                      {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
                        "tools": _tools_for_provider(kind, tools) if tools else None}, headers)
     text, calls = "", []
     try:
@@ -1500,6 +1539,8 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _ai_chat(self, data, user):
+        _req_id = str(data.get("req_id") or "").strip()[:80] or None
+        _ev = _ai_begin(user["id"], _req_id)
         conn = self.tenant_conn(user)
         try:
             cfg = _ai_config(conn)
@@ -1511,26 +1552,43 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(mitem, dict):
                     continue
                 role = mitem.get("role")
-                content = clean_str(mitem.get("content"), 8000)
+                content = str(mitem.get("content") or "").strip()[:8000]
                 if role in ("user", "assistant") and content:
                     history.append({"role": role, "content": content})
             if not history or history[-1]["role"] != "user":
                 return self.json({"error": "envía al menos un mensaje"}, 400)
             conv_id, _upd = _persist_ai_conversation(conn, user["id"], data.get("conversation_id"), history)
+            _ctx = data.get("context") if isinstance(data.get("context"), dict) else {}
+            _mod = str(_ctx.get("modulo") or "").strip()[:40]
+            if not re.fullmatch(r"[a-z0-9_-]+", _mod or ""):
+                _mod = ""
+            _meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+            _now = time.gmtime()
+            _fecha = "%d de %s de %d" % (_now.tm_mday, _meses[_now.tm_mon - 1], _now.tm_year)
+            system_extra = ("Contexto actual: fecha %s; usuario %s (%s); empresa %s%s." % (
+                _fecha, user.get("name") or user.get("username") or user["id"], user.get("role") or "usuario",
+                get_setting(conn, "company", "") or "sin nombre",
+                ("; modulo/pagina actual: " + _mod) if _mod else ""))
             tools = all_tools(conn)
             by_name = {t["name"]: t for t in tools}
             for _step in range(5):
+                if _ev is not None and _ev.is_set():
+                    return self.json({"reply": "", "stopped": True, "conversation_id": conv_id, "updated_at": now_iso()})
                 try:
-                    text, calls = _provider_call(cfg, history, tools)
+                    text, calls = _provider_call(cfg, history, tools, system_extra)
                 except AIError as e:
                     return self.json({"error": str(e)}, 502)
                 if not calls:
                     _final = text or "(sin respuesta del modelo)"
                     _persist_ai_conversation(conn, user["id"], conv_id, history + [{"role": "assistant", "content": _final}])
                     return self.json({"reply": _final, "conversation_id": conv_id, "updated_at": now_iso()})
+                if _ev is not None and _ev.is_set():
+                    return self.json({"reply": "", "stopped": True, "conversation_id": conv_id, "updated_at": now_iso()})
                 history.append({"role": "assistant_tool", "calls": calls})
                 pendientes = []
                 for call in calls:
+                    if _ev is not None and _ev.is_set():
+                        return self.json({"reply": "", "stopped": True, "conversation_id": conv_id, "updated_at": now_iso()})
                     tool = by_name.get(call["name"])
                     if tool is None:
                         result = {"error": "herramienta desconocida: " + call["name"]}
@@ -1543,7 +1601,7 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             result = _exec_tool(tool, user, call["args"])
                         except Exception as e:
-                            result = {"error": "la herramienta fallo: %s" % str(e)[:200]}
+                            result = {"error": "la herramienta %s fallo: %s" % (call["name"], str(e)[:200])}
                         history.append({"role": "tool", "id": call["id"], "name": call["name"],
                                         "content": json.dumps(result, ensure_ascii=False)[:8000]})
                         print("ERP-IA: herramienta %s ejecutada por %s" % (call["name"], user["username"]), flush=True)
@@ -1573,6 +1631,7 @@ class Handler(BaseHTTPRequestHandler):
             _persist_ai_conversation(conn, user["id"], conv_id, history + [{"role": "assistant", "content": _final}])
             return self.json({"reply": _final, "conversation_id": conv_id, "updated_at": now_iso()})
         finally:
+            _ai_end(user["id"], _req_id, _ev)
             conn.close()
 
     def _serve_static_file(self, fpath):
@@ -1607,7 +1666,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- envoltorios: anti-crash + chequeo de Origin en mutaciones ----------
     _MUTATION_EXEMPT = ("/api/logout", "/api/login", "/api/setup", "/api/track",
-                       "/api/change-password", "/api/ai/chat", "/api/ai/cancel")
+                       "/api/change-password", "/api/ai/chat", "/api/ai/cancel", "/api/ai/stop")
 
     def _guarded(self, fn, mutating=False):
         _LOCAL.company_id = None  # cada peticion empieza sin empresa; la fija la sesion
@@ -2531,6 +2590,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"ok": True, "tool": tool["name"], "label": tool["label"], "result": result})
             finally:
                 conn.close()
+            return
+        if path == "/api/ai/stop":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            _rid = str(data.get("req_id") or "").strip()[:80] or None
+            self.json({"ok": True, "stopped": _ai_stop(user["id"], _rid)})
             return
         if path == "/api/ai/cancel":
             user = self.require_auth()

@@ -80,6 +80,7 @@ async function api(path, opts) {
       headers: Object.assign({"X-ERP-Request": "1"}, opts.body !== undefined ? {"Content-Type": "application/json"} : {}),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
+      signal: opts.signal,
     });
     let data = null;
     try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
@@ -284,6 +285,13 @@ function renderMarkdown(md) {
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
   s = s.replace(/(^|[^_\w])_([^_\n]+)_/g, "$1<em>$2</em>");
+  const tables = [];
+  s = s.replace(/^(\|[^\n]*\|)\n\|[\s:\-|]+\|\n((?:\|[^\n]*\|\n?)+)/gm, (m, head, body) => {
+    const cells = (row, tag) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => "<" + tag + ">" + c.trim() + "</" + tag + ">").join("");
+    const rows = body.split("\n").filter((r) => r.trim().startsWith("|")).map((r) => "<tr>" + cells(r, "td") + "</tr>").join("");
+    tables.push('<table class="chat-table"><thead><tr>' + cells(head, "th") + "</tr></thead><tbody>" + rows + "</tbody></table>");
+    return "\u0001TABLE" + (tables.length - 1) + "\u0001";
+  });
   const lines = s.split("\n");
   let out = "", inUl = false, inOl = false;
   const closeLists = () => {
@@ -304,19 +312,25 @@ function renderMarkdown(md) {
     } else {
       closeLists();
       if (line.trim() === "") out += "";
-      else if (line.indexOf("<h4>") === 0 || line.indexOf("\u0001CODE") >= 0) out += line;
+      else if (line.indexOf("<h4>") === 0 || line.indexOf("\u0001CODE") >= 0 || line.indexOf("\u0001TABLE") >= 0) out += line;
       else out += "<p>" + line + "</p>";
     }
   }
   closeLists();
   s = out.replace(/\u0001CODE(\d+)\u0001/g, (m, i) => "<pre><code>" + codes[+i] + "</code></pre>");
+  s = s.replace(/\u0001TABLE(\d+)\u0001/g, (m, i) => tables[+i] || "");
   return s;
 }
 let chatHistory = [];
+let aiAbort = null, aiReqId = null;
+let lastFailedText = null;
 let aiContinueDepth = 0; /* continuaciones automaticas tras confirmar (tope anti-bucle) */
 let aiInFlight = 0, aiUnread = false, aiConvUpdatedAt = "";
 function aiSheetOpen() { const bd = $("#aiChatSheet"); return !!(bd && !bd.classList.contains("hidden")); }
 function refreshAiFabBadge() {
+  const _stop = $("#btnChatStop"), _send = $("#btnChatSend");
+  if (_stop) _stop.classList.toggle("hidden", aiInFlight === 0);
+  if (_send) _send.classList.toggle("hidden", aiInFlight > 0);
   const fab = $("#btnAIChatFloat"), badge = $("#aiFabBadge");
   if (!fab) return;
   fab.classList.toggle("working", aiInFlight > 0);
@@ -381,6 +395,13 @@ function addChatMsg(role, text, ts) {
   div.className = "chat-msg " + role;
   if (role.indexOf("assistant") === 0 && role.indexOf("typing") < 0) div.innerHTML = renderMarkdown(text); else div.textContent = text;
   wrap.appendChild(div);
+  if (role === "assistant" && text) {
+    const cp = document.createElement("button");
+    cp.type = "button"; cp.className = "chat-copy"; cp.setAttribute("data-chat-copy", "1");
+    cp.setAttribute("aria-label", "Copiar respuesta"); cp.title = "Copiar";
+    cp.innerHTML = icon("copy");
+    wrap.appendChild(cp);
+  }
   if (ts) {
     const t = document.createElement("div");
     t.className = "chat-time";
@@ -452,14 +473,19 @@ function renderChatHistory() {
 }
 async function sendChat(text) {
   text = (text || "").trim();
-  aiContinueDepth = 0;
   if (!text) return;
+  if (aiInFlight > 0) { toast("Espera la respuesta actual…"); return; }
+  aiContinueDepth = 0;
+  lastFailedText = null;
   addChatMsg("user", text);
   chatHistory.push({role: "user", content: text, ts: Date.now()});
   saveChat();
   const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const _ctl = new AbortController(); aiAbort = _ctl;
+  const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8); aiReqId = reqId;
+  chatScrollBottom();
   try {
-    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory}, quiet: true});
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory, context: {modulo: ((location.pathname.match(/\/modules\/([^\/]+)\//) || [])[1] || "inicio")}, req_id: reqId}, quiet: true, signal: _ctl.signal});
     const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (r.reply) {
       addChatMsg("assistant", r.reply);
@@ -471,18 +497,26 @@ async function sendChat(text) {
     saveChat();
   } catch (e) {
     const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
-    if (e.data && e.data.code === "ai_not_configured") {
+    if (e && e.name === "AbortError") {
+      addChatMsg("system", "Generación detenida.");
+    } else if (e.data && e.data.code === "ai_not_configured") {
       const div = addChatMsg("system", e.message);
       const b = document.createElement("button");
       b.type = "button"; b.className = "btn-primary btn-sm"; b.textContent = "Configurar IA";
       b.style.marginTop = "8px";
-      b.addEventListener("click", () => { location.href = "/?view=cuenta"; });
+      b.addEventListener("click", () => { location.href = "/erp/?view=cuenta"; });
       div.appendChild(document.createElement("br"));
       div.appendChild(b);
     } else {
-      addChatMsg("system", "Error: " + e.message);
+      lastFailedText = text;
+      const div = addChatMsg("system", "Error: " + e.message);
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn-ghost btn-sm"; b.textContent = "Reintentar"; b.setAttribute("data-ai-retry", "1"); b.style.marginTop = "8px";
+      div.appendChild(document.createElement("br"));
+      div.appendChild(b);
     }
   }
+  aiAbort = null; aiReqId = null;
   aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
   chatScroll();
 }
@@ -552,12 +586,16 @@ async function updateAIStatusLine() {
   } catch (e) { el.textContent = "En línea"; }
 }
 async function continueAIChat(label) {
+  if (aiInFlight > 0) return;
   if (aiContinueDepth >= 5) return;
   aiContinueDepth++;
   const typing = addChatMsg("assistant typing", ""); aiInFlight++; refreshAiFabBadge(); typing.innerHTML = '<span class="typing-dots" aria-label="Escribiendo"><span></span><span></span><span></span></span>';
+  const _ctl = new AbortController(); aiAbort = _ctl;
+  const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8); aiReqId = reqId;
+  chatScrollBottom();
   const sysMsg = {role: "user", content: "[Sistema: la acción \"" + label + "\" ya fue confirmada y ejecutada por el usuario. Si la petición original aún tenía acciones pendientes, hazlas ahora (las de escritura volverán a pedir confirmación). No repitas la acción ya ejecutada. Si ya terminaste todo, responde con un resumen breve.]"};
   try {
-    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg])}, quiet: true});
+    const r = await api("/erp/api/ai/chat", {method: "POST", body: {messages: chatHistory.concat([sysMsg]), context: {modulo: ((location.pathname.match(/\/modules\/([^\/]+)\//) || [])[1] || "inicio")}, req_id: reqId}, quiet: true, signal: _ctl.signal});
     const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove();
     if (r.reply) { addChatMsg("assistant", r.reply); chatHistory.push({role: "assistant", content: r.reply, ts: Date.now()}); }
     (r.pending_actions && r.pending_actions.length ? r.pending_actions : (r.pending_action ? [r.pending_action] : [])).forEach(renderChatPending);
@@ -565,10 +603,14 @@ async function continueAIChat(label) {
     if (r.updated_at) { aiConvUpdatedAt = r.updated_at; if (aiSheetOpen()) { try { localStorage.setItem("erp-ai-seen-ts", aiConvUpdatedAt); } catch (e) {} } }
     saveChat();
   } catch (e) { const _trow = typing.closest ? typing.closest(".chat-row") : null; typing.remove(); if (_trow) _trow.remove(); }
+  aiAbort = null; aiReqId = null;
   aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
 }
 function initAIChat() {
   if (!$("#chatMessages")) return;
+  const _cm = $("#chatMessages");
+  if (!_cm.getAttribute("role")) _cm.setAttribute("role", "log");
+  if (!_cm.getAttribute("aria-live")) _cm.setAttribute("aria-live", "polite");
   renderChatHistory();
   loadChatHistory();
   $("#chatMessages").addEventListener("click", async (e) => {
@@ -599,6 +641,28 @@ function initAIChat() {
       refreshAiFabBadge();
       saveChat();
     }
+    const copyBtn = e.target.closest("[data-chat-copy]");
+    if (copyBtn) {
+      const wrapEl = copyBtn.closest(".chat-bubble-wrap");
+      const msgEl = wrapEl ? wrapEl.querySelector(".chat-msg") : null;
+      const txt = msgEl ? msgEl.textContent : "";
+      if (txt && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => toast("Copiado.")).catch(() => toast("No se pudo copiar.", true));
+      }
+      return;
+    }
+    const retryBtn = e.target.closest("[data-ai-retry]");
+    if (retryBtn) {
+      const t = lastFailedText;
+      lastFailedText = null;
+      const row = retryBtn.closest(".chat-row");
+      if (row) row.remove();
+      if (t) {
+        if (chatHistory.length && chatHistory[chatHistory.length - 1].role === "user" && chatHistory[chatHistory.length - 1].content === t) chatHistory.pop();
+        sendChat(t);
+      }
+      return;
+    }
     const dismiss = e.target.closest("[data-ai-dismiss]");
     if (dismiss) { const card = dismiss.closest(".chat-pending"); if (card) card.remove(); }
   });
@@ -607,6 +671,7 @@ function initAIChat() {
     e.preventDefault();
     const v = $("#chatInput").value;
     $("#chatInput").value = "";
+    const _after = $("#chatInput"); if (_after) _after.style.height = "auto";
     sendChat(v);
   });
   $$("[data-suggest]").forEach((b) => b.addEventListener("click", () => sendChat(b.dataset.suggest)));
@@ -615,13 +680,34 @@ function initAIChat() {
     const nowHidden = suggPanel.classList.toggle("hidden");
     suggBtn.setAttribute("aria-expanded", String(!nowHidden));
   });
+  const _rawInput = $("#chatInput");
+  if (_rawInput && _rawInput.tagName === "INPUT") {
+    const ta = document.createElement("textarea");
+    ta.id = _rawInput.id; ta.className = _rawInput.className; ta.rows = 1;
+    ta.placeholder = _rawInput.placeholder || "Escribe tu mensaje…";
+    ta.setAttribute("aria-label", _rawInput.getAttribute("aria-label") || "Mensaje para la IA");
+    _rawInput.replaceWith(ta);
+  }
   const chatInputEl = $("#chatInput");
-  if (chatInputEl) chatInputEl.addEventListener("input", () => {
-    if (chatInputEl.value && suggPanel && !suggPanel.classList.contains("hidden")) {
-      suggPanel.classList.add("hidden");
-      if (suggBtn) suggBtn.setAttribute("aria-expanded", "false");
-    }
-  });
+  if (chatInputEl) {
+    chatInputEl.addEventListener("input", () => {
+      chatInputEl.style.height = "auto";
+      chatInputEl.style.height = Math.min(chatInputEl.scrollHeight, 120) + "px";
+      if (chatInputEl.value && suggPanel && !suggPanel.classList.contains("hidden")) {
+        suggPanel.classList.add("hidden");
+        if (suggBtn) suggBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+    chatInputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const v = chatInputEl.value;
+        chatInputEl.value = "";
+        chatInputEl.style.height = "auto";
+        sendChat(v);
+      }
+    });
+  }
   const clearBtn = $("#btnClearChat");
   if (clearBtn) clearBtn.addEventListener("click", () => newChatConversation());
   const histBtn = $("#btnChatHistory"), histPanel = $("#chatHistoryPanel");
@@ -639,5 +725,18 @@ function initAIChat() {
   if (fab) fab.addEventListener("click", open);
   const top = $("#btnAIChat");
   if (top) top.addEventListener("click", open);
+  const sendBtn0 = $("#btnChatSend");
+  if (sendBtn0 && !$("#btnChatStop")) {
+    const stopBtn = document.createElement("button");
+    stopBtn.type = "button"; stopBtn.id = "btnChatStop";
+    stopBtn.className = "btn-danger chat-send chat-stop hidden";
+    stopBtn.setAttribute("aria-label", "Detener generación"); stopBtn.title = "Detener";
+    stopBtn.textContent = "■";
+    sendBtn0.parentNode.insertBefore(stopBtn, sendBtn0);
+    stopBtn.addEventListener("click", () => {
+      if (aiAbort) aiAbort.abort();
+      if (aiReqId) api("/erp/api/ai/stop", {method: "POST", body: {req_id: aiReqId}, quiet: true}).catch(() => {});
+    });
+  }
 }
 initAIChat();
