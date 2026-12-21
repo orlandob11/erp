@@ -13,7 +13,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
 <link rel="stylesheet" href="/erp/app/topbar.css?v=2">
-<link rel="stylesheet" href="/erp/app/style.css?v=32">
+<link rel="stylesheet" href="/erp/app/kit.css?v=5">
+<link rel="stylesheet" href="/erp/app/style.css?v=34">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
@@ -69,8 +70,13 @@
     <div id="offlineBar" class="offline-bar hidden"><span>Sin conexión — los módulos necesitan red en este momento.</span></div>
     <!-- ===== INICIO (Home screen: lo descubre el nucleo desde modules/) ===== -->
     <section id="view-inicio">
-      <h2 id="dashTitle">Inicio</h2>
-      <p class="hint" id="dashSub">Toca un icono para abrir el módulo.</p>
+      <div class="home-head">
+        <div>
+          <h2 id="dashTitle">Inicio</h2>
+          <p class="hint" id="dashSub">Toca un icono para abrir el módulo.</p>
+        </div>
+        <button type="button" id="btnOrganizeHome" class="btn-ghost btn-sm" aria-label="Reorganizar iconos">Organizar</button>
+      </div>
       <div class="app-grid" id="appGrid">
         <div class="app-tile" aria-hidden="true"><div class="skel skel-icon"></div><div class="skel skel-label"></div></div>
         <div class="app-tile" aria-hidden="true"><div class="skel skel-icon"></div><div class="skel skel-label"></div></div>
@@ -214,6 +220,7 @@
 </div>
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/erp/app/script.js?v=38"></script>
+<script src="/erp/app/homemenu.js?v=1"></script>
+<script src="/erp/app/script.js?v=40"></script>
 </body>
 </html>

@@ -362,6 +362,40 @@ $("#btnRefresh").addEventListener("click", () => {
 
 /* ================= HOME (apps descubiertas) ================= */
 let homeModulesById = {};
+let homeOrder = []; /* orden personalizado de iconos (persistido por usuario/empresa) */
+let homeEditing = false;
+function homeTileKey(el) { return el.dataset.module || el.dataset.homeKey || ""; }
+function applyHomeOrder(items) {
+  if (!homeOrder.length) return items;
+  const pos = {}; homeOrder.forEach((id, i) => { pos[id] = i; });
+  return items.slice().sort((x, y) => {
+    const px = homeTileKey(x) in pos ? pos[homeTileKey(x)] : 9999;
+    const py = homeTileKey(y) in pos ? pos[homeTileKey(y)] : 9999;
+    return px - py;
+  });
+}
+async function saveHomeOrder() {
+  const order = $$("#appGrid .app-tile").map(homeTileKey).filter(Boolean);
+  homeOrder = order;
+  try {
+    await api("/erp/api/home-order", {method: "POST", body: {order}, quiet: true});
+    toast("Orden guardado.");
+  } catch (e) { toast("No se pudo guardar el orden: " + e.message, true); }
+}
+function setHomeEditing(on) {
+  homeEditing = on;
+  const _sub = $("#dashSub");
+  if (_sub) {
+    if (on) { _sub._origTxt = _sub.textContent; _sub.textContent = "Modo organización: arrastra los iconos para reorganizarlos y pulsa Listo para guardar."; }
+    else if (_sub._origTxt) _sub.textContent = _sub._origTxt;
+  }
+  const grid = $("#appGrid");
+  if (grid) grid.classList.toggle("editing", on);
+  const btn = $("#btnOrganizeHome");
+  if (btn) { btn.textContent = on ? "Listo" : "Organizar"; btn.classList.toggle("btn-primary", on); btn.classList.toggle("btn-ghost", !on); }
+  if (!on && window.ERP && ERP.closeShortcutMenu) ERP.closeShortcutMenu();
+}
+const _btnOrg = $("#btnOrganizeHome"); if (_btnOrg) _btnOrg.addEventListener("click", () => setHomeEditing(!homeEditing));
 async function loadDashboard() {
   const d = await api("/erp/api/dashboard");
   company = d.company || company;
@@ -369,6 +403,7 @@ async function loadDashboard() {
   (d.modules || []).forEach((m) => { homeModulesById[m.id] = m; });
   $("#dashTitle").textContent = company || "Inicio";
   $("#dashSub").textContent = "Hola, " + esc((me && me.name) || "") + " — toca un icono para abrir el módulo. Manténlo presionado para atajos.";
+  try { homeOrder = ((await api("/erp/api/home-order", {quiet: true})).order) || []; } catch (e) { homeOrder = []; }
   /* Tiles como <button>, no <a>: en iOS un enlace con long-press abre la
      previsualizacion nativa y pelea con nuestro menu de atajos. */
   const tiles = (d.modules || []).filter((m) => !pendingModules.has(m.id)).map((m) =>
@@ -378,51 +413,29 @@ async function loadDashboard() {
     '<span class="app-name">' + esc(m.name) + "</span>" +
     (m.sub ? '<span class="app-sub">' + esc(m.sub) + "</span>" : "") +
     "</button>").join("");
-  const cuenta = '<button type="button" class="app-tile" id="tileCuenta" aria-label="Cuenta">' +
+  const cuenta = '<button type="button" class="app-tile" id="tileCuenta" data-home-key="__cuenta" aria-label="Cuenta">' +
     '<span class="app-icon has-img"><img class="app-icon-img" src="/erp/app/icon-512.png" alt="" draggable="false" onerror="this.style.display=\'none\'"></span>' +
     '<span class="app-name">Cuenta</span><span class="app-sub">Usuarios y ajustes</span></button>';
   $("#appGrid").innerHTML = tiles + cuenta || '<p class="hint" style="grid-column:1/-1">No hay módulos instalados todavía. Agrega una carpeta en <code>modules/</code> (ver <code>modules/_template</code>) y aparecerá aquí.</p>';
   const tc = $("#tileCuenta");
-  if (tc) tc.addEventListener("click", () => showView("cuenta"));
+  if (tc) tc.addEventListener("click", () => { if (!homeEditing) showView("cuenta"); });
   const aiTile = document.createElement("button");
   aiTile.type = "button";
   aiTile.className = "app-tile";
   aiTile.setAttribute("aria-label", "Asistente IA");
+  aiTile.dataset.homeKey = "__ai";
   aiTile.innerHTML = '<span class="app-icon" style="background:linear-gradient(145deg,#c084fc,#0f766e)">' + icon("sparkles") + '</span>' +
     '<span class="app-name">Asistente IA</span><span class="app-sub">Pregúntale al ERP</span>';
-  aiTile.addEventListener("click", () => openAIChat());
+  aiTile.addEventListener("click", () => { if (!homeEditing) openAIChat(); });
   $("#appGrid").appendChild(aiTile);
+  applyHomeOrder($$("#appGrid .app-tile")).forEach((el) => $("#appGrid").appendChild(el));
+  if (homeEditing) { const g = $("#appGrid"); if (g) g.classList.add("editing"); }
   prefetchModulesIdle(d.modules || []);
 }
 
 /* ================= MENU DE ATAJOS (long-press en el Home) =================
    Cada modulo declara "shortcuts" en su module.json; el nucleo agrega
    "Desactivar modulo" (solo admin, con Deshacer). */
-function closeShortcutMenu() {
-  const menu = $("#shortcutMenu");
-  if (menu) { menu.classList.add("hidden"); menu.innerHTML = ""; }
-  $$("#appGrid .longpressing").forEach((el) => el.classList.remove("longpressing"));
-}
-function showShortcutMenu(moduleId, x, y) {
-  const m = homeModulesById[moduleId];
-  const menu = $("#shortcutMenu");
-  if (!m || !menu) return;
-  const items = (m.shortcuts || []).map((s) =>
-    '<a class="sc-item" href="' + esc(s.url) + '" role="menuitem"><span class="sc-ico">' + (ICONS[s.icon] ? icon(s.icon) : esc(s.icon || "•")) + "</span><span>" + esc(s.label) + "</span></a>").join("");
-  const admin = me && me.role === "admin";
-  menu.innerHTML =
-    '<div class="sc-head"><img src="' + esc(m.icon) + '" alt=""><span>' + esc(m.name) + "</span></div>" + items +
-    (admin ? '<div class="sc-divider"></div><button type="button" class="sc-item danger" data-sc-disable="' + esc(m.id) + '" role="menuitem"><span class="sc-ico">' + icon("power") + '</span><span>Desactivar módulo</span></button>' : "");
-  menu.classList.remove("hidden");
-  const w = menu.offsetWidth || 260, hgt = menu.offsetHeight || 160;
-  let left = Math.max(8, Math.min(x, window.innerWidth - w - 8));
-  let top = y + 8;
-  if (top + hgt > window.innerHeight - 8) top = Math.max(8, y - hgt - 8);
-  menu.style.left = left + "px";
-  menu.style.top = top + "px";
-  const dis = menu.querySelector("[data-sc-disable]");
-  if (dis) dis.addEventListener("click", () => { closeShortcutMenu(); desactivarModulo(m); });
-}
 async function desactivarModulo(m) {
   await undoableDelete({
     title: "Desactivar módulo",
@@ -434,52 +447,65 @@ async function desactivarModulo(m) {
     onDone: () => { pendingModules.delete(m.id); loadModulesAdmin().catch(() => {}); loadDashboard().catch(() => {}); },
   });
 }
-let lpTimer = null, lpFired = false, lpTile = null, lpStartX = 0, lpStartY = 0;
-function clearLongPress() {
-  if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
-  if (lpTile) lpTile.classList.remove("longpressing");
-}
+if (window.ERP && ERP.bindHomeMenu) ERP.bindHomeMenu($("#appGrid"), {
+  resolve: (id) => homeModulesById[id],
+  editing: () => homeEditing,
+  prefetch: (m) => prefetchModule(m),
+  menuFor: (m) => ({showDisable: !!(me && me.role === "admin"), onDisable: () => desactivarModulo(m)}),
+  onTileClick: (tile) => { location.href = tile.dataset.url; },
+});
+let homeDrag = null;
 $("#appGrid").addEventListener("pointerdown", (e) => {
-  const tile = e.target.closest("[data-module]");
-  if (!tile) return;
-  prefetchModule(homeModulesById[tile.dataset.module]); // calienta pagina+icono antes del click
-  lpFired = false; lpTile = tile; lpStartX = e.clientX; lpStartY = e.clientY;
-  tile.classList.add("longpressing");
-  lpTimer = setTimeout(() => {
-    lpTimer = null; lpFired = true;
-    tile.classList.remove("longpressing");
-    try { if (navigator.vibrate) navigator.vibrate(10); } catch (err) { /* noop */ }
-    const r = tile.getBoundingClientRect();
-    showShortcutMenu(tile.dataset.module, r.left, r.bottom);
-  }, 480);
-});
-$("#appGrid").addEventListener("pointermove", (e) => {
-  if (!lpTimer) return;
-  if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > 12) clearLongPress();
-});
-$("#appGrid").addEventListener("pointerup", clearLongPress);
-$("#appGrid").addEventListener("pointercancel", clearLongPress);
-$("#appGrid").addEventListener("pointerleave", clearLongPress);
-$("#appGrid").addEventListener("click", (e) => {
-  if (lpFired) { e.preventDefault(); e.stopPropagation(); } // no resetea: lo consume el bubble
-}, true);
-$("#appGrid").addEventListener("click", (e) => {
-  if (lpFired) { lpFired = false; return; } // fue long-press: no navegar
-  const tile = e.target.closest("[data-module]");
-  if (tile) location.href = tile.dataset.url;
-});
-$("#appGrid").addEventListener("contextmenu", (e) => {
-  const tile = e.target.closest("[data-module]");
+  if (!homeEditing) return;
+  const tile = e.target.closest(".app-tile");
   if (!tile) return;
   e.preventDefault();
-  clearLongPress();
-  showShortcutMenu(tile.dataset.module, e.clientX || tile.getBoundingClientRect().left, e.clientY || tile.getBoundingClientRect().bottom);
+  const r = tile.getBoundingClientRect();
+  const slot = document.createElement("div");
+  slot.className = "app-tile app-slot";
+  slot.style.height = r.height + "px";
+  slot.setAttribute("aria-hidden", "true");
+  tile.parentNode.insertBefore(slot, tile.nextSibling);
+  homeDrag = { tile, slot, pointerId: e.pointerId, baseL: r.left, baseT: r.top, x0: e.clientX, y0: e.clientY };
+  tile.classList.add("drag-src");
+  tile.style.position = "fixed";
+  tile.style.left = r.left + "px"; tile.style.top = r.top + "px";
+  tile.style.width = r.width + "px"; tile.style.zIndex = "60"; tile.style.pointerEvents = "none";
 });
-document.addEventListener("pointerdown", (e) => {
-  const menu = $("#shortcutMenu");
-  if (menu && !menu.classList.contains("hidden") && !menu.contains(e.target) && !e.target.closest("[data-module]")) closeShortcutMenu();
+document.addEventListener("pointermove", (e) => {
+  if (!homeDrag || e.pointerId !== homeDrag.pointerId) return;
+  const {tile, slot, baseL, baseT} = homeDrag;
+  tile.style.left = (baseL + e.clientX - homeDrag.x0) + "px";
+  tile.style.top = (baseT + e.clientY - homeDrag.y0) + "px";
+  const grid = $("#appGrid");
+  if (!grid) return;
+  const others = $$("#appGrid .app-tile").filter((el) => el !== tile && el !== slot);
+  let before = null;
+  for (const el of others) {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (e.clientY < cy - r.height / 2 || (Math.abs(e.clientY - cy) <= r.height / 2 && e.clientX < cx)) { before = el; break; }
+  }
+  if (before) grid.insertBefore(slot, before); else grid.appendChild(slot);
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeShortcutMenu(); });
+document.addEventListener("pointerup", (e) => {
+  if (!homeDrag || e.pointerId !== homeDrag.pointerId) return;
+  const {tile, slot} = homeDrag;
+  slot.replaceWith(tile);
+  tile.classList.remove("drag-src");
+  tile.style.cssText = "";
+  homeDrag = null;
+  saveHomeOrder();
+});
+document.addEventListener("pointercancel", (e) => {
+  if (!homeDrag || e.pointerId !== homeDrag.pointerId) return;
+  const {tile, slot} = homeDrag;
+  slot.replaceWith(tile);
+  tile.classList.remove("drag-src");
+  tile.style.cssText = "";
+  homeDrag = null;
+});
+/* cierre por click fuera / Escape: lo registra ERP.bindHomeMenu (app/homemenu.js) */
 
 /* ================= MODULOS INSTALADOS (admin) ================= */
 async function loadModulesAdmin() {

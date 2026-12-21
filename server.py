@@ -138,6 +138,10 @@ def _create_core_schema(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_company_created ON audit_events(company_id, created_at)")
     conn.execute("""CREATE TABLE IF NOT EXISTS login_attempts (
         key TEXT NOT NULL, ts REAL NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS user_prefs (
+        user_id TEXT NOT NULL, company_id TEXT NOT NULL DEFAULT '', key TEXT NOT NULL,
+        value TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+        PRIMARY KEY(user_id, company_id, key))""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_login_attempts_key_ts ON login_attempts(key, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_subs_company ON subscriptions(company_id)")
     _ts = now_iso()
@@ -816,10 +820,11 @@ def module_shortcuts(m):
         url = clean_str(s.get("url"), 200)
         if not url.startswith(m["page"]):
             continue
+        _ico = str(s.get("icon") or "").strip()[:24]
         out.append({
             "id": clean_str(s.get("id"), 40),
             "label": clean_str(s.get("label"), 60) or clean_str(s.get("id"), 40),
-            "icon": clean_str(s.get("icon"), 8) or "•",
+            "icon": _ico if re.fullmatch(r"[a-z0-9][a-z0-9-]*", _ico) else "•",
             "url": url,
         })
     return out
@@ -898,6 +903,18 @@ def _ai_stop(user_id, req_id):
         ev.set()
         return True
     return False
+
+
+def _clean_home_order(raw):
+    """Valida la lista de ids del Home: strings cortos [a-z0-9_-], sin duplicados."""
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for x in raw[:100]:
+        v = str(x or "").strip()[:40]
+        if v and v not in out and re.fullmatch(r"[a-z0-9_-]+", v):
+            out.append(v)
+    return out
 
 
 def _ai_config(conn, override=None):
@@ -1780,6 +1797,24 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+        if path == "/api/home-order":
+            user = self.require_auth()
+            if not user:
+                return
+            _cdb = get_db()
+            try:
+                _row = _cdb.execute("SELECT value FROM user_prefs WHERE user_id=? AND company_id=? AND key='home_order'",
+                                    (user["id"], user.get("company_id") or "")).fetchone()
+            finally:
+                _cdb.close()
+            _order = []
+            if _row:
+                try:
+                    _order = _clean_home_order(json.loads(_row["value"] or "[]"))
+                except Exception:
+                    _order = []
+            self.json({"order": _order})
+            return
         if path == "/api/ai/settings":
             if not self.require_auth():
                 return
@@ -2299,6 +2334,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"ok": True})
             finally:
                 conn.close()
+            return
+        if path == "/api/home-order":
+            user = self.require_auth()
+            if not user:
+                return
+            data = self.body()
+            if data is None:
+                return self.json({"error": "datos invalidos"}, 400)
+            _order = _clean_home_order(data.get("order"))
+            _cdb = get_db()
+            try:
+                _cdb.execute("""INSERT INTO user_prefs (user_id, company_id, key, value, updated_at) VALUES (?,?,?,?,?)
+                    ON CONFLICT(user_id, company_id, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+                             (user["id"], user.get("company_id") or "", "home_order", json.dumps(_order), now_iso()))
+                _cdb.commit()
+            finally:
+                _cdb.close()
+            self.json({"ok": True, "order": _order})
             return
         if path == "/api/companies":
             if not self.require_super():
