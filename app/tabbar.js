@@ -15,6 +15,7 @@
 (function () {
   "use strict";
   var state = { items: [], active: null, onSelect: null };
+  var tabsCfg = null, segBound = false;
   var lens = null;
   var drag = null; /* {pointerId, startX, captured, downId} */
   var ignoreClick = null; /* {id, until} click nativo tras un arrastre (red de seguridad) */
@@ -130,6 +131,19 @@
   document.addEventListener("pointerup", function (e) { endDrag(e, true); });
   document.addEventListener("pointercancel", function (e) { endDrag(e, false); });
   window.addEventListener("resize", function () { placeLens(false); });
+  function syncSegs(id) {
+    var segs = document.querySelectorAll("[data-tab-seg]");
+    for (var i = 0; i < segs.length; i++) segs[i].classList.toggle("active", segs[i].dataset.tabSeg === id);
+  }
+  function setActiveTab(id) {
+    state.active = id;
+    var panels = document.querySelectorAll("[data-tab-panel]");
+    for (var i = 0; i < panels.length; i++) panels[i].classList.toggle("hidden", panels[i].dataset.tabPanel !== id);
+    syncSegs(id);
+    render();
+    if (tabsCfg && tabsCfg.onTab) tabsCfg.onTab(id);
+    if (tabsCfg && tabsCfg.onSetTab) tabsCfg.onSetTab(id);
+  }
   window.ERP = window.ERP || {};
   window.ERP.setModuleTabs = function (items, activeId, onSelect) {
     state.items = items || [];
@@ -137,6 +151,34 @@
     if (onSelect !== undefined) state.onSelect = onSelect;
     render();
   };
-  window.ERP.setActiveModuleTab = function (id) { state.active = id; render(); };
+  window.ERP.setActiveModuleTab = function (id) { state.active = id; syncSegs(id); render(); };
+  window.ERP.setActiveTab = setActiveTab;
+  window.ERP.getActiveTab = function () { return state.active; };
+  window.ERP.getModuleTabs = function () { return state.items; };
+  window.ERP.initModuleTabs = function (cfg) {
+    tabsCfg = cfg || {};
+    if (!segBound) {
+      segBound = true;
+      document.querySelectorAll("[data-tab-seg]").forEach(function (b) {
+        b.addEventListener("click", function () { setActiveTab(b.dataset.tabSeg); });
+      });
+    }
+    var first = (tabsCfg.tabs && tabsCfg.tabs[0]) || null;
+    window.ERP.setModuleTabs(tabsCfg.tabs || [], first ? first.id : null, function (tab) {
+      if (tab.go) tab.go(); else setActiveTab(tab.id);
+    });
+    if (first) setActiveTab(first.id);
+  };
+  /* FAB flotante compartido: el modulo solo declara etiqueta/accion/visibilidad. */
+  window.ERP.setFab = function (o) {
+    o = o || {};
+    var el = document.getElementById(o.id || "fab");
+    if (!el) return;
+    var visible = ("visible" in o) ? o.visible : !!o.action;
+    el.classList.toggle("hidden", !visible);
+    if (o.label !== undefined) { el.setAttribute("aria-label", o.label); el.title = o.label; }
+    if (o.report !== undefined) el.classList.toggle("report", !!o.report);
+    if ("action" in o) el.onclick = o.action || null;
+  };
   window.ERP.renderModuleTabbar = render;
 })();

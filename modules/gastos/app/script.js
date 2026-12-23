@@ -133,13 +133,14 @@ function daysSinceSubmitted(r) {
   return d >= 0 ? d : null;
 }
 const PENDING_ALERT_DAYS = 7;
-function isAging(r) { const d = daysSinceSubmitted(r); return d !== null && d >= PENDING_ALERT_DAYS; }
+function isAging(r) { if (!r || r.status === "paid") return false; const d = daysSinceSubmitted(r); return d !== null && d >= PENDING_ALERT_DAYS; }
 function submittedAgoText(r) {
   const d = daysSinceSubmitted(r);
   if (d === null) return "";
   return d === 0 ? " · Enviado hoy" : " · Enviado hace " + d + " día" + (d === 1 ? "" : "s");
 }
 function agingBadge(r) {
+  if (!r || r.status === "paid") return "";
   const d = daysSinceSubmitted(r);
   if (d === null || d < PENDING_ALERT_DAYS) return "";
   return ' <span class="badge badge-aging">' + icon("alert") + ' ' + d + " días sin pagar</span>";
@@ -263,6 +264,88 @@ function openExpenseSheet(exp) {
   renderPhotoPreview();
   openSheet("expenseSheet");
 }
+
+/* ---------- Escaneo QR de factura (mismo parseo DGII que el 606, via kit) ---------- */
+let expScanHandle = null;
+let scanVendorCache = {};
+try { scanVendorCache = JSON.parse(localStorage.getItem("erp-gastos-vendors-rnc") || "{}") || {}; } catch (e) { scanVendorCache = {}; }
+function rememberScanVendor(rnc, name) {
+  if (!rnc || !name) return;
+  scanVendorCache[rnc] = name;
+  try { localStorage.setItem("erp-gastos-vendors-rnc", JSON.stringify(scanVendorCache)); } catch (e) {}
+}
+function parseScanDate(v) {
+  const t = String(v || "").trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[1] + "-" + m[2] + "-" + m[3];
+  m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (m) return m[3] + "-" + m[2] + "-" + m[1];
+  m = t.match(/^(\d{2})(\d{2})(\d{4})$/);
+  if (m) return m[3] + "-" + m[2] + "-" + m[1];
+  return "";
+}
+function setExpScanStatus(txt, live) {
+  const t = $("#expScanStatusText"); if (t) t.textContent = txt;
+  const d = $("#expScanDot"); if (d) d.className = "status-dot" + (live ? " live" : "");
+  const ph = $("#expScanPlaceholder"); if (ph) ph.style.display = live ? "none" : "";
+  const ret = $("#expScanReticle"); if (ret) ret.classList.toggle("hidden", !live);
+}
+async function handleExpenseScannedQR(text) {
+  const rec = window.ERP && ERP.parseFacturaQR ? ERP.parseFacturaQR(text) : null;
+  if (!rec) {
+    toast("QR no reconocido: " + (String(text).length > 120 ? String(text).slice(0, 120) + "…" : text), true);
+    if (window.ERP) { ERP.scanBeep(220, 250); ERP.scanFeedback(true); }
+    return;
+  }
+  stopExpenseScan();
+  closeSheet("expScanSheet");
+  if (rec.monto_total) $("#exAmount").value = rec.monto_total.toFixed(2);
+  const d = parseScanDate(rec.fecha);
+  if (d) $("#exDate").value = d;
+  let vendor = "";
+  if (rec.rnc_emisor) {
+    vendor = scanVendorCache[rec.rnc_emisor] || "";
+    if (!vendor && window.promptDialog) {
+      const nm = await promptDialog({title: "Vendedor", label: "Nombre del vendedor (RNC " + rec.rnc_emisor + ")", placeholder: "Ej.: Supermercado Nacional", confirmText: "Guardar"});
+      if (nm && nm.trim()) { vendor = nm.trim(); rememberScanVendor(rec.rnc_emisor, vendor); }
+      else vendor = rec.rnc_emisor;
+    } else if (!vendor) vendor = rec.rnc_emisor;
+  }
+  if (vendor) $("#exVendor").value = vendor;
+  if (window.ERP) ERP.scanFeedback(false);
+  toast("Factura escaneada: " + (rec.monto_total ? fmtC(Math.round(rec.monto_total * 100)) : "monto no detectado") + (vendor ? " · " + vendor : "") + ". Agrega la descripción.");
+  setTimeout(() => { const el = $("#exDesc"); if (el) el.focus(); }, 120);
+}
+async function startExpenseScan() {
+  if (expScanHandle) return;
+  try {
+    expScanHandle = await ERP.scanQR($("#expScanVideo"), {
+      onText: (code) => { handleExpenseScannedQR(code); },
+      onStatus: (s2) => setExpScanStatus(s2, true),
+    });
+    setExpScanStatus("Escaneando…", true);
+    $("#btnExpScanStart").classList.add("hidden");
+    $("#btnExpScanStop").classList.remove("hidden");
+  } catch (e) {
+    toast("No se pudo acceder a la cámara. Verifica los permisos del navegador.", true);
+  }
+}
+function stopExpenseScan() {
+  if (expScanHandle) { expScanHandle.stop(); expScanHandle = null; }
+  setExpScanStatus("En espera", false);
+  const a = $("#btnExpScanStart"), b = $("#btnExpScanStop");
+  if (a) a.classList.remove("hidden");
+  if (b) b.classList.add("hidden");
+}
+$("#btnScanExpenseQR").addEventListener("click", () => { openSheet("expScanSheet"); setTimeout(startExpenseScan, 350); });
+$("#btnExpScanStart").addEventListener("click", startExpenseScan);
+$("#btnExpScanStop").addEventListener("click", stopExpenseScan);
+$("#btnExpScanFlash").addEventListener("click", () => { if (expScanHandle) expScanHandle.toggleFlash(); });
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.id === "expScanSheet") stopExpenseScan();
+  else if (e.target.closest && e.target.closest("#expScanSheet [data-sheet-close]")) stopExpenseScan();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopExpenseScan(); });
 $("#btnCancelExpense").addEventListener("click", () => closeSheet("expenseSheet"));
 $("#btnDeleteExpense").addEventListener("click", async () => {
   const exp = editingExpense;
@@ -663,36 +746,15 @@ let detailOpen = false;
    Cada modulo declara sus tabs; las secciones llevan data-tab-panel="<id>"
    y el control de escritorio, botones [data-tab-seg="<id>"]. En movil
    manda el tab-bar inferior; al cambiar de tab se muestra su panel. */
-let activeTabId = null, moduleTabsCfg = [], tabsOnTab = null;
-function renderModuleTabbar() {
-  if (window.ERP && ERP.setModuleTabs) ERP.setModuleTabs(moduleTabsCfg, activeTabId);
-}
-function setActiveTab(id) {
-  activeTabId = id; gTab = id;
-  $$("[data-tab-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.tabPanel !== id));
-  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === id));
-  renderModuleTabbar();
-  if (tabsOnTab) tabsOnTab(id);
-  updateFab();
-}
-function initModuleTabs(cfg) {
-  moduleTabsCfg = cfg.tabs; tabsOnTab = cfg.onTab || null;
-  $("#moduleTabbar").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-mtab]");
-    if (!b) return;
-    const t = moduleTabsCfg.find((x) => x.id === b.dataset.mtab);
-    if (t && t.go) t.go(); else setActiveTab(b.dataset.mtab);
-  });
-  $$("[data-tab-seg]").forEach((b) => b.addEventListener("click", () => setActiveTab(b.dataset.tabSeg)));
-  setActiveTab(cfg.tabs[0].id);
-}
+function setActiveTab(id) { gTab = id; ERP.setActiveTab(id); }
+function renderModuleTabbar() { if (window.ERP) ERP.setActiveModuleTab(ERP.getActiveTab()); }
 function showDetailView() {
   detailOpen = true; currentView = "reporte-detalle";
   $("#view-gastos").classList.add("hidden");
   $("#view-report-detail").classList.remove("hidden");
-  activeTabId = "reportes"; gTab = "reportes";
-  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === "reportes"));
-  renderModuleTabbar(); updateFab();
+  gTab = "reportes";
+  if (window.ERP) ERP.setActiveModuleTab("reportes");
+  updateFab();
   window.scrollTo({top: 0});
 }
 function showListView() {
@@ -708,9 +770,8 @@ function updateFab() {
     if (gTab === "gastos") { label = "Nuevo gasto"; action = () => openExpenseSheet(); }
     else { label = "Nuevo reporte"; action = () => openExpReportSheet(); }
   }
-  fab.classList.toggle("hidden", !action);
-  fab.setAttribute("aria-label", label);
-  fab.onclick = action;
+  if (window.ERP && ERP.setFab) ERP.setFab({label, action});
+  else { fab.classList.toggle("hidden", !action); fab.setAttribute("aria-label", label); fab.onclick = action; }
 }
 $("#btnNewExpense").addEventListener("click", () => openExpenseSheet());
 $("#btnRefresh").addEventListener("click", () => {
@@ -725,12 +786,13 @@ $("#btnRefresh").addEventListener("click", () => {
   } catch (e) {
     location.href = "/erp/"; return;
   }
-  initModuleTabs({
+  ERP.initModuleTabs({
     tabs: [
       {id: "gastos", label: "Gastos", icon: "receipt", go: () => { showListView(); setActiveTab("gastos"); loadGastos(); }},
       {id: "reportes", label: "Reportes", icon: "file", go: () => { showListView(); setActiveTab("reportes"); }},
     ],
     onTab: (id) => { if (id === "reportes") loadExpReports(); },
+    onSetTab: () => { gTab = ERP.getActiveTab(); updateFab(); },
   });
   const _bp = new URLSearchParams(location.search);
   if (_bp.get("accion") === "buscar" && _bp.get("q")) {

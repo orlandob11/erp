@@ -260,6 +260,36 @@ function setupSheetDrag() {
     });
   });
 }
+function ensureShellDom() {
+  var host = document.body || document.documentElement;
+  if (!host) return;
+  if (!$("#loadingBar")) { var lb = document.createElement("div"); lb.id = "loadingBar"; lb.className = "loading-bar hidden"; lb.innerHTML = "<span></span>"; host.insertBefore(lb, host.firstChild); }
+  if (!$("#pageLoader")) { var pl = document.createElement("div"); pl.id = "pageLoader"; pl.className = "page-loader hidden"; pl.innerHTML = '<div class="spinner" aria-hidden="true"></div><span>Cargando…</span>'; host.insertBefore(pl, host.firstChild); }
+  if (!$("#dialogRoot")) { var dr = document.createElement("div"); dr.id = "dialogRoot"; host.appendChild(dr); }
+  if (!$("#toast")) { var ts = document.createElement("div"); ts.id = "toast"; ts.className = "toast hidden"; host.appendChild(ts); }
+}
+var ERP_CHAT_SHEET_HTML = "<div id=\"aiChatSheet\" class=\"sheet-backdrop hidden\">\n  <div class=\"sheet chat-sheet\" role=\"dialog\" aria-modal=\"true\">\n    <div class=\"sheet-grip\"></div>\n    <div class=\"chat-topbar\">\n      <div class=\"chat-topbar-title\"><span class=\"chat-avatar lg\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z\"/><path d=\"M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z\"/></svg></span><div><div class=\"chat-title\">Asistente IA</div><div class=\"chat-subtitle\" id=\"aiStatusLine\">En línea</div></div></div>\n      <div class=\"chat-top-actions\">\n        <button type=\"button\" class=\"chat-top-icon\" id=\"btnChatHistory\" title=\"Historial\" aria-label=\"Ver historial\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg></button>\n        <button type=\"button\" class=\"chat-top-icon\" id=\"btnNewChatTop\" title=\"Nuevo chat\" aria-label=\"Nuevo chat\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/><path d=\"M12 7v6M9 10h6\"/></svg></button>\n        <button type=\"button\" class=\"sheet-close chat-top-close\" data-sheet-close aria-label=\"Cerrar\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button>\n      </div>\n    </div>\n    <div id=\"chatHistoryPanel\" class=\"chat-history-panel hidden\">\n      <div class=\"chat-history-head\"><span>Historial</span><button type=\"button\" class=\"icon-btn\" id=\"btnCloseHistory\" aria-label=\"Cerrar historial\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div>\n      <div id=\"chatHistoryList\"></div>\n    </div>\n    <div id=\"chatMessages\" class=\"chat-messages\"></div>\n    <div id=\"chatSuggests\" class=\"chips hidden\" style=\"margin:10px 0 0\">__CHIPS__</div>\n    <form id=\"chatForm\" class=\"chat-form\">\n      <button type=\"button\" id=\"btnSuggests\" class=\"icon-btn\" title=\"Sugerencias\" aria-expanded=\"false\" aria-label=\"Mostrar sugerencias\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 18h6\"/><path d=\"M10 22h4\"/><path d=\"M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z\"/></svg></button>\n      <input id=\"chatInput\" autocomplete=\"off\" placeholder=\"Escribe tu mensaje…\" aria-label=\"Mensaje para la IA\">\n      <button type=\"submit\" class=\"btn-primary chat-send\" id=\"btnChatSend\" aria-label=\"Enviar\">➤</button>\n    </form>\n  </div>\n</div>";
+function ensureChatDom() {
+  var host = document.body || document.documentElement;
+  if (!host) return;
+  if (!$("#btnAIChatFloat")) {
+    var b = document.createElement("button");
+    b.type = "button"; b.id = "btnAIChatFloat"; b.className = "ai-fab";
+    b.setAttribute("aria-label", "Abrir asistente IA"); b.title = "Asistente IA";
+    b.innerHTML = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="ai-fab-badge hidden" id="aiFabBadge"></span>';
+    host.appendChild(b);
+  }
+  if (!$("#chatMessages")) {
+    var sugg = (window.ERP && ERP.chatSuggests) || [["Resumen de hoy", "¿Cómo va el negocio hoy? Dame un resumen"], ["Gastos por reportar", "¿Cuánto dinero tengo por reportar en gastos?"], ["Empleados activos", "¿Quiénes son mis empleados activos y cuánto ganan?"]];
+    var chips = sugg.map(function (c) { return '<button type="button" class="chip" data-suggest="' + esc(c[1]) + '">' + esc(c[0]) + "</button>"; }).join("");
+    var wrap = document.createElement("div");
+    wrap.innerHTML = ERP_CHAT_SHEET_HTML.replace("__CHIPS__", chips);
+    var sheetEl = wrap.firstElementChild;
+    if (sheetEl) host.appendChild(sheetEl);
+  }
+}
+ensureShellDom();
+ensureChatDom();
 setupSheetDrag();
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
 document.addEventListener("click", (e) => { if (e.target.classList && e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
@@ -268,6 +298,151 @@ function showErr(id, err) { const el = $("#" + id); if (!el) return; el.textCont
 function todayISO() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso); }
 function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
+/* ---------- Escaneo QR (compartido; en Impuestos el 606 usa su flujo propio sobre el mismo parseo) ---------- */
+let _scanLastRaw = "", _scanLastAt = 0, _scanAudio = null, _scanFlashOn = false;
+function scanBeep(freq, ms) {
+  try {
+    if (!_scanAudio) _scanAudio = new (window.AudioContext || window.webkitAudioContext)();
+    if (_scanAudio.state === "suspended") _scanAudio.resume();
+    const o = _scanAudio.createOscillator(), g = _scanAudio.createGain();
+    o.frequency.value = freq; o.type = "sine"; g.gain.value = 0.08;
+    o.connect(g); g.connect(_scanAudio.destination);
+    o.start(); o.stop(_scanAudio.currentTime + (ms || 120) / 1000);
+  } catch (e) {}
+}
+function scanFeedback(err) { try { if (navigator.vibrate) navigator.vibrate(err ? [60, 40, 60] : 40); } catch (e) {} }
+function _scanDetector() {
+  if (window.__bd) return window.__bd;
+  if (window.BarcodeDetector) { try { window.__bd = new BarcodeDetector({formats: ["qr_code"]}); } catch (e) { window.__bd = null; } }
+  return window.__bd;
+}
+async function _scanDecode(cv, ctx2) {
+  const bd = _scanDetector();
+  if (bd) { try { const res = await bd.detect(cv); if (res && res.length) return res[0].rawValue || ""; } catch (e) {} }
+  try {
+    const img = ctx2.getImageData(0, 0, cv.width, cv.height);
+    const code = window.jsQR ? window.jsQR(img.data, cv.width, cv.height, {inversionAttempts: "attemptBoth"}) : null;
+    if (code && code.data) return code.data;
+  } catch (e) {}
+  return "";
+}
+function _scanContrast(ctx2, w, h) {
+  try {
+    const img = ctx2.getImageData(0, 0, w, h); const d = img.data;
+    let min = 255, max = 0;
+    for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (v < min) min = v; if (v > max) max = v; }
+    const range = Math.max(1, max - min);
+    for (let i = 0; i < d.length; i += 4) {
+      const c = Math.max(0, Math.min(255, Math.round((d[i] + d[i + 1] + d[i + 2]) / 3 * 255 / range)));
+      d[i] = c; d[i + 1] = c; d[i + 2] = c;
+    }
+    ctx2.putImageData(img, 0, 0);
+  } catch (e) {}
+}
+/* Parseo del QR de factura electronica (DGII e-CF), igual que el 606:
+   devuelve {encf, rnc_emisor, rnc_comprador, fecha, monto_total, itbis, ...} o null. */
+function parseFacturaQR(text) {
+  const raw = String(text || "").trim();
+  let params;
+  try { params = new URL(raw).searchParams; }
+  catch (e) {
+    params = new URLSearchParams(raw.replace(/[{}"]/g, "").split(/[,;\s]+/).map((s) => {
+      const i = s.indexOf(":");
+      return i > -1 ? s.substring(0, i) + "=" + s.substring(i + 1) : s;
+    }).filter((s) => s.indexOf("=") > -1).join("&"));
+  }
+  const ci = (name) => {
+    const lower = name.toLowerCase(); let found = "";
+    params.forEach((v, kk) => { if (kk.toLowerCase() === lower) found = v; });
+    return found;
+  };
+  const digits = (v) => String(v || "").replace(/\D/g, "");
+  const encf = ci("encf");
+  const montoStr = ci("montototal") || ci("monto") || ci("total") || ci("totalpagado") || "";
+  const montoTotal = parseFloat(String(montoStr).replace(",", ".")) || 0;
+  if (!encf && !montoTotal) return null;
+  return {
+    encf: encf,
+    rnc_emisor: digits(ci("rncemisor") || ci("rnc")),
+    rnc_comprador: digits(ci("rnccomprador")),
+    fecha: ci("fechaemision") || ci("fecha"),
+    monto_total: montoTotal,
+    itbis: montoTotal > 0 ? Math.round(montoTotal / 118 * 18 * 100) / 100 : 0,
+    exento: false,
+    fecha_firma: ci("fechafirma"),
+    codigo_seguridad: ci("codigoseguridad") || ci("codigo"),
+    source_url: raw.replace("/eCF/", "/ecf/"),
+    raw: raw,
+  };
+}
+async function scanQR(videoEl, opts) {
+  opts = opts || {};
+  const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}});
+  videoEl.srcObject = stream;
+  await videoEl.play();
+  const track = stream.getVideoTracks()[0];
+  try {
+    const caps = track.getCapabilities();
+    const modes = caps.focusMode || [];
+    if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
+    else if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
+  } catch (e) {}
+  videoEl.addEventListener("click", () => {
+    try {
+      if (!track.getCapabilities) return;
+      const modes = track.getCapabilities().focusMode || [];
+      if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
+      else if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
+    } catch (e) {}
+  });
+  const cv = document.createElement("canvas");
+  const ctx2 = cv.getContext("2d", {willReadFrequently: true});
+  let alive = true;
+  async function loop() {
+    if (!alive) return;
+    requestAnimationFrame(loop);
+    if (videoEl.readyState < videoEl.HAVE_ENOUGH_DATA) return;
+    const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+    if (!vw || !vh) return;
+    const scale = Math.min(1, 960 / Math.max(vw, vh));
+    cv.width = Math.round(vw * scale); cv.height = Math.round(vh * scale);
+    try { ctx2.drawImage(videoEl, 0, 0, cv.width, cv.height); } catch (e) { return; }
+    _scanContrast(ctx2, cv.width, cv.height);
+    const code = await _scanDecode(cv, ctx2);
+    const now = Date.now();
+    if (code) {
+      if (code !== _scanLastRaw || now - _scanLastAt > 4000) {
+        _scanLastRaw = code; _scanLastAt = now;
+        if (opts.beep !== false) scanBeep(880, 120);
+        if (opts.onStatus) opts.onStatus("QR detectado");
+        if (opts.onText) opts.onText(code);
+      }
+    } else if (now - _scanLastAt > 1500) _scanLastRaw = "";
+  }
+  loop();
+  return {
+    stop: () => {
+      alive = false;
+      try { if (track.getCapabilities && track.getCapabilities().torch && _scanFlashOn) track.applyConstraints({advanced: [{torch: false}]}).catch(() => {}); } catch (e) {}
+      _scanFlashOn = false;
+      stream.getTracks().forEach((t) => t.stop());
+    },
+    toggleFlash: async () => {
+      try {
+        const caps = track.getCapabilities();
+        if (!caps || !caps.torch) { toast("Flash no disponible.", true); return false; }
+        _scanFlashOn = !_scanFlashOn;
+        await track.applyConstraints({advanced: [{torch: _scanFlashOn}]});
+        return _scanFlashOn;
+      } catch (e) { toast("No se pudo controlar el flash.", true); return _scanFlashOn; }
+    },
+  };
+}
+window.ERP = window.ERP || {};
+window.ERP.scanQR = scanQR;
+window.ERP.parseFacturaQR = parseFacturaQR;
+window.ERP.scanBeep = scanBeep;
+window.ERP.scanFeedback = scanFeedback;
 /* ===== Chat IA global (sheet flotante; este mismo bloque va en el nucleo y en cada modulo) =====
    Requiere en el HTML: #btnAIChatFloat, sheet #aiChatSheet con
    #chatMessages, chips [data-suggest], form #chatForm con #chatInput. */
@@ -607,6 +782,7 @@ async function continueAIChat(label) {
   aiInFlight = Math.max(0, aiInFlight - 1); if (!aiSheetOpen()) aiUnread = true; refreshAiFabBadge();
 }
 function initAIChat() {
+  ensureChatDom();
   if (!$("#chatMessages")) return;
   const _cm = $("#chatMessages");
   if (!_cm.getAttribute("role")) _cm.setAttribute("role", "log");
@@ -720,7 +896,7 @@ function initAIChat() {
   if (closeHistBtn) closeHistBtn.addEventListener("click", () => { if (histPanel) histPanel.classList.add("hidden"); });
   const newChatBtn = $("#btnNewChatTop");
   if (newChatBtn) newChatBtn.addEventListener("click", () => newChatConversation());
-  const open = () => openAIChat();
+  const open = () => { if (aiSheetOpen()) closeSheet("aiChatSheet"); else openAIChat(); };
   const fab = $("#btnAIChatFloat");
   if (fab) fab.addEventListener("click", open);
   const top = $("#btnAIChat");

@@ -119,28 +119,8 @@ function attachCalendars(rootEl) {
    data-tab-panel="<id>" y el control de escritorio, botones
    [data-tab-seg="<id>"]. En movil manda el tab-bar inferior; en
    escritorio, el segmentado. Ambos comparten setActiveTab(). */
-let activeTabId = null, moduleTabsCfg = [], tabsOnTab = null;
-function renderModuleTabbar() {
-  if (window.ERP && ERP.setModuleTabs) ERP.setModuleTabs(moduleTabsCfg, activeTabId);
-}
-function setActiveTab(id) {
-  activeTabId = id;
-  $$("[data-tab-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.tabPanel !== id));
-  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === id));
-  renderModuleTabbar();
-  if (tabsOnTab) tabsOnTab(id);
-}
-function initModuleTabs(cfg) {
-  moduleTabsCfg = cfg.tabs; tabsOnTab = cfg.onTab || null;
-  $("#moduleTabbar").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-mtab]");
-    if (!b) return;
-    const t = moduleTabsCfg.find((x) => x.id === b.dataset.mtab);
-    if (t && t.go) t.go(); else setActiveTab(b.dataset.mtab);
-  });
-  $$("[data-tab-seg]").forEach((b) => b.addEventListener("click", () => setActiveTab(b.dataset.tabSeg)));
-  setActiveTab(cfg.tabs[0].id);
-}
+function setActiveTab(id) { ERP.setActiveTab(id); }
+function renderModuleTabbar() { if (window.ERP) ERP.setActiveModuleTab(ERP.getActiveTab()); }
 
 
 /* ---------- demo de la plantilla (borra al copiar) ---------- */
@@ -148,7 +128,7 @@ async function init() {
   try { await api("/erp/api/me"); }
   catch (e) { location.href = "/erp/"; return; }
   attachCalendars(document);
-  initModuleTabs({
+  ERP.initModuleTabs({
     tabs: [
       {id: "uno", label: "Uno", icon: "file"},
       {id: "dos", label: "Dos", icon: "list"},
@@ -157,7 +137,7 @@ async function init() {
   });
   /* Atajos del Home (long-press): ?accion=<tab|accion-propia> */
   const accion = new URLSearchParams(location.search).get("accion") || "";
-  if (accion && moduleTabsCfg.some((t) => t.id === accion)) setActiveTab(accion);
+  if (accion && ERP.getModuleTabs().some((t) => t.id === accion)) setActiveTab(accion);
   const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
   on("#demoToast", () => toast("Guardado ✔"));
   on("#demoToastErr", () => toast("Algo salió mal", true));

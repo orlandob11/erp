@@ -1299,7 +1299,11 @@ class Handler(BaseHTTPRequestHandler):
                 host = urlparse(origin).netloc
             except Exception:
                 return False
-            return bool(host) and host == (self.headers.get("Host") or "")
+            if bool(host) and host == (self.headers.get("Host") or ""):
+                return True
+            # Detras de un proxy TLS el Host que ve el backend puede diferir del
+            # dominio publico del Origin: no cortar aqui, seguir con las otras
+            # senales (Sec-Fetch-Site / header propio, infalsificables cross-site).
         sfs = self.headers.get("Sec-Fetch-Site", "")
         if sfs:
             return sfs in ("same-origin", "none")

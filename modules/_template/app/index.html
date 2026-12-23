@@ -6,14 +6,12 @@
 <meta name="theme-color" content="#0f766e">
 <title>Plantilla UI — ERP</title>
 <link rel="icon" href="/erp/modules/mimodulo/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/app/topbar.css?v=2">
-<link rel="stylesheet" href="/erp/app/tabbar.css?v=5">
-<link rel="stylesheet" href="/erp/app/kit.css?v=5">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=7">
+<link rel="stylesheet" href="/erp/app/kit.css?v=7">
 <link rel="stylesheet" href="/erp/modules/mimodulo/style.css">
 </head>
 <body>
-<div id="loadingBar" class="loading-bar hidden"><span></span></div>
-<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
 <header class="topbar" data-erp-topbar data-title="Kit UI (plantilla)"></header>
 
 <main class="wrap">
@@ -124,41 +122,10 @@
   </div>
 </div>
 
-<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="ai-fab-badge hidden" id="aiFabBadge"></span></button>
-<div id="aiChatSheet" class="sheet-backdrop hidden">
-  <div class="sheet chat-sheet" role="dialog" aria-modal="true">
-    <div class="sheet-grip"></div>
-    <div class="chat-topbar">
-      <div class="chat-topbar-title"><span class="chat-avatar lg"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg></span><div><div class="chat-title">Asistente IA</div><div class="chat-subtitle" id="aiStatusLine">En línea</div></div></div>
-      <div class="chat-top-actions">
-        <button type="button" class="chat-top-icon" id="btnChatHistory" title="Historial" aria-label="Ver historial"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></button>
-        <button type="button" class="chat-top-icon" id="btnNewChatTop" title="Nuevo chat" aria-label="Nuevo chat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg></button>
-        <button type="button" class="sheet-close chat-top-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-      </div>
-    </div>
-    <div id="chatHistoryPanel" class="chat-history-panel hidden">
-      <div class="chat-history-head"><span>Historial</span><button type="button" class="icon-btn" id="btnCloseHistory" aria-label="Cerrar historial"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-      <div id="chatHistoryList"></div>
-    </div>
-    <div id="chatMessages" class="chat-messages"></div>
-    <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
-      <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
-      <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
-      <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
-    </div>
-    <form id="chatForm" class="chat-form">
-      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></button>
-      <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
-      <button type="submit" class="btn-primary chat-send" id="btnChatSend" aria-label="Enviar">➤</button>
-    </form>
-  </div>
-</div>
-<div id="dialogRoot"></div>
 <div id="calendarRoot"></div>
-<div id="toast" class="toast hidden"></div>
 <script src="/erp/app/topbar.js?v=1"></script>
-<script src="/erp/app/tabbar.js?v=2"></script>
-<script src="/erp/app/kit.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=3"></script>
+<script src="/erp/app/kit.js?v=4"></script>
 <script src="/erp/modules/mimodulo/script.js"></script>
 </body>
 </html>

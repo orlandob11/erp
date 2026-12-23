@@ -119,28 +119,8 @@ function attachCalendars(rootEl) {
    data-tab-panel="<id>" y el control de escritorio, botones
    [data-tab-seg="<id>"]. En movil manda el tab-bar inferior; en
    escritorio, el segmentado. Ambos comparten setActiveTab(). */
-let activeTabId = null, moduleTabsCfg = [], tabsOnTab = null;
-function renderModuleTabbar() {
-  if (window.ERP && ERP.setModuleTabs) ERP.setModuleTabs(moduleTabsCfg, activeTabId);
-}
-function setActiveTab(id) {
-  activeTabId = id;
-  $$("[data-tab-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.tabPanel !== id));
-  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === id));
-  renderModuleTabbar();
-  if (tabsOnTab) tabsOnTab(id);
-}
-function initModuleTabs(cfg) {
-  moduleTabsCfg = cfg.tabs; tabsOnTab = cfg.onTab || null;
-  $("#moduleTabbar").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-mtab]");
-    if (!b) return;
-    const t = moduleTabsCfg.find((x) => x.id === b.dataset.mtab);
-    if (t && t.go) t.go(); else setActiveTab(b.dataset.mtab);
-  });
-  $$("[data-tab-seg]").forEach((b) => b.addEventListener("click", () => setActiveTab(b.dataset.tabSeg)));
-  setActiveTab(cfg.tabs[0].id);
-}
+function setActiveTab(id) { ERP.setActiveTab(id); }
+function renderModuleTabbar() { if (window.ERP) ERP.setActiveModuleTab(ERP.getActiveTab()); }
 
 
 /* ================= NOMINA (modulo independiente) ================= */
@@ -1578,16 +1558,15 @@ function updateFab() {
   const fab = $("#fab");
   let label = "", action = null;
   if (!detailOpen) {
-    if (activeTabId === "quincenas") { label = "Nueva nómina"; action = () => openPeriodSheet(); }
-    else if (activeTabId === "empleados") { label = "Nuevo empleado"; action = () => openEmployeeSheet(); }
+    if (ERP.getActiveTab() === "quincenas") { label = "Nueva nómina"; action = () => openPeriodSheet(); }
+    else if (ERP.getActiveTab() === "empleados") { label = "Nuevo empleado"; action = () => openEmployeeSheet(); }
   }
-  fab.classList.toggle("hidden", !action);
-  if (action) fab.setAttribute("aria-label", label);
-  fab.onclick = action;
+  if (window.ERP && ERP.setFab) ERP.setFab({label, action});
+  else { fab.classList.toggle("hidden", !action); if (action) fab.setAttribute("aria-label", label); fab.onclick = action; }
 }
 $("#btnRefresh").addEventListener("click", () => {
   if (detailOpen && periodDetail) openPeriod(periodDetail.id, true);
-  else if (activeTabId === "empleados") loadEmployees();
+  else if (ERP.getActiveTab() === "empleados") loadEmployees();
   else loadPeriods();
 });
 
@@ -1602,7 +1581,7 @@ $("#btnRefresh").addEventListener("click", () => {
   }
   attachCalendars(document);
   loadHolidays().catch(() => {});
-  initModuleTabs({
+  ERP.initModuleTabs({
     tabs: [
       {id: "quincenas", label: "Nóminas", icon: "calendar", go: () => { showListView(); setActiveTab("quincenas"); loadPeriods(); }},
       {id: "empleados", label: "Empleados", icon: "users", go: () => { showListView(); setActiveTab("empleados"); }},

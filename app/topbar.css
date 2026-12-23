@@ -4,19 +4,19 @@
    El markup lo renderiza topbar.js en <header class="topbar" data-erp-topbar data-title="...">. */
 .topbar{position:sticky;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:40;display:flex;align-items:center;gap:8px;
   padding:.6rem .8rem;margin:calc(env(safe-area-inset-top,0px) + 10px) 10px 0;
-  background:rgba(255,255,255,.55);border:1px solid var(--glass-line,rgba(255,255,255,.65));border-radius:16px;
-  -webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);
-  box-shadow:0 8px 24px rgba(16,40,36,.12),inset 0 1px 0 rgba(255,255,255,.5)}
+  background:rgba(255,255,255,.85);border:1px solid var(--line,#e2e8e5);border-radius:16px;
+  -webkit-backdrop-filter:blur(8px) saturate(1.15);backdrop-filter:blur(8px) saturate(1.15);
+  box-shadow:0 4px 14px rgba(16,40,36,.08)}
 @media(min-width:900px){
   .topbar{margin:calc(env(safe-area-inset-top,0px) + 12px) 12px 0;top:calc(env(safe-area-inset-top,0px) + 12px)}
 }
 .topbar .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.12rem;min-width:0}
 .topbar .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar .home-btn{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;display:inline-flex;align-items:center;gap:7px;font:inherit;cursor:pointer;
-  background:rgba(255,255,255,.62);border:1px solid var(--glass-line,rgba(255,255,255,.65));border-radius:99px;
+  background:rgba(255,255,255,.9);border:1px solid var(--line,#e2e8e5);border-radius:99px;
   color:var(--brand-dark,#0b5f59);text-decoration:none;font-weight:700;font-size:.92rem;min-height:40px;
-  padding:.45rem .85rem .45rem .7rem;flex:none;box-shadow:var(--specular),var(--shadow);
-  -webkit-backdrop-filter:blur(12px) saturate(1.5);backdrop-filter:blur(12px) saturate(1.5)}
+  padding:.45rem .85rem .45rem .7rem;flex:none;box-shadow:0 2px 8px rgba(16,40,36,.07);
+  -webkit-backdrop-filter:blur(6px) saturate(1.1);backdrop-filter:blur(6px) saturate(1.1)}
 .topbar .home-btn:active{transform:scale(.96)}
 .topbar .home-btn svg{flex:none}
 .topbar .mod-title-text{font-weight:800;font-size:1.08rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -30,6 +30,6 @@
   border:none;cursor:pointer;box-shadow:var(--shadow);text-decoration:none}
 .topbar .avatar:hover{transform:scale(1.05)}
 @media(prefers-color-scheme:dark){
-  .topbar{background:rgba(22,30,28,.55)}
+  .topbar{background:rgba(26,34,32,.88)}
   .topbar .home-btn{background:rgba(22,30,28,.62);color:#2dd4bf}
 }

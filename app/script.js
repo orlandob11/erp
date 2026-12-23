@@ -1175,7 +1175,7 @@ function initAIChat() {
   if (closeHistBtn) closeHistBtn.addEventListener("click", () => { if (histPanel) histPanel.classList.add("hidden"); });
   const newChatBtn = $("#btnNewChatTop");
   if (newChatBtn) newChatBtn.addEventListener("click", () => newChatConversation());
-  const open = () => openAIChat();
+  const open = () => { if (aiSheetOpen()) closeSheet("aiChatSheet"); else openAIChat(); };
   const fab = $("#btnAIChatFloat");
   if (fab) fab.addEventListener("click", open);
   const top = $("#btnAIChat");

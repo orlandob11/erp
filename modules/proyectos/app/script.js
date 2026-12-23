@@ -1,4 +1,5 @@
 "use strict";
+if (window.ERP) ERP.chatSuggests = [["Resumen de proyectos", "Dame un resumen de mis proyectos por estado y mis tareas pendientes"], ["Mis tareas", "¿Qué tareas tengo asignadas y cuáles están vencidas?"], ["Nuevo proyecto", "Ayúdame a crear un proyecto nuevo"]];
 /* Módulo Proyectos (independiente): página propia en /modules/proyectos/,
    API en /api/modules/proyectos/*. Estilo visual heredado del kit ERP. */
 
@@ -74,7 +75,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Eventos globales
   $("#btnHome").addEventListener("click", (e) => { e.preventDefault(); location.href = "/erp/"; });
   $("#btnRefresh").addEventListener("click", () => refreshCurrentView());
-  $("#fab").addEventListener("click", () => { if (currentView === "projects") openProjectSheet(); else openTaskSheet(); });
+  // El FAB lo maneja ERP.setFab desde showView (core).
   $("#btnBackProjects").addEventListener("click", () => showView("projects"));
   $("#btnBackMyTasks").addEventListener("click", () => showView("projects"));
 
@@ -145,11 +146,11 @@ function showView(view) {
   if (view === "projects") { $("#view-projects .seg").classList.remove("hidden"); updateModuleTabbar("projects"); }
   else if (view === "project-detail") { $("#view-project-detail .seg").classList.remove("hidden"); updateModuleTabbar("project-detail"); }
   else if (view === "my-tasks") { updateModuleTabbar("my-tasks"); loadMyTasks(); }
-  // FAB
-  const fab = $("#fab");
-  if (view === "projects") { fab.textContent = "＋"; fab.setAttribute("aria-label", "Nuevo proyecto"); fab.classList.remove("report"); }
-  else if (view === "project-detail") { fab.textContent = "＋"; fab.setAttribute("aria-label", "Nueva tarea"); fab.classList.add("report"); }
-  else { fab.textContent = "＋"; fab.setAttribute("aria-label", "Nueva tarea"); fab.classList.add("report"); }
+  // FAB (mecanismo del core; este modulo solo declara etiqueta/accion)
+  if (window.ERP && ERP.setFab) {
+    if (view === "projects") ERP.setFab({label: "Nuevo proyecto", action: () => openProjectSheet(), report: false});
+    else ERP.setFab({label: "Nueva tarea", action: () => openTaskSheet(), report: true});
+  }
   window.scrollTo(0, 0);
 }
 

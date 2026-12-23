@@ -1,4 +1,5 @@
 "use strict";
+if (window.ERP) ERP.chatSuggests = [["Resumen 606", "Dame el resumen del 606 del periodo actual"], ["ITBIS del mes", "¿Cuántas facturas hay en el 606 de este mes y cuánto ITBIS?"], ["Registrar factura", "Registra una factura 606: consulta los datos que falten"]];
 /* =====================================================================
    KIT UI DEL ERP — copia este archivo en el script.js de tu modulo.
    Componentes: api+carga, toast, sheets con arrastre, dialogos
@@ -119,28 +120,8 @@ function attachCalendars(rootEl) {
    data-tab-panel="<id>" y el control de escritorio, botones
    [data-tab-seg="<id>"]. En movil manda el tab-bar inferior; en
    escritorio, el segmentado. Ambos comparten setActiveTab(). */
-let activeTabId = null, moduleTabsCfg = [], tabsOnTab = null;
-function renderModuleTabbar() {
-  if (window.ERP && ERP.setModuleTabs) ERP.setModuleTabs(moduleTabsCfg, activeTabId);
-}
-function setActiveTab(id) {
-  activeTabId = id;
-  $$("[data-tab-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.tabPanel !== id));
-  $$("[data-tab-seg]").forEach((b) => b.classList.toggle("active", b.dataset.tabSeg === id));
-  renderModuleTabbar();
-  if (tabsOnTab) tabsOnTab(id);
-}
-function initModuleTabs(cfg) {
-  moduleTabsCfg = cfg.tabs; tabsOnTab = cfg.onTab || null;
-  $("#moduleTabbar").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-mtab]");
-    if (!b) return;
-    const t = moduleTabsCfg.find((x) => x.id === b.dataset.mtab);
-    if (t && t.go) t.go(); else setActiveTab(b.dataset.mtab);
-  });
-  $$("[data-tab-seg]").forEach((b) => b.addEventListener("click", () => setActiveTab(b.dataset.tabSeg)));
-  setActiveTab(cfg.tabs[0].id);
-}
+function setActiveTab(id) { ERP.setActiveTab(id); }
+function renderModuleTabbar() { if (window.ERP) ERP.setActiveModuleTab(ERP.getActiveTab()); }
 
 
 
@@ -419,12 +400,11 @@ function renderHubSub() {
 function updateFabVisibility() {
   const fab = $("#btnAddRecordFab");
   if (!fab) return;
-  const in606 = activeTabId === "606";
+  const in606 = ERP.getActiveTab() === "606";
   const detailVisible = in606 && $("#view606Detail") && !$("#view606Detail").classList.contains("hidden");
-  fab.classList.toggle("hidden", !in606);
   const label = detailVisible ? "Nueva factura" : "Nuevo reporte";
-  fab.setAttribute("aria-label", label);
-  fab.title = label;
+  if (window.ERP && ERP.setFab) ERP.setFab({id: "btnAddRecordFab", label, visible: in606});
+  else { fab.classList.toggle("hidden", !in606); fab.setAttribute("aria-label", label); fab.title = label; }
 }
 function show606List() {
   const list = $("#view606Reports"), det = $("#view606Detail");
@@ -2002,7 +1982,7 @@ async function init() {
   if (av && me.name) av.textContent = me.name.trim().charAt(0).toUpperCase();
   bindSheetClosers();
   attachCalendars(document);
-  initModuleTabs({
+  ERP.initModuleTabs({
     tabs: [
       {id: "inicio", label: "Impuestos", icon: "landmark"},
       {id: "606", label: "606", icon: "receipt"},
@@ -2050,8 +2030,8 @@ async function init() {
   else if (accion !== "reportes") { setActiveTab("606"); show606Detail(); }
   window.addEventListener("popstate", () => {
     const p = new URLSearchParams(location.search);
-    if (p.get("seccion") === "606") { if (activeTabId === "inicio") setActiveTab("606"); }
-    else if (activeTabId === "606" && !p.get("accion") && !p.get("share")) setActiveTab("inicio");
+    if (p.get("seccion") === "606") { if (ERP.getActiveTab() === "inicio") setActiveTab("606"); }
+    else if (ERP.getActiveTab() === "606" && !p.get("accion") && !p.get("share")) setActiveTab("inicio");
   });
   searchQ = params.get("q") || "";
   if (searchQ && $("#searchInput")) $("#searchInput").value = searchQ;
@@ -2239,7 +2219,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   bindOnce("#btnAddRecordFab", "click", () => {
     const det = $("#view606Detail");
-    const inDetail = activeTabId === "606" && det && !det.classList.contains("hidden");
+    const inDetail = ERP.getActiveTab() === "606" && det && !det.classList.contains("hidden");
     if (inDetail) { if (currentReport) openSheet("addInvoiceMenuSheet"); else createReportFlow(); }
     else createReportFlow();
   });
