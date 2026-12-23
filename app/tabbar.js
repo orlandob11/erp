@@ -184,7 +184,11 @@
   /* FAB flotante compartido: el modulo solo declara etiqueta/accion/visibilidad. */
   window.ERP.setFab = function (o) {
     o = o || {};
-    var el = document.getElementById(o.id || "fab");
+    var fid = o.id || "fab";
+    /* Con vistas cacheadas hay un #fab por modulo: resolver en la activa. */
+    var rootEl = window.ERP && ERP.activeViewEl;
+    var el = rootEl ? rootEl.querySelector('[id="' + fid + '"]') : null;
+    if (!el) el = document.getElementById(fid);
     if (!el) return;
     var visible = ("visible" in o) ? o.visible : !!o.action;
     el.classList.toggle("hidden", !visible);

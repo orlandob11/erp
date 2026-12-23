@@ -12,7 +12,7 @@
   gap:1px;font-size:.78rem;font-weight:600;color:var(--ink-soft);position:relative;min-height:var(--tap,44px);
   padding:5px 0;border-radius:20px}
 .nav-btn .nav-ico,.nav-btn > span:not(.nav-badge){max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.nav-btn.active{color:var(--brand-dark,#0b5f59);background:var(--brand-soft,#e6f4f1);
+.nav-btn.active{color:var(--brand-dark,#0b5f59);background:#e2e8f0;
   box-shadow:none}
 .nav-btn.active::before{display:none}
 .nav-ico{font-size:1.2rem;line-height:1}
@@ -31,14 +31,14 @@
 .module-tabbar .nav-btn{z-index:1}
 .module-tabbar .nav-btn{touch-action:pan-y}
 .tab-lens{position:absolute;top:5px;bottom:5px;left:0;width:0;border-radius:20px;pointer-events:none;z-index:0;
-  background:rgba(255,255,255,.92);
+  background:rgba(219,228,236,.92);
   border:1px solid var(--line,#e2e8e5);
   box-shadow:0 2px 8px rgba(16,40,36,.10);
   -webkit-backdrop-filter:blur(6px) saturate(1.1);backdrop-filter:blur(6px) saturate(1.1);
   transition:transform .38s cubic-bezier(.34,1.4,.64,1),width .28s cubic-bezier(.32,.72,.28,1),top .18s ease,bottom .18s ease}
 .module-tabbar.has-lens .nav-btn.active{background:transparent;box-shadow:none}
 .module-tabbar.dragging .tab-lens{top:2px;bottom:2px;
-  background:rgba(255,255,255,.97);
+  background:rgba(203,213,225,.95);
   box-shadow:0 4px 12px rgba(16,40,36,.14);
   transition:transform .16s ease-out,width .18s ease-out,top .18s ease,bottom .18s ease}
 .nav-btn .nav-ico{transition:transform .18s cubic-bezier(.32,.72,.28,1)}

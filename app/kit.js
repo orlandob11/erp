@@ -280,29 +280,43 @@ function setupSheetDrag() {
     });
   });
 }
-function ensureShellDom() {
+/* Host unico del shell fuera de las vistas SPA: los singletons (chat, toast,
+   dialogos, loading, menu) viven aqui y persisten entre navegaciones sin
+   moverse de contenedor en contenedor. display:contents = no genera caja. */
+function shellHost() {
+  var h = document.getElementById("erpShellHost");
+  if (h) return h;
   var host = document.body || document.documentElement;
+  if (!host) return null;
+  h = document.createElement("div");
+  h.id = "erpShellHost";
+  host.appendChild(h);
+  return h;
+}
+function ensureShellDom() {
+  var host = shellHost();
   if (!host) return;
   if (!$("#loadingBar")) { var lb = document.createElement("div"); lb.id = "loadingBar"; lb.className = "loading-bar hidden"; lb.innerHTML = "<span></span>"; host.insertBefore(lb, host.firstChild); }
   if (!$("#pageLoader")) { var pl = document.createElement("div"); pl.id = "pageLoader"; pl.className = "page-loader hidden"; pl.innerHTML = '<div class="spinner" aria-hidden="true"></div><span>Cargando…</span>'; host.insertBefore(pl, host.firstChild); }
   if (!$("#dialogRoot")) { var dr = document.createElement("div"); dr.id = "dialogRoot"; host.appendChild(dr); }
   if (!$("#toast")) { var ts = document.createElement("div"); ts.id = "toast"; ts.className = "toast hidden"; host.appendChild(ts); }
 }
-/* En navegacion SPA las vistas visitadas quedan cacheadas y ocultas: los
-   elementos singleton del shell (chat, toast, dialogos, loading, menu de
-   atajos) deben vivir en el contenedor de la vista activa para verse. */
-function moveShellDom(container) {
-  if (!container) return;
+/* Los singletons del shell viven en #erpShellHost (fuera de las vistas): este
+   movimiento solo garantiza que esten ahi tras montar/restaurar una vista
+   (p. ej. el sheet estatico del Home o de una carga directa de modulo). */
+function moveShellDom() {
+  var host = shellHost();
+  if (!host) return;
   ["loadingBar", "pageLoader", "dialogRoot", "toast", "aiChatSheet", "btnAIChatFloat", "shortcutMenu"].forEach(function (id) {
     var el = document.getElementById(id);
-    if (el && el.parentNode !== container) container.appendChild(el);
+    if (el && el.parentNode !== host) host.appendChild(el);
   });
 }
 window.ERP = window.ERP || {};
 window.ERP.moveShellDom = moveShellDom;
 var ERP_CHAT_SHEET_HTML = "<div id=\"aiChatSheet\" class=\"sheet-backdrop hidden\">\n  <div class=\"sheet chat-sheet\" role=\"dialog\" aria-modal=\"true\">\n    <div class=\"sheet-grip\"></div>\n    <div class=\"chat-topbar\">\n      <div class=\"chat-topbar-title\"><span class=\"chat-avatar lg\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z\"/><path d=\"M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z\"/></svg></span><div><div class=\"chat-title\">Asistente IA</div><div class=\"chat-subtitle\" id=\"aiStatusLine\">En línea</div></div></div>\n      <div class=\"chat-top-actions\">\n        <button type=\"button\" class=\"chat-top-icon\" id=\"btnChatHistory\" title=\"Historial\" aria-label=\"Ver historial\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg></button>\n        <button type=\"button\" class=\"chat-top-icon\" id=\"btnNewChatTop\" title=\"Nuevo chat\" aria-label=\"Nuevo chat\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/><path d=\"M12 7v6M9 10h6\"/></svg></button>\n        <button type=\"button\" class=\"sheet-close chat-top-close\" data-sheet-close aria-label=\"Cerrar\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button>\n      </div>\n    </div>\n    <div id=\"chatHistoryPanel\" class=\"chat-history-panel hidden\">\n      <div class=\"chat-history-head\"><span>Historial</span><button type=\"button\" class=\"icon-btn\" id=\"btnCloseHistory\" aria-label=\"Cerrar historial\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div>\n      <div id=\"chatHistoryList\"></div>\n    </div>\n    <div id=\"chatMessages\" class=\"chat-messages\"></div>\n    <div id=\"chatSuggests\" class=\"chips hidden\" style=\"margin:10px 0 0\">__CHIPS__</div>\n    <form id=\"chatForm\" class=\"chat-form\">\n      <button type=\"button\" id=\"btnSuggests\" class=\"icon-btn\" title=\"Sugerencias\" aria-expanded=\"false\" aria-label=\"Mostrar sugerencias\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 18h6\"/><path d=\"M10 22h4\"/><path d=\"M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z\"/></svg></button>\n      <input id=\"chatInput\" autocomplete=\"off\" placeholder=\"Escribe tu mensaje…\" aria-label=\"Mensaje para la IA\">\n      <button type=\"submit\" class=\"btn-primary chat-send\" id=\"btnChatSend\" aria-label=\"Enviar\">➤</button>\n    </form>\n  </div>\n</div>";
 function ensureChatDom() {
-  var host = document.body || document.documentElement;
+  var host = shellHost();
   if (!host) return;
   if (!$("#btnAIChatFloat")) {
     var b = document.createElement("button");
@@ -533,6 +547,7 @@ function renderMarkdown(md) {
 let chatHistory = [];
 let aiAbort = null, aiReqId = null;
 let lastFailedText = null;
+let _chatScrollT = null;
 let aiContinueDepth = 0; /* continuaciones automaticas tras confirmar (tope anti-bucle) */
 let aiInFlight = 0, aiUnread = false, aiConvUpdatedAt = "";
 function aiSheetOpen() { const bd = $("#aiChatSheet"); return !!(bd && !bd.classList.contains("hidden")); }
@@ -730,7 +745,15 @@ async function sendChat(text) {
   chatScroll();
 }
 function openAIChat() {
-  renderChatHistory(); openSheet("aiChatSheet"); chatScrollBottom();
+  renderChatHistory(); openSheet("aiChatSheet");
+  /* Restaurar scroll guardado (sobrevive recargas); si no hay, al final. */
+  var _restoredScroll = false;
+  try {
+    const _box = $("#chatMessages");
+    const _sv = parseInt(localStorage.getItem("erp-ai-scroll") || "0", 10);
+    if (_box && _sv > 0) { _box.scrollTop = _sv; _restoredScroll = true; }
+  } catch (e) { /* noop */ }
+  if (!_restoredScroll) chatScrollBottom();
   aiUnread = false;
   try { if (aiConvUpdatedAt) localStorage.setItem("erp-ai-seen-ts", aiConvUpdatedAt); } catch (e) {}
   refreshAiFabBadge();
@@ -742,7 +765,7 @@ async function newChatConversation() {
   const oldId = chatConvId;
   chatHistory = [];
   chatConvId = null;
-  try { localStorage.removeItem("erp-ai-chat"); localStorage.removeItem("erp-ai-chat-id"); } catch (e) {}
+  try { localStorage.removeItem("erp-ai-chat"); localStorage.removeItem("erp-ai-chat-id"); localStorage.removeItem("erp-ai-draft"); localStorage.removeItem("erp-ai-scroll"); } catch (e) {}
   try { await api("/erp/api/ai/history", {method: "DELETE", body: {conversation_id: oldId}, quiet: true}); } catch (e) {}
   renderChatHistory();
   const hp = $("#chatHistoryPanel");
@@ -821,6 +844,11 @@ function initAIChat() {
   const _cm = $("#chatMessages");
   if (!_cm.getAttribute("role")) _cm.setAttribute("role", "log");
   if (!_cm.getAttribute("aria-live")) _cm.setAttribute("aria-live", "polite");
+  _cm.addEventListener("scroll", () => {
+    if (!aiSheetOpen()) return;
+    clearTimeout(_chatScrollT);
+    _chatScrollT = setTimeout(() => { try { localStorage.setItem("erp-ai-scroll", String(_cm.scrollTop || 0)); } catch (e) {} }, 150);
+  });
   renderChatHistory();
   loadChatHistory();
   $("#chatMessages").addEventListener("click", async (e) => {
@@ -881,6 +909,7 @@ function initAIChat() {
     e.preventDefault();
     const v = $("#chatInput").value;
     $("#chatInput").value = "";
+    try { localStorage.removeItem("erp-ai-draft"); } catch (e) {}
     const _after = $("#chatInput"); if (_after) _after.style.height = "auto";
     sendChat(v);
   });
@@ -901,6 +930,7 @@ function initAIChat() {
   const chatInputEl = $("#chatInput");
   if (chatInputEl) {
     chatInputEl.addEventListener("input", () => {
+      try { localStorage.setItem("erp-ai-draft", chatInputEl.value); } catch (e) {}
       chatInputEl.style.height = "auto";
       chatInputEl.style.height = Math.min(chatInputEl.scrollHeight, 120) + "px";
       if (chatInputEl.value && suggPanel && !suggPanel.classList.contains("hidden")) {
@@ -913,10 +943,20 @@ function initAIChat() {
         e.preventDefault();
         const v = chatInputEl.value;
         chatInputEl.value = "";
+        try { localStorage.removeItem("erp-ai-draft"); } catch (e) {}
         chatInputEl.style.height = "auto";
         sendChat(v);
       }
     });
+    /* Restaurar el borrador guardado (sobrevive recargas y cambios de modulo). */
+    try {
+      const _draft = localStorage.getItem("erp-ai-draft");
+      if (_draft && !chatInputEl.value) {
+        chatInputEl.value = _draft;
+        chatInputEl.style.height = "auto";
+        chatInputEl.style.height = Math.min(chatInputEl.scrollHeight, 120) + "px";
+      }
+    } catch (e) { /* noop */ }
   }
   const clearBtn = $("#btnClearChat");
   if (clearBtn) clearBtn.addEventListener("click", () => newChatConversation());

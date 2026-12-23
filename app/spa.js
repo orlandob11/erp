@@ -7,6 +7,9 @@
    Las paginas directas (MPA) siguen funcionando igual sin este script. */
 (function () {
   "use strict";
+  /* Alcance del SPA: solo la app bajo /erp. Fuera de esa ruta (landing en /,
+     login clasico) este script no se activa ni intercepta navegaciones. */
+  if (location.pathname !== "/erp" && location.pathname.indexOf("/erp/") !== 0) return;
   var MAX_VIEWS = 4;
   var views = new Map(); /* url -> {el, links:[], scroll} en orden de uso */
   var evicted = new Set();
@@ -28,7 +31,9 @@
     box.setAttribute("data-spa-view", currentUrl);
     document.body.appendChild(box);
     Array.prototype.slice.call(document.body.childNodes).forEach(function (n) {
-      if (n !== box) box.appendChild(n);
+      /* #erpShellHost (chat/toast/dialogos del kit) vive fuera de las vistas:
+         nunca se adopta dentro de un contenedor de modulo. */
+      if (n !== box && n.id !== "erpShellHost") box.appendChild(n);
     });
     var ownLinks = Array.prototype.filter.call(
       document.querySelectorAll('head link[rel="stylesheet"]'),
@@ -70,6 +75,11 @@
     opts = opts || {};
     if (loading) return;
     if (url === currentUrl) return;
+    /* Destinos fuera de /erp (landing, externos): navegacion normal completa. */
+    try {
+      var _p = new URL(url, location.href).pathname;
+      if (_p !== "/erp" && _p.indexOf("/erp/") !== 0) { location.href = url; return; }
+    } catch (e) { location.href = url; return; }
     if (evicted.has(url)) { location.href = url; return; }
     if (window.ERP && ERP.closeShortcutMenu) ERP.closeShortcutMenu();
     var prev = views.get(currentUrl);
@@ -80,6 +90,9 @@
       currentUrl = url;
       setViewActive(url, true);
       if (window.ERP) ERP.activeViewEl = views.get(url).el;
+      /* Politica de chat al navegar: persiste tal cual (abierto/cerrado, borrador,
+         scroll e historial viven en el singleton del kit dentro de #erpShellHost,
+         fuera de las vistas; aqui solo se garantiza que este montado ahi). */
       if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(views.get(url).el);
       if (window.ERP && ERP.setupSheetDrag) ERP.setupSheetDrag();
       if (window.ERP && ERP.renderTopbars) ERP.renderTopbars();
@@ -162,6 +175,8 @@
       });
       delete window.__erpMount;
       if (window.ERP) ERP.activeViewEl = box;
+      /* Chat y shell quedan en #erpShellHost (fuera de esta vista): persisten
+         el estado abierto/cerrado, el borrador y el scroll entre modulos. */
       if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(box);
       document.body.appendChild(box);
       /* El topbar del modulo entrante puede no haberse renderizado si topbar.js
@@ -193,7 +208,7 @@
     if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
     var u;
     try { u = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
-    if (u.origin !== location.origin || !u.pathname.startsWith("/erp/")) return;
+    if (u.origin !== location.origin || !(u.pathname === "/erp" || u.pathname.startsWith("/erp/"))) return;
     if (u.pathname === location.pathname && u.search === location.search) return;
     e.preventDefault();
     spaGo(u.pathname + u.search);
