@@ -81,6 +81,7 @@
       setViewActive(url, true);
       if (window.ERP) ERP.activeViewEl = views.get(url).el;
       if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(views.get(url).el);
+      if (window.ERP && ERP.renderTopbars) ERP.renderTopbars();
       touch(url);
       if (!opts.pop) history.pushState({ spa: url }, "", url);
       document.title = views.get(url).title || document.title;
@@ -123,7 +124,11 @@
       Array.prototype.forEach.call(box.querySelectorAll("script[src]"), function (old) {
         var src = old.getAttribute("src") || "";
         old.setAttribute("data-spa-script", src);
-        if (alreadyLoaded(src)) { old.parentNode && old.parentNode.removeChild(old); return; }
+        /* topbar.js se re-ejecuta siempre al montar (es idempotente por elemento
+           y renderiza el header de la vista entrante aunque en el host haya
+           quedado una version del shell sin renderTopbars). */
+        var forceTopbar = /\/erp\/app\/topbar\.js/.test(src);
+        if (alreadyLoaded(src) && !forceTopbar) { old.parentNode && old.parentNode.removeChild(old); return; }
         if (sharedRe.test(src)) {
           /* Los scripts clonados desde el documento parseado llegan marcados como
              ya ejecutados y el navegador NO los re-ejecuta al insertarlos:
@@ -158,6 +163,11 @@
       if (window.ERP) ERP.activeViewEl = box;
       if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(box);
       document.body.appendChild(box);
+      /* El topbar del modulo entrante puede no haberse renderizado si topbar.js
+         ya estaba cargado de una vista anterior (su script se omite): se fuerza
+         el render de los placeholders aun no renderizados antes de que el
+         script del modulo (diferido) enlace sus botones. */
+      if (window.ERP && ERP.renderTopbars) ERP.renderTopbars();
       if (doc.title) document.title = doc.title;
       views.set(url, {el: box, links: links, scroll: 0, title: doc.title});
       currentUrl = url;
