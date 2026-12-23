@@ -2049,7 +2049,9 @@ async function init() {
   if (navigator.onLine && loadQueue().length) flushQueue();
 }
 function bindOnce(sel, evt, fn) { const el = $(sel); if (el) el.addEventListener(evt, fn); }
-document.addEventListener("DOMContentLoaded", () => {
+function mountImpuestos() {
+  if (mountImpuestos._started) return;
+  mountImpuestos._started = true;
   /* form de factura */
   bindOnce("#recordForm", "submit", submitRecordForm);
   bindOnce("#rf-fecha", "blur", (e) => autoFillFecha(e.target));
@@ -2365,4 +2367,7 @@ document.addEventListener("DOMContentLoaded", () => {
     e.target.value = "";
   });
   init();
-});
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountImpuestos);
+else mountImpuestos();
+window.__erpMount = mountImpuestos;

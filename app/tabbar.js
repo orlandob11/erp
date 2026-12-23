@@ -24,7 +24,18 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
-  function barEl() { return document.getElementById("moduleTabbar"); }
+  function barEl() {
+    /* Con varias vistas cacheadas hay un #moduleTabbar por modulo (ids duplicados):
+       se renderiza siempre en el de la vista visible, nunca en uno oculto. */
+    var bars = document.querySelectorAll("#moduleTabbar");
+    if (!bars.length) return document.getElementById("moduleTabbar");
+    if (bars.length === 1) return bars[0];
+    for (var i = 0; i < bars.length; i++) {
+      var c = bars[i].closest ? bars[i].closest("[data-spa-view]") : null;
+      if (!c || c.style.display !== "none") return bars[i];
+    }
+    return bars[0];
+  }
   function ensureLens(bar) {
     if (!lens) {
       lens = document.createElement("span");
@@ -157,12 +168,13 @@
   window.ERP.getModuleTabs = function () { return state.items; };
   window.ERP.initModuleTabs = function (cfg) {
     tabsCfg = cfg || {};
-    if (!segBound) {
-      segBound = true;
-      document.querySelectorAll("[data-tab-seg]").forEach(function (b) {
-        b.addEventListener("click", function () { setActiveTab(b.dataset.tabSeg); });
-      });
-    }
+    /* Enlaza solo los seg. aun no enlazados: en el SPA cada modulo entrante
+       trae los suyos (los de las vistas cacheadas ya quedaron enlazados). */
+    document.querySelectorAll("[data-tab-seg]").forEach(function (b) {
+      if (b.dataset.erpSegBound) return;
+      b.dataset.erpSegBound = "1";
+      b.addEventListener("click", function () { setActiveTab(b.dataset.tabSeg); });
+    });
     var first = (tabsCfg.tabs && tabsCfg.tabs[0]) || null;
     window.ERP.setModuleTabs(tabsCfg.tabs || [], first ? first.id : null, function (tab) {
       if (tab.go) tab.go(); else setActiveTab(tab.id);

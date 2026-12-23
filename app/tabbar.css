@@ -19,8 +19,8 @@
 .nav-badge{position:absolute;top:5px;left:calc(50% + 6px);background:var(--amber,#b45309);color:#fff;
   font-size:.68rem;font-weight:700;border-radius:99px;padding:1px 6px}
 @media(min-width:900px){
-  /* En pantallas grandes manda el segmentado superior de cada modulo; el tab-bar inferior es de movil */
-  .module-tabbar{display:none!important}
+  /* Visible tambien en escritorio: pastilla centrada (sin transform) */
+  .module-tabbar{max-width:560px;margin:0 auto}
 }
 @media(prefers-color-scheme:dark){
   .module-tabbar{background:rgba(26,34,32,.88)}

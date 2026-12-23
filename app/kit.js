@@ -3,8 +3,18 @@
    conservan solo su estado y logica propia. api/chat/sheets/dialogos/toast
    viven aqui (antes estaban copiados en cada modulo). */
 "use strict";
-const $ = (s, r) => (r || document).querySelector(s);
-const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+/* $/$$ buscan primero en la vista SPA activa (ERP.activeViewEl): con varias
+   vistas cacheadas los ids se duplican entre ellas y el ambito correcto es la activa. */
+const $ = (s, r) => {
+  const rootEl = r || (window.ERP && ERP.activeViewEl) || document;
+  const el = rootEl.querySelector(s);
+  return el || (r ? null : document.querySelector(s));
+};
+const $$ = (s, r) => {
+  const rootEl = r || (window.ERP && ERP.activeViewEl) || document;
+  const list = rootEl.querySelectorAll(s);
+  return (list.length || r) ? Array.from(list) : Array.from(document.querySelectorAll(s));
+};
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const ICONS = {
   "alert": "<path d=\"M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z\"/><path d=\"M12 9v4M12 17h.01\"/>",
@@ -268,6 +278,18 @@ function ensureShellDom() {
   if (!$("#dialogRoot")) { var dr = document.createElement("div"); dr.id = "dialogRoot"; host.appendChild(dr); }
   if (!$("#toast")) { var ts = document.createElement("div"); ts.id = "toast"; ts.className = "toast hidden"; host.appendChild(ts); }
 }
+/* En navegacion SPA las vistas visitadas quedan cacheadas y ocultas: los
+   elementos singleton del shell (chat, toast, dialogos, loading, menu de
+   atajos) deben vivir en el contenedor de la vista activa para verse. */
+function moveShellDom(container) {
+  if (!container) return;
+  ["loadingBar", "pageLoader", "dialogRoot", "toast", "aiChatSheet", "btnAIChatFloat", "shortcutMenu"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el && el.parentNode !== container) container.appendChild(el);
+  });
+}
+window.ERP = window.ERP || {};
+window.ERP.moveShellDom = moveShellDom;
 var ERP_CHAT_SHEET_HTML = "<div id=\"aiChatSheet\" class=\"sheet-backdrop hidden\">\n  <div class=\"sheet chat-sheet\" role=\"dialog\" aria-modal=\"true\">\n    <div class=\"sheet-grip\"></div>\n    <div class=\"chat-topbar\">\n      <div class=\"chat-topbar-title\"><span class=\"chat-avatar lg\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z\"/><path d=\"M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z\"/></svg></span><div><div class=\"chat-title\">Asistente IA</div><div class=\"chat-subtitle\" id=\"aiStatusLine\">En línea</div></div></div>\n      <div class=\"chat-top-actions\">\n        <button type=\"button\" class=\"chat-top-icon\" id=\"btnChatHistory\" title=\"Historial\" aria-label=\"Ver historial\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg></button>\n        <button type=\"button\" class=\"chat-top-icon\" id=\"btnNewChatTop\" title=\"Nuevo chat\" aria-label=\"Nuevo chat\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/><path d=\"M12 7v6M9 10h6\"/></svg></button>\n        <button type=\"button\" class=\"sheet-close chat-top-close\" data-sheet-close aria-label=\"Cerrar\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button>\n      </div>\n    </div>\n    <div id=\"chatHistoryPanel\" class=\"chat-history-panel hidden\">\n      <div class=\"chat-history-head\"><span>Historial</span><button type=\"button\" class=\"icon-btn\" id=\"btnCloseHistory\" aria-label=\"Cerrar historial\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18M6 6l12 12\"/></svg></button></div>\n      <div id=\"chatHistoryList\"></div>\n    </div>\n    <div id=\"chatMessages\" class=\"chat-messages\"></div>\n    <div id=\"chatSuggests\" class=\"chips hidden\" style=\"margin:10px 0 0\">__CHIPS__</div>\n    <form id=\"chatForm\" class=\"chat-form\">\n      <button type=\"button\" id=\"btnSuggests\" class=\"icon-btn\" title=\"Sugerencias\" aria-expanded=\"false\" aria-label=\"Mostrar sugerencias\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 18h6\"/><path d=\"M10 22h4\"/><path d=\"M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z\"/></svg></button>\n      <input id=\"chatInput\" autocomplete=\"off\" placeholder=\"Escribe tu mensaje…\" aria-label=\"Mensaje para la IA\">\n      <button type=\"submit\" class=\"btn-primary chat-send\" id=\"btnChatSend\" aria-label=\"Enviar\">➤</button>\n    </form>\n  </div>\n</div>";
 function ensureChatDom() {
   var host = document.body || document.documentElement;

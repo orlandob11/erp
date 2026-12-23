@@ -62,7 +62,9 @@ function resetSheetForm(id) {
 }
 
 /* ---------- Inicialización ---------- */
-document.addEventListener("DOMContentLoaded", async () => {
+async function initProyectos() {
+  if (initProyectos._started) return;
+  initProyectos._started = true;
   // Cargar usuario
   const userData = await api("/erp/api/me", { quiet: true }).catch(() => null);
   if (!userData) { location.href = "/erp/"; return; }
@@ -134,7 +136,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Cargar lista inicial
   await loadProjects();
   showView(startView);
-});
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initProyectos);
+else initProyectos();
+window.__erpMount = initProyectos;
 
 
 /* ---------- Vistas ---------- */
