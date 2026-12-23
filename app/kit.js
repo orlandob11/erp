@@ -206,8 +206,14 @@ function resetSheetTransform(backdrop, keepExpanded) {
   sheet.classList.remove("dragging");
   if (!keepExpanded) sheet.classList.remove("expanded");
 }
+/* Con vistas SPA cacheadas puede haber ids repetidos: resolver primero en la vista activa. */
+function sheetEl(id) {
+  const rootEl = window.ERP && ERP.activeViewEl;
+  const el = rootEl ? rootEl.querySelector('[id="' + id + '"]') : null;
+  return el || document.getElementById(id);
+}
 function openSheet(id) {
-  const bd = document.getElementById(id);
+  const bd = sheetEl(id);
   if (!bd) return;
   resetSheetTransform(bd);
   bd.classList.remove("hidden");
@@ -215,13 +221,17 @@ function openSheet(id) {
   if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 60);
 }
 function closeSheet(id) {
-  const bd = document.getElementById(id);
+  const bd = sheetEl(id);
   if (!bd) return;
   resetSheetTransform(bd);
   bd.classList.add("hidden");
 }
 function setupSheetDrag() {
   document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
+    /* Idempotente: el SPA re-llama esto al montar cada vista; solo se enlazan
+       los backdrops aun no enlazados (los de modulos recien montados). */
+    if (backdrop.dataset.erpDragBound) return;
+    backdrop.dataset.erpDragBound = "1";
     const sheet = backdrop.querySelector(".sheet");
     if (!sheet) return;
     let startY = 0, startT = 0, lastY = 0, startTop = 0, dragging = false, pointerId = null;
@@ -312,6 +322,8 @@ function ensureChatDom() {
 }
 ensureShellDom();
 ensureChatDom();
+window.ERP = window.ERP || {};
+window.ERP.setupSheetDrag = setupSheetDrag;
 setupSheetDrag();
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
 document.addEventListener("click", (e) => { if (e.target.classList && e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });

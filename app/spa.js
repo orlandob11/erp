@@ -81,6 +81,7 @@
       setViewActive(url, true);
       if (window.ERP) ERP.activeViewEl = views.get(url).el;
       if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(views.get(url).el);
+      if (window.ERP && ERP.setupSheetDrag) ERP.setupSheetDrag();
       if (window.ERP && ERP.renderTopbars) ERP.renderTopbars();
       touch(url);
       if (!opts.pop) history.pushState({ spa: url }, "", url);
@@ -168,6 +169,8 @@
          el render de los placeholders aun no renderizados antes de que el
          script del modulo (diferido) enlace sus botones. */
       if (window.ERP && ERP.renderTopbars) ERP.renderTopbars();
+      /* Enlazar el drag de las hojas del modulo recien montado (las anteriores ya lo estan). */
+      if (window.ERP && ERP.setupSheetDrag) ERP.setupSheetDrag();
       if (doc.title) document.title = doc.title;
       views.set(url, {el: box, links: links, scroll: 0, title: doc.title});
       currentUrl = url;
