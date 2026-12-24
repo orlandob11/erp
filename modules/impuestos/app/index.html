@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=7">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=12">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=13">
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
@@ -98,6 +98,7 @@
         <button type="button" class="export-item" data-report-action="share" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="ei-main"><span class="ei-title">Compartir en vivo</span><span class="ei-sub">Editar el reporte entre varios</span></span></button>
         <button type="button" class="export-item" data-report-action="rename" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span><span class="ei-main"><span class="ei-title">Renombrar / cambiar periodo</span><span class="ei-sub">Nombre y periodo del reporte</span></span></button>
         <button type="button" class="export-item" data-report-action="settings" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l2.2 2.2M7.1 16.9l2.2 2.2"/></svg></span><span class="ei-main"><span class="ei-title">Ajustes 606</span><span class="ei-sub">RNC, prefijos, retención y respaldo</span></span></button>
+        <button type="button" class="export-item danger" data-report-action="clear" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></span><span class="ei-main"><span class="ei-title">Vaciar facturas</span><span class="ei-sub">Borra todas las facturas del reporte (con deshacer)</span></span></button>
         <button type="button" class="export-item danger" data-report-action="delete" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span><span class="ei-main"><span class="ei-title">Eliminar reporte</span><span class="ei-sub">Borra el reporte y sus facturas</span></span></button>
       </div></div>
     </div>
@@ -129,6 +130,7 @@
           <tr>
             <th class="c"><input type="checkbox" id="selectAll" title="Seleccionar todo"></th>
             <th class="c">#</th>
+            <th class="grip-th" aria-label="Reordenar"></th>
             <th>RNC Emisor</th>
             <th>e-NCF</th>
             <th>Fecha Emisión</th>
@@ -144,7 +146,8 @@
       </table>
     </div>
     <div id="recordEmpty" class="empty hidden"></div>
-    <p class="hint">Doble toque en una fila para editarla rápido · Shift+clic para seleccionar un rango.</p>
+    <p class="hint">Arrastra el ⠿ de una fila para reordenarla · Doble toque para editar rápido · Shift+clic para seleccionar un rango.</p>
+    <datalist id="rncEmisorList"></datalist>
    </div>
   </section>
 </main>
@@ -174,9 +177,10 @@
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="recordFormTitle">Nueva factura</h3>
     <form id="recordForm">
+      <input type="hidden" id="rf-source_url" value="">
       <div class="row-2">
         <label>e-NCF<input id="rf-encf" placeholder="B0100000001 / E310000000001" autocomplete="off"><span class="field-error hidden" id="rf-err-encf"></span></label>
-        <label>RNC o cédula emis<input id="rf-rnc_emisor" inputmode="numeric" placeholder="solo números" autocomplete="off"><span class="field-error hidden" id="rf-err-rnc_emisor"></span></label>
+        <label>RNC o cédula emis<input id="rf-rnc_emisor" list="rncEmisorList" inputmode="numeric" placeholder="solo números" autocomplete="off"><span class="field-error hidden" id="rf-err-rnc_emisor"></span></label>
       </div>
       <div class="row-2">
         <label>Fecha de emisión<input id="rf-fecha" placeholder="DD/MM/AAAA (o solo el día)" autocomplete="off"><span class="field-error hidden" id="rf-err-fecha"></span></label>
@@ -415,6 +419,6 @@
 <script src="/erp/app/tabbar.js?v=5"></script>
 <script src="/erp/app/kit.js?v=8"></script>
 <script src="/erp/app/spa.js?v=10"></script>
-<script src="/erp/modules/impuestos/script.js?v=19"></script>
+<script src="/erp/modules/impuestos/script.js?v=21"></script>
 </body>
 </html>

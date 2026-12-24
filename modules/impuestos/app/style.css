@@ -518,6 +518,15 @@ button .ico{vertical-align:-.2em}
 .inv-table .edit-input input.err{box-shadow:0 0 0 2px #B3441E}
 .inv-table .row-actions{display:flex;gap:6px;align-items:center}
 .inv-table .rnc-warn-row td{background:#FFF3CD!important}
+.inv-table th.grip-th{width:28px;padding:10px 4px}
+.inv-table td.grip{width:28px;text-align:center;padding:10px 4px;color:var(--ink-soft);opacity:.55;
+  cursor:grab;font-size:15px;line-height:1;user-select:none;-webkit-user-select:none;touch-action:none}
+.inv-table td.grip:active{cursor:grabbing}
+.inv-table tr[draggable="true"]{cursor:grab}
+.inv-table tr.dragging{opacity:.4}
+.inv-table tr.drag-over td{border-bottom:2px solid var(--brand)}
+.inv-table .icon-btn{position:relative}
+.inv-table .extras-dot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--brand,#0f766e)}
 .selection-totals{font-size:.85rem;color:var(--ink-soft);margin:0 2px 8px;font-weight:600}
 @media(prefers-color-scheme:dark){
   

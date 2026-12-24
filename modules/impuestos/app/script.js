@@ -280,6 +280,7 @@ async function execQueuedOp(op) {
   if (op.kind === "create") return api(API + "/606/reports/" + op.report_id + "/records", {method: "POST", body: op.payload, quiet: true});
   if (op.kind === "update") return api(API + "/606/records/" + op.id, {method: "PATCH", body: op.payload, quiet: true});
   if (op.kind === "delete") return api(API + "/606/records/" + op.id, {method: "DELETE", quiet: true});
+  if (op.kind === "bulk-delete") return api(API + "/606/records/bulk", {method: "POST", body: {ids: op.ids, delete: true}, quiet: true});
   throw new Error("operacion desconocida");
 }
 async function flushQueue() {
@@ -470,6 +471,13 @@ function tipoBienShort(s) {
   const m = s.match(/^\d{2}/);
   return m ? m[0] : (s.split(" ")[0] || "");
 }
+const GRIP_TD = '<td class="grip" aria-hidden="true" title="Arrastrar para reordenar">⠿</td>';
+const EXTRA_KEYS = ["ncf_modificado", "monto_servicios", "monto_bienes", "itbis_retenido", "itbis_proporcional",
+  "itbis_costo", "itbis_percibido", "tipo_retencion_isr", "monto_retencion_renta", "isr_percibido",
+  "isc", "otros_impuestos", "propina_legal"];
+function hasExtras(r) {
+  return EXTRA_KEYS.some((k) => r[k] !== null && r[k] !== undefined && r[k] !== "");
+}
 function invoiceRowHTML(r, idx) {
   const sel = selected.has(r.id);
   const warn = !!(meta && meta.settings && digitsOnly(meta.settings.tax_id) && digitsOnly(r.rnc_emisor) === digitsOnly(meta.settings.tax_id) && !/^E43/i.test(r.encf || ""));
@@ -477,8 +485,8 @@ function invoiceRowHTML(r, idx) {
   const numTd = '<td class="idx">' + (idx + 1) + "</td>";
   if (editingId === r.id) {
     return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '" class="editing' + cls + '">' +
-      '<td class="c"><input type="checkbox" disabled' + (sel ? " checked" : "") + "></td>" + numTd +
-      '<td class="edit-input"><input data-field="rnc_emisor" inputmode="numeric" maxlength="11" value="' + esc(r.rnc_emisor) + '"></td>' +
+      '<td class="c"><input type="checkbox" disabled' + (sel ? " checked" : "") + "></td>" + numTd + GRIP_TD +
+      '<td class="edit-input"><input data-field="rnc_emisor" list="rncEmisorList" inputmode="numeric" maxlength="11" value="' + esc(r.rnc_emisor) + '"></td>' +
       '<td class="edit-input"><input data-field="encf" maxlength="13" value="' + esc(r.encf) + '"></td>' +
       '<td class="edit-input"><input data-field="fecha" value="' + esc(r.fecha_display || r.fecha || "") + '" placeholder="DD/MM/AAAA"></td>' +
       '<td class="edit-input"><input data-field="monto_total" inputmode="decimal" style="text-align:right" value="' + esc(r.monto_total) + '"></td>' +
@@ -489,8 +497,9 @@ function invoiceRowHTML(r, idx) {
       '<td><div class="row-actions"><button type="button" class="btn-primary btn-sm" data-save-edit="' + esc(r.id) + '">Guardar</button>' +
       '<button type="button" class="btn-ghost btn-sm" data-cancel-edit>Cancelar</button></div></td></tr>';
   }
-  return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '"' + (cls ? ' class="' + cls.trim() + '"' : "") + ">" +
-    '<td class="c"><input type="checkbox" data-cb="' + esc(r.id) + '" data-idx="' + idx + '"' + (sel ? " checked" : "") + "></td>" + numTd +
+  const canDrag = !editingId && !searchQ && !addingRow;
+  return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '"' + (canDrag ? ' draggable="true"' : "") + (cls ? ' class="' + cls.trim() + '"' : "") + ">" +
+    '<td class="c"><input type="checkbox" data-cb="' + esc(r.id) + '" data-idx="' + idx + '"' + (sel ? " checked" : "") + "></td>" + numTd + GRIP_TD +
     "<td>" + esc(r.rnc_emisor || "—") + "</td>" +
     "<td>" + esc(r.encf || "s/N") + "</td>" +
     "<td>" + esc(r.fecha_display || "") + "</td>" +
@@ -501,8 +510,35 @@ function invoiceRowHTML(r, idx) {
     '<td class="c"><input type="checkbox" data-ret="' + esc(r.id) + '" data-idx="' + idx + '" title="Retención de ITBIS"' + (r.itbis_retenido !== null && r.itbis_retenido !== undefined ? " checked" : "") + "></td>" +
     '<td><div class="row-actions">' +
     '<button type="button" class="icon-btn" data-quick="' + esc(r.id) + '" aria-label="Edición rápida" title="Edición rápida">' + icon("edit") + "</button>" +
-    '<button type="button" class="icon-btn" data-rec-menu="' + esc(r.id) + '" aria-label="Acciones" title="Acciones"><svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>' +
+    '<button type="button" class="icon-btn" data-rec-menu="' + esc(r.id) + '" aria-label="Acciones" title="Acciones"><svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>' + (hasExtras(r) ? '<span class="extras-dot" title="Tiene datos 606"></span>' : "") + "</button>" +
     "</div></td></tr>";
+}
+/* ---------- reorden manual de filas (drag) ---------- */
+function canReorder() {
+  return !!currentReport && currentReport.records && !searchQ && !editingId && !addingRow;
+}
+async function persistRecordOrder(ids) {
+  const byId = new Map(currentReport.records.map((r) => [r.id, r]));
+  currentReport.records = ids.map((id) => byId.get(id)).filter(Boolean);
+  currentReport.records.forEach((r, i) => { r.sort_order = i + 1; });
+  renderRecords();
+  try {
+    await api(API + "/606/reports/" + currentReport.id + "/records/reorder", {method: "POST", body: {ids: ids}});
+    toast("Orden actualizado.");
+  } catch (e) {
+    toast("No se pudo guardar el orden: " + (e.message || e), true);
+    reloadCurrent();
+  }
+}
+function moveRecordTo(srcId, tgtId) {
+  if (!currentReport || !currentReport.records) return;
+  const recs = currentReport.records;
+  const srcIdx = recs.findIndex((r) => r.id === srcId);
+  const tgtIdx = recs.findIndex((r) => r.id === tgtId);
+  if (srcIdx < 0 || tgtIdx < 0 || srcIdx === tgtIdx) return;
+  const moved = recs.splice(srcIdx, 1)[0];
+  recs.splice(tgtIdx, 0, moved);
+  persistRecordOrder(recs.map((r) => r.id));
 }
 function renderRecords() {
   const body = $("#invTableBody");
@@ -514,6 +550,17 @@ function renderRecords() {
   }
   if (editingId && !recs.some((r) => r.id === editingId)) editingId = "";
   body.innerHTML = recs.map(invoiceRowHTML).join("") + (addingRow ? addRowHTML(recs.length) : "");
+  const dl = $("#rncEmisorList");
+  if (dl && currentReport && currentReport.records) {
+    const seen = new Set();
+    const opts = [];
+    currentReport.records.forEach((r) => {
+      const v = digitsOnly(r.rnc_emisor || "");
+      if (v && !seen.has(v)) { seen.add(v); opts.push(v); }
+    });
+    opts.sort();
+    dl.innerHTML = opts.map((v) => '<option value="' + esc(v) + '"></option>').join("");
+  }
   const empty = $("#recordEmpty"), wrap = $("#tableWrap");
   if (!recs.length && !addingRow) {
     if (wrap) wrap.classList.add("hidden");
@@ -533,8 +580,8 @@ function renderRecords() {
 function addRowHTML(idx) {
   return '<tr class="add-row" data-idx="' + idx + '">' +
     '<td class="c" style="color:var(--brand);font-size:16px;font-weight:800">+</td>' +
-    '<td class="idx">' + (idx + 1) + "</td>" +
-    '<td class="edit-input"><input data-add-field="rnc_emisor" inputmode="numeric" maxlength="11" placeholder="RNC Emisor" autocomplete="off"><span class="field-error hidden" data-add-err="rnc_emisor"></span></td>' +
+    '<td class="idx">' + (idx + 1) + "</td>" + GRIP_TD +
+    '<td class="edit-input"><input data-add-field="rnc_emisor" list="rncEmisorList" inputmode="numeric" maxlength="11" placeholder="RNC Emisor" autocomplete="off"><span class="field-error hidden" data-add-err="rnc_emisor"></span></td>' +
     '<td class="edit-input"><input data-add-field="encf" maxlength="13" placeholder="e-NCF" autocomplete="off"><span class="field-error hidden" data-add-err="encf"></span></td>' +
     '<td class="edit-input"><input data-add-field="fecha" placeholder="DD/MM/AAAA" autocomplete="off"></td>' +
     '<td class="edit-input"><input data-add-field="monto_total" type="number" step="0.01" min="0" placeholder="0.00" style="text-align:right" inputmode="decimal"></td>' +
@@ -908,6 +955,7 @@ function openRecordForm(rec) {
     set("monto_retencion_renta", rec.monto_retencion_renta === null || rec.monto_retencion_renta === undefined ? "" : rec.monto_retencion_renta);
     set("isr_percibido", rec.isr_percibido);
     set("fecha_firma", rec.fecha_firma ? dmyOf(rec.fecha_firma) : "");
+    set("source_url", rec.source_url || "");
     $("#rf-aplicar_retencion").checked = rec.itbis_retenido !== null && rec.itbis_retenido !== undefined &&
       Math.abs(Number(rec.itbis_retenido) - computedRetencionFrom(rec.exento ? 0 : rec.itbis)) <= 0.005;
   } else {
@@ -967,6 +1015,7 @@ function buildRecordPayload() {
     tipo_retencion_isr: $("#rf-tipo_retencion_isr").value,
     monto_retencion_renta: numOrEmpty("rf-monto_retencion_renta"),
     isr_percibido: numOrEmpty("rf-isr_percibido"),
+    source_url: $("#rf-source_url") ? $("#rf-source_url").value : "",
   };
   return payload;
 }
@@ -1041,6 +1090,7 @@ function openRecordDetail(rec) {
     ["Subtotal", money(effectiveSubtotal(rec))],
     ["Tipo bien/servicio", rec.tipo_bien], ["Forma de pago", rec.forma_pago], ["Tipo Id", rec.tipo_id],
     ["Fecha firma", rec.fecha_firma ? dmyOf(rec.fecha_firma) : "—"], ["Código seguridad", rec.codigo_seguridad || "—"],
+    ["Creada", rec.created_at ? dmyOf(String(rec.created_at).slice(0, 10)) : "—"],
     ["Actualizado", rec.updated_at || "—"],
   ];
   const extraKeys = ["ncf_modificado", "monto_servicios", "monto_bienes", "itbis_retenido", "itbis_proporcional",
@@ -1056,6 +1106,9 @@ function openRecordDetail(rec) {
     '<div><span class="rd-label">' + esc(extraLabels[k]) + '</span><span class="rd-value">' +
     esc(typeof rec[k] === "number" ? money(rec[k]) : rec[k]) + "</span></div>").join("");
   if (extras) html += '<div class="rd-sep">Datos 606</div>' + extras;
+  if (rec.source_url && /^https?:\/\//i.test(rec.source_url)) {
+    html += '<div><span class="rd-label">Enlace</span><span class="rd-value"><a href="' + esc(rec.source_url) + '" target="_blank" rel="noopener">Abrir comprobante</a></span></div>';
+  }
   html += "</div>";
   $("#recordDetailBody").innerHTML = html;
   openSheet("recordDetailSheet");
@@ -1610,6 +1663,7 @@ function fillFormFromScanned(rec) {
   if (rec.monto_total) $("#rf-monto_total").value = rec.monto_total;
   if (rec.itbis !== undefined && rec.itbis !== null) $("#rf-itbis").value = rec.itbis;
   set("codigo_seguridad", rec.codigo_seguridad);
+  set("source_url", rec.source_url || "");
   syncFormSubtotal();
   const rnc = $("#rf-rnc_emisor"); if (rnc) toggleRncWarn(rnc);
 }
@@ -2156,6 +2210,11 @@ function mountImpuestos() {
       if (e.target.matches('[data-field="fecha"]')) autoFillFecha(e.target);
     });
     tbody.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (editingId) { editingId = ""; renderRecords(); }
+        else if (addingRow) { addingRow = false; renderRecords(); }
+        return;
+      }
       if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
       const trAdd = e.target.closest("tr.add-row");
       if (trAdd) { e.preventDefault(); saveAddRow(); return; }
@@ -2163,6 +2222,76 @@ function mountImpuestos() {
       const tr = e.target.closest("tr[data-id]");
       if (tr && tr.dataset.id === editingId) { e.preventDefault(); saveInlineEdit(editingId); }
     });
+    /* drag-to-reorder: HTML5 DnD con mouse (paridad con la app original) */
+    let dragSrcId = null;
+    tbody.addEventListener("dragstart", (e) => {
+      const tr = e.target.closest("tr[data-id]");
+      if (!tr || !canReorder()) { e.preventDefault(); return; }
+      dragSrcId = tr.dataset.id;
+      tr.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("text/plain", ""); } catch (err) { /* noop */ }
+      }
+    });
+    tbody.addEventListener("dragover", (e) => {
+      if (!dragSrcId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      const tr = e.target.closest("tr[data-id]");
+      tbody.querySelectorAll("tr.drag-over").forEach((t) => { if (t !== tr) t.classList.remove("drag-over"); });
+      if (tr && tr.dataset.id !== dragSrcId) tr.classList.add("drag-over");
+    });
+    tbody.addEventListener("dragleave", (e) => {
+      const tr = e.target.closest("tr[data-id]");
+      if (tr) tr.classList.remove("drag-over");
+    });
+    tbody.addEventListener("drop", (e) => {
+      const tr = e.target.closest("tr[data-id]");
+      e.preventDefault();
+      const srcId = dragSrcId;
+      tbody.querySelectorAll("tr.drag-over").forEach((t) => t.classList.remove("drag-over"));
+      if (!tr || !srcId || tr.dataset.id === srcId) return;
+      moveRecordTo(srcId, tr.dataset.id);
+    });
+    tbody.addEventListener("dragend", () => {
+      dragSrcId = null;
+      tbody.querySelectorAll("tr.dragging, tr.drag-over").forEach((t) => t.classList.remove("dragging", "drag-over"));
+    });
+    /* drag tactil/pen agarrando el grip (el mouse usa HTML5 DnD) */
+    let ptrDrag = null;
+    tbody.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse") return;
+      const grip = e.target.closest("td.grip");
+      if (!grip || !canReorder()) return;
+      const tr = grip.closest("tr[data-id]");
+      if (!tr) return;
+      e.preventDefault();
+      ptrDrag = {id: tr.dataset.id, tr: tr, pointerId: e.pointerId};
+      tr.classList.add("dragging");
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    });
+    tbody.addEventListener("pointermove", (e) => {
+      if (!ptrDrag || e.pointerId !== ptrDrag.pointerId) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const over = el && el.closest ? el.closest("tr[data-id]") : null;
+      if (!over || over === ptrDrag.tr || !tbody.contains(over)) return;
+      const rect = over.getBoundingClientRect();
+      if (e.clientY > rect.top + rect.height / 2) over.after(ptrDrag.tr); else over.before(ptrDrag.tr);
+    });
+    function endPtrDrag(commit) {
+      if (!ptrDrag) return;
+      const was = ptrDrag;
+      ptrDrag = null;
+      was.tr.classList.remove("dragging");
+      if (!commit || !currentReport || !currentReport.records) { renderRecords(); return; }
+      const ids = Array.from(tbody.querySelectorAll("tr[data-id]")).map((t) => t.dataset.id);
+      const cur = currentReport.records.map((r) => r.id);
+      if (ids.length === cur.length && ids.join("|") !== cur.join("|")) persistRecordOrder(ids);
+      else renderRecords();
+    }
+    tbody.addEventListener("pointerup", (e) => { if (ptrDrag && e.pointerId === ptrDrag.pointerId) endPtrDrag(true); });
+    tbody.addEventListener("pointercancel", (e) => { if (ptrDrag && e.pointerId === ptrDrag.pointerId) endPtrDrag(false); });
   }
   bindOnce("#selectAll", "change", (e) => {
     const vis = visibleRecords();
@@ -2247,6 +2376,10 @@ function mountImpuestos() {
     else if (kind === "share") { if (shareCode) onShareLeaveClick(); else createShareFlow(); }
     else if (kind === "settings") openSettings();
     else if (kind === "rename") { if (rep) renameReportFlow(rep); }
+    else if (kind === "clear") {
+      if (!currentReport || !currentReport.records || !currentReport.records.length) { toast("El reporte no tiene facturas.", true); return; }
+      bulkDeleteWithUndo(currentReport.records.map((r) => r.id));
+    }
     else if (kind === "delete") { if (rep) deleteReportFlow(rep); }
   }));
   const expSheet = $("#exportSheet");

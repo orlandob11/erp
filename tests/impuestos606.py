@@ -843,8 +843,10 @@ def main():
 
         with urllib.request.urlopen(BASE + "/modules/impuestos/style.css") as resp:
             css_txt = resp.read().decode("utf-8", "replace")
+        with urllib.request.urlopen(BASE + "/app/kit.css") as resp:
+            kit_txt = resp.read().decode("utf-8", "replace")
         check("css: familia .item (cards) y .field-error definidas",
-              ".item{display:flex" in css_txt and ".field-error{" in css_txt and ".check-row{" in css_txt
+              ".item{display:flex" in kit_txt and ".field-error{" in css_txt and ".check-row{" in css_txt
               and ".back-btn{" in css_txt, css_txt[:120])
 
         golden_check()

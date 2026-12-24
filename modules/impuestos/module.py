@@ -145,9 +145,37 @@ INSERT_COLUMNS = ["id", "report_id", "encf", "rnc_emisor", "rnc_comprador", "fec
                   "ncf_modificado", "itbis_retenido_cents", "itbis_proporcional_cents",
                   "itbis_costo_cents", "itbis_percibido_cents", "isc_cents",
                   "otros_impuestos_cents", "propina_cents", "tipo_retencion_isr",
-                  "monto_retencion_cents", "isr_percibido_cents", "created_at", "updated_at"]
+                  "monto_retencion_cents", "isr_percibido_cents", "created_at", "updated_at", "sort_order", "source_url"]
 
 _CTXS = [None]  # ctx del nucleo (para tenant_id en sesiones SSE)
+
+
+def _ensure_sort_order(conn):
+    """Orden manual de filas (drag-to-reorder): agrega sort_order si falta y
+    rellena en 0 conservando el orden de insercion (rowid) como inicial."""
+    _icols = {r[1] for r in conn.execute("PRAGMA table_info(f606_invoices)")}
+    if "sort_order" not in _icols:
+        conn.execute("ALTER TABLE f606_invoices ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+    for _rep in conn.execute("SELECT DISTINCT report_id FROM f606_invoices WHERE sort_order=0").fetchall():
+        _rids = [r[0] for r in conn.execute(
+            "SELECT id FROM f606_invoices WHERE report_id=? ORDER BY sort_order ASC, rowid ASC", (_rep[0],))]
+        for _i, _id in enumerate(_rids, 1):
+            conn.execute("UPDATE f606_invoices SET sort_order=? WHERE id=?", (_i, _id))
+
+
+def migrate_v2(conn):
+    _ensure_sort_order(conn)
+
+
+def _ensure_source_url(conn):
+    """URL del timbre DGII de origen (escaneo), para «Ver URL» en el detalle."""
+    _icols = {r[1] for r in conn.execute("PRAGMA table_info(f606_invoices)")}
+    if "source_url" not in _icols:
+        conn.execute("ALTER TABLE f606_invoices ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
+
+
+def migrate_v3(conn):
+    _ensure_source_url(conn)
 
 
 def init_db(conn):
@@ -169,7 +197,11 @@ def init_db(conn):
         isc_cents INTEGER, otros_impuestos_cents INTEGER, propina_cents INTEGER,
         tipo_retencion_isr TEXT NOT NULL DEFAULT '',
         monto_retencion_cents INTEGER, isr_percibido_cents INTEGER,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        source_url TEXT NOT NULL DEFAULT '')""")
+    _ensure_sort_order(conn)
+    _ensure_source_url(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_f606_report ON f606_invoices(report_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_f606_encf ON f606_invoices(encf)")
     conn.commit()
@@ -437,6 +469,8 @@ def record_public(r):
         "monto_retencion_renta": amt(r["monto_retencion_cents"]),
         "isr_percibido": amt(r["isr_percibido_cents"]),
         "created_at": r["created_at"], "updated_at": r["updated_at"],
+        "sort_order": r["sort_order"] if "sort_order" in r.keys() else 0,
+        "source_url": r["source_url"] if "source_url" in r.keys() else "",
     }
 
 
@@ -475,7 +509,7 @@ def normalize_fields(data, base=None):
             f[c] = base[c]
         for c in ("encf", "rnc_emisor", "rnc_comprador", "fecha", "fecha_firma",
                   "codigo_seguridad", "tipo_id", "tipo_bien", "forma_pago",
-                  "ncf_modificado", "tipo_retencion_isr"):
+                  "ncf_modificado", "tipo_retencion_isr", "source_url"):
             f[c] = base[c]
         f["exento"] = int(base["exento"] or 0)
     else:
@@ -483,7 +517,7 @@ def normalize_fields(data, base=None):
             f[c] = None
         for c in ("encf", "rnc_emisor", "rnc_comprador", "fecha", "fecha_firma",
                   "codigo_seguridad", "tipo_id", "tipo_bien", "forma_pago",
-                  "ncf_modificado", "tipo_retencion_isr"):
+                  "ncf_modificado", "tipo_retencion_isr", "source_url"):
             f[c] = ""
         f["exento"] = 0
         if not data.get("rnc_comprador") and not data.get("rncComprador"):
@@ -512,6 +546,9 @@ def normalize_fields(data, base=None):
         f["ncf_modificado"] = clean_str(_pick(data, "ncf_modificado", "ncfModificado"), 40)
     if has_key(data, "tipo_retencion_isr", "tipoRetencionIsr"):
         f["tipo_retencion_isr"] = clean_str(_pick(data, "tipo_retencion_isr", "tipoRetencionIsr"), 120)
+    if has_key(data, "source_url", "sourceUrl"):
+        _su = clean_str(_pick(data, "source_url", "sourceUrl"), 600)
+        f["source_url"] = _su if _su.startswith(("http://", "https://")) else ""
 
     # Montos (pesos o _cents)
     mapping = [
@@ -657,6 +694,10 @@ def insert_record(conn, report_id, f, user_id, client_id=""):
             f["itbis_proporcional_cents"], f["itbis_costo_cents"], f["itbis_percibido_cents"],
             f["isc_cents"], f["otros_impuestos_cents"], f["propina_cents"],
             f["tipo_retencion_isr"], f["monto_retencion_cents"], f["isr_percibido_cents"], ts, ts]
+    nxt = conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM f606_invoices WHERE report_id=?",
+                       (report_id,)).fetchone()[0]
+    vals.append(nxt)
+    vals.append(f.get("source_url") or "")
     conn.execute("INSERT INTO f606_invoices (%s) VALUES (%s)" %
                  (", ".join(INSERT_COLUMNS), ", ".join("?" * len(INSERT_COLUMNS))), vals)
     return rid
@@ -667,7 +708,7 @@ def update_record(conn, rec_id, f):
     vals = []
     for col in ("encf", "rnc_emisor", "rnc_comprador", "fecha", "exento", "fecha_firma",
                 "codigo_seguridad", "tipo_id", "tipo_bien", "forma_pago", "ncf_modificado",
-                "tipo_retencion_isr"):
+                "tipo_retencion_isr", "source_url"):
         sets.append("%s=?" % col)
         vals.append(f[col])
     for col in ALL_CENTS_COLUMNS:
@@ -888,7 +929,7 @@ def get_report(h, m, q):
     row = get_report_row(conn, m.group(1))
     if not row:
         return h.json({"error": "reporte no encontrado"}, 404)
-    recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY rowid ASC", (row["id"],)).fetchall()
+    recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY sort_order ASC, rowid ASC", (row["id"],)).fetchall()
     out = report_public(row)
     out["records"] = [record_public(r) for r in recs]
     h.json(out)
@@ -933,7 +974,7 @@ def delete_report(h, m, q):
     row = get_report_row(conn, m.group(1))
     if not row:
         return h.json({"error": "reporte no encontrado"}, 404)
-    recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY rowid ASC", (row["id"],)).fetchall()
+    recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY sort_order ASC, rowid ASC", (row["id"],)).fetchall()
     deleted = [record_public(r) for r in recs]
     conn.execute("DELETE FROM f606_invoices WHERE report_id=?", (row["id"],))
     conn.execute("DELETE FROM f606_reports WHERE id=?", (row["id"],))
@@ -962,9 +1003,42 @@ def get_records(h, m, q):
         like = "%" + search + "%"
         sql += " AND (encf LIKE ? OR rnc_emisor LIKE ? OR rnc_comprador LIKE ?)"
         params += [like, like, like]
-    sql += " ORDER BY rowid ASC"
+    sql += " ORDER BY sort_order ASC, rowid ASC"
     recs = conn.execute(sql, params).fetchall()
     h.json({"records": [record_public(r) for r in recs]})
+
+
+def post_records_reorder(h, m, q):
+    """POST /606/reports/<id>/records/reorder {ids:[...]} — orden manual (drag).
+
+    Exige el conjunto completo de ids del reporte en el nuevo orden; asigna
+    sort_order 1..n en una transaccion. No toca updated_at por registro."""
+    user = h.require_auth()
+    if not user:
+        return
+    data = h.body()
+    if data is None or not isinstance(data.get("ids"), list):
+        return h.json({"error": "datos invalidos"}, 400)
+    conn = h.db()
+    row = get_report_row(conn, m.group(1))
+    if not row:
+        return h.json({"error": "reporte no encontrado"}, 404)
+    ids = [clean_str(x, 64) for x in data["ids"]]
+    if not ids or len(set(ids)) != len(ids):
+        return h.json({"error": "orden invalido"}, 400)
+    current = {r[0] for r in conn.execute(
+        "SELECT id FROM f606_invoices WHERE report_id=?", (row["id"],)).fetchall()}
+    if set(ids) != current:
+        return h.json({"error": "el orden no coincide con las facturas del reporte"}, 400)
+    try:
+        for i, rid in enumerate(ids, 1):
+            conn.execute("UPDATE f606_invoices SET sort_order=? WHERE id=? AND report_id=?",
+                         (i, rid, row["id"]))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    h.json({"ok": True})
 
 
 def _create_record_validated(conn, cfg, user, report, data, source="manual"):
@@ -1365,7 +1439,7 @@ def get_export(h, m, q):
             if r and r["report_id"] == report_id:
                 records.append(r)
     else:
-        records = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY rowid ASC", (report_id,)).fetchall()
+        records = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY sort_order ASC, rowid ASC", (report_id,)).fetchall()
     if not records:
         return h.json({"error": "No hay registros para exportar."}, 400)
     do_export(h, conn, report, records, fmt)
@@ -1864,7 +1938,8 @@ def post_scan_push(h, m, q):
                    "rnc_comprador": parsed["rnc_comprador"] or cfg["tax_id"],
                    "fecha": parsed["fecha"], "monto_total": amt(parsed["monto_total_cents"]),
                    "itbis": amt(parsed["itbis_cents"]), "codigo_seguridad": parsed["codigo_seguridad"],
-                   "fecha_firma": parsed["fecha_firma"], "_retencion_pct": cfg["retencion_pct"]}
+                   "fecha_firma": parsed["fecha_firma"], "source_url": parsed.get("source_url", ""),
+                   "_retencion_pct": cfg["retencion_pct"]}
     elif isinstance(data.get("record"), dict):
         payload = dict(data["record"])
         payload["_retencion_pct"] = cfg["retencion_pct"]
@@ -2186,7 +2261,7 @@ def get_backup(h, m, q):
     reports = conn.execute("SELECT * FROM f606_reports ORDER BY created_at ASC").fetchall()
     out_reports = []
     for r in reports:
-        recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY rowid ASC", (r["id"],)).fetchall()
+        recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY sort_order ASC, rowid ASC", (r["id"],)).fetchall()
         records = []
         for x in recs:
             rec = record_public(x)
@@ -2545,6 +2620,7 @@ ROUTES = [
     ("DELETE", r"^/api/modules/impuestos/606/reports/([A-Za-z0-9_\-]+)$", delete_report),
     ("GET", r"^/api/modules/impuestos/606/reports/([A-Za-z0-9_\-]+)/records$", get_records),
     ("POST", r"^/api/modules/impuestos/606/reports/([A-Za-z0-9_\-]+)/records$", post_record),
+    ("POST", r"^/api/modules/impuestos/606/reports/([A-Za-z0-9_\-]+)/records/reorder$", post_records_reorder),
     ("GET", r"^/api/modules/impuestos/606/reports/([A-Za-z0-9_\-]+)/export$", get_export),
     ("GET", r"^/api/modules/impuestos/606/records/([A-Za-z0-9_\-]+)$", get_one_record),
     ("PATCH", r"^/api/modules/impuestos/606/records/([A-Za-z0-9_\-]+)$", patch_record),
@@ -2574,4 +2650,5 @@ ROUTES = [
 def register(ctx):
     _CTXS[0] = ctx
     return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard,
-            "tools": TOOLS, "search": search, "schema_version": 1}
+            "tools": TOOLS, "search": search, "schema_version": 3,
+            "migrations": {2: migrate_v2, 3: migrate_v3}}
