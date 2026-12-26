@@ -220,13 +220,15 @@ function setHomeEditing(on) {
 }
 const _btnOrg = $("#btnOrganizeHome"); if (_btnOrg) _btnOrg.addEventListener("click", () => setHomeEditing(!homeEditing));
 async function loadDashboard() {
-  const d = await api("/erp/api/dashboard");
+  const [_dRes, _hoRes] = await Promise.allSettled([api("/erp/api/dashboard"), api("/erp/api/home-order", {quiet: true})]);
+  if (_dRes.status !== "fulfilled") throw _dRes.reason;
+  const d = _dRes.value;
   company = d.company || company;
   homeModulesById = {};
   (d.modules || []).forEach((m) => { homeModulesById[m.id] = m; });
   $("#dashTitle").textContent = company || "Inicio";
   $("#dashSub").textContent = "Hola, " + esc((me && me.name) || "") + " — toca un icono para abrir el módulo. Manténlo presionado para atajos.";
-  try { homeOrder = ((await api("/erp/api/home-order", {quiet: true})).order) || []; } catch (e) { homeOrder = []; }
+  homeOrder = (_hoRes.status === "fulfilled" && _hoRes.value.order) || [];
   /* Tiles como <button>, no <a>: en iOS un enlace con long-press abre la
      previsualizacion nativa y pelea con nuestro menu de atajos. */
   const tiles = (d.modules || []).filter((m) => !pendingModules.has(m.id)).map((m) =>

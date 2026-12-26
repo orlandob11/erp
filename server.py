@@ -18,6 +18,7 @@ reiniciar (estilo WordPress): desactivado, su API y su pagina responden
 La sesion es compartida: la cookie del nucleo vale en las paginas de los
 modulos (mismo origen), por eso /api/me funciona en cualquier modulo.
 """
+import gzip
 import hashlib
 import hmac
 import importlib.util
@@ -55,6 +56,19 @@ MIME = {
     ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 STATIC_EXTS = frozenset(MIME)
+
+_GZIP_CACHE = {}
+
+
+def _gzip_cached(fpath, mtime_ns, raw):
+    key = (fpath, mtime_ns)
+    hit = _GZIP_CACHE.get(key)
+    if hit is None:
+        hit = gzip.compress(raw, 6)
+        if len(_GZIP_CACHE) > 64:
+            _GZIP_CACHE.clear()
+        _GZIP_CACHE[key] = hit
+    return hit
 
 # Registro en memoria: id -> {manifest, dir, app_dir, routes, dashboard, loaded, error}
 REGISTRY = {}
@@ -1659,17 +1673,43 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isfile(fpath):
             self.json({"error": "no encontrado"}, 404)
             return
+        try:
+            st = os.stat(fpath)
+        except OSError:
+            return self.json({"error": "no encontrado"}, 404)
+        etag = '"%d-%d"' % (st.st_size, st.st_mtime_ns)
+        versioned = "v" in parse_qs(urlparse(self.path).query)
+        cache_ctl = "public, max-age=31536000, immutable" if versioned else "no-cache"
+        inm = self.headers.get("If-None-Match", "")
+        if inm and etag in inm:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_ctl)
+            for k, v in self._security_headers().items():
+                self.send_header(k, v)
+            self.end_headers()
+            return
         with open(fpath, "rb") as fh:
             raw = fh.read()
         ext = os.path.splitext(fpath)[1]
+        body = raw
+        gz = False
+        if (len(raw) > 1024 and ext in (".js", ".css", ".html", ".svg", ".json", ".txt", ".webmanifest")
+                and "gzip" in (self.headers.get("Accept-Encoding") or "")):
+            body = _gzip_cached(fpath, st.st_mtime_ns, raw)
+            gz = True
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
-        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         for k, v in self._security_headers().items():
             self.send_header(k, v)
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache_ctl)
         self.end_headers()
-        self.wfile.write(raw)
+        self.wfile.write(body)
 
     def _serve_core_static(self, fname):
         self._serve_static_file(os.path.join(BASE, "app", fname))

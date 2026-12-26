@@ -9,9 +9,7 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=7">
-<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=13">
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=18">
 </head>
 <body>
 
@@ -19,14 +17,20 @@
 <main id="scanMobileView" class="wrap hidden">
   <h2>Escanear comprobantes</h2>
   <p class="hint">Enfoca el QR del timbre e-CF. Cada factura se envía a la pantalla principal.</p>
-  <div id="scanMobileStatus" class="hint">Toca “Iniciar cámara”.</div>
-  <div class="scan-frame">
+  <div id="scanMobileStatus" class="hint">Verificando la sesión…</div>
+  <div id="scanMobileDead" class="empty hidden">
+    <p><b>Sesión desconectada</b></p>
+    <p class="hint">El emparejamiento expiró o la pantalla principal lo cerró. Vuelve a emparejar desde el reporte.</p>
+    <button type="button" class="btn-primary btn-sm" id="btnMobileRetry">Reintentar</button>
+  </div>
+  <div class="scan-frame" id="scanMobileFrame">
     <video id="scanMobileVideo" playsinline muted></video>
     <div id="scanMobilePlaceholder" class="scan-placeholder">Sin cámara</div>
   </div>
   <div class="sheet-actions" style="margin-top:12px">
     <button type="button" class="btn-primary btn-sm" id="btnMobileStart">Iniciar cámara</button>
     <button type="button" class="btn-ghost btn-sm hidden" id="btnMobileStop">Detener</button>
+    <button type="button" class="btn-ghost btn-sm" id="btnMobileFlash">Flash</button>
   </div>
   <div id="scanMobileLog" class="scan-log"></div>
 </main>
@@ -47,7 +51,7 @@
     <div class="hub-grid">
       <button type="button" class="sub-card" id="btnOpen606">
         <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg></span>
-        <span class="sub-main"><span class="sub-title">606 · Compras</span><span class="item-meta" id="hub606Sub">Cargando…</span></span>
+        <span class="sub-main"><span class="sub-title">606 · Compras</span><span class="item-meta" id="hub606Sub">Compras DGII · toca para abrir</span></span>
         <svg class="ico sub-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
       </button>
       <button type="button" class="sub-card disabled" id="btnSoon607" aria-disabled="true">
@@ -112,6 +116,7 @@
         <input id="searchInput" type="search" placeholder="Buscar e-NCF, RNC…" autocomplete="off">
       </div>
       <button type="button" id="btnGlobalSearch" class="btn-ghost">Buscar</button>
+      <button type="button" id="btnReorderMode" class="btn-ghost" aria-pressed="false" title="Reordenar filas arrastrando el agarre"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg><span data-label>Mover</span></button>
     </div>
 
     <div id="selectBar" class="select-bar hidden">
@@ -128,9 +133,8 @@
       <table class="tbl inv-table" id="invTable">
         <thead>
           <tr>
-            <th class="c"><input type="checkbox" id="selectAll" title="Seleccionar todo"></th>
+            <th class="c"><input type="checkbox" id="selectAll" title="Seleccionar todo"><span id="gripHead" class="grip-head hidden" aria-hidden="true">⠿</span></th>
             <th class="c">#</th>
-            <th class="grip-th" aria-label="Reordenar"></th>
             <th>RNC Emisor</th>
             <th>e-NCF</th>
             <th>Fecha Emisión</th>
@@ -146,7 +150,7 @@
       </table>
     </div>
     <div id="recordEmpty" class="empty hidden"></div>
-    <p class="hint">Arrastra el ⠿ de una fila para reordenarla · Doble toque para editar rápido · Shift+clic para seleccionar un rango.</p>
+    <p class="hint">Botón Mover: la columna de selección se convierte en agarres ⠿ para reordenar · Doble toque para editar rápido · Shift+clic para seleccionar un rango.</p>
     <datalist id="rncEmisorList"></datalist>
    </div>
   </section>
@@ -178,6 +182,7 @@
     <h3 id="recordFormTitle">Nueva factura</h3>
     <form id="recordForm">
       <input type="hidden" id="rf-source_url" value="">
+      <input type="hidden" id="rf-rnc_comprador" value="">
       <div class="row-2">
         <label>e-NCF<input id="rf-encf" placeholder="B0100000001 / E310000000001" autocomplete="off"><span class="field-error hidden" id="rf-err-encf"></span></label>
         <label>RNC o cédula emis<input id="rf-rnc_emisor" list="rncEmisorList" inputmode="numeric" placeholder="solo números" autocomplete="off"><span class="field-error hidden" id="rf-err-rnc_emisor"></span></label>
@@ -282,18 +287,26 @@
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3>Escanear QR del timbre</h3>
-    <div class="scan-frame">
+    <div id="scanOptions" class="scan-options">
+      <div class="menu-list">
+        <button type="button" class="menu-item" id="btnScanLocalOpt"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span><span><span class="ei-title">Cámara de este dispositivo</span><span class="ei-sub">Enfoca el QR del timbre con la cámara</span></span></button>
+        <button type="button" class="menu-item" id="btnScanMobileOpt"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></span><span><span class="ei-title">Escanear con el móvil</span><span class="ei-sub">Empareja otro teléfono escaneando un QR</span></span></button>
+        <button type="button" class="menu-item" id="btnScanPasteOpt"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span><span><span class="ei-title">Pegar URL DGII</span><span class="ei-sub">Rellena o consulta el timbre desde el enlace</span></span></button>
+      </div>
+    </div>
+    <button type="button" class="btn-ghost btn-sm hidden" id="btnScanBack">‹ Opciones</button>
+    <div class="scan-frame hidden" id="scanFrame">
       <video id="scanVideo" playsinline muted></video>
       <div id="scanPlaceholder" class="scan-placeholder">Sin cámara</div>
       <div id="scanReticle" class="scan-reticle hidden"></div>
     </div>
-    <div class="scan-status"><span id="scanDot" class="status-dot"></span><span id="scanStatusText">En espera</span></div>
-    <div class="sheet-actions">
+    <div class="scan-status hidden" id="scanStatusRow"><span id="scanDot" class="status-dot"></span><span id="scanStatusText">En espera</span></div>
+    <div class="sheet-actions hidden" id="scanCamActions">
       <button type="button" class="btn-primary btn-sm" id="btnScanStart">Iniciar cámara</button>
       <button type="button" class="btn-ghost btn-sm hidden" id="btnScanStop">Detener</button>
       <button type="button" class="btn-ghost btn-sm" id="btnFlash">Flash</button>
       <span class="spacer"></span>
-      <button type="button" class="btn-ghost btn-sm" id="btnPairMobile">Escanear con el móvil</button>
+      <button type="button" class="btn-ghost btn-sm" id="btnPairMobile">Usar el móvil</button>
     </div>
     <div id="pairBox" class="hidden">
       <p class="hint">Abre este enlace en el móvil (misma cuenta ERP) y enfoca el QR:</p>
@@ -301,11 +314,13 @@
       <div class="row-copy"><input id="pairUrl" readonly><button type="button" class="btn-ghost btn-sm" id="btnCopyPair">Copiar</button></div>
       <button type="button" class="btn-ghost btn-sm" id="btnPairClose">Cerrar emparejamiento</button>
     </div>
-    <h4>Pegar URL de consulta DGII</h4>
-    <label>URL del timbre<textarea id="scanPasteUrl" rows="2" placeholder="https://ecf.dgii.gov.do/ecf/ConsultaTimbre?…"></textarea></label>
-    <div class="sheet-actions">
-      <button type="button" class="btn-primary btn-sm" id="btnPasteFill">Rellenar formulario</button>
-      <button type="button" class="btn-ghost btn-sm" id="btnDgiiLookup">Consultar en la DGII</button>
+    <div id="scanPasteBox" class="hidden">
+      <h4>Pegar URL de consulta DGII</h4>
+      <label>URL del timbre<textarea id="scanPasteUrl" rows="2" placeholder="https://ecf.dgii.gov.do/ecf/ConsultaTimbre?…"></textarea></label>
+      <div class="sheet-actions">
+        <button type="button" class="btn-primary btn-sm" id="btnPasteFill">Rellenar formulario</button>
+        <button type="button" class="btn-ghost btn-sm" id="btnDgiiLookup">Consultar en la DGII</button>
+      </div>
     </div>
   </div>
 </div>
@@ -417,8 +432,8 @@
 <div id="calendarRoot"></div>
 <script src="/erp/app/topbar.js?v=2"></script>
 <script src="/erp/app/tabbar.js?v=5"></script>
-<script src="/erp/app/kit.js?v=8"></script>
-<script src="/erp/app/spa.js?v=10"></script>
-<script src="/erp/modules/impuestos/script.js?v=21"></script>
+<script src="/erp/app/kit.js?v=10"></script>
+<script src="/erp/app/spa.js?v=11"></script>
+<script src="/erp/modules/impuestos/script.js?v=30"></script>
 </body>
 </html>

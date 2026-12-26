@@ -114,12 +114,23 @@
       var box = document.createElement("div");
       box.setAttribute("data-spa-view", url);
       var links = [];
+      var cssReady = [];
       Array.prototype.forEach.call(doc.querySelectorAll('head link[rel="stylesheet"]'), function (lk) {
         var href = lk.getAttribute("href") || "";
         if (document.querySelector('link[rel="stylesheet"][href="' + href.replace(/"/g, "") + '"]')) return;
         var nl = document.createElement("link");
         nl.rel = "stylesheet"; nl.href = href;
         nl.setAttribute("data-spa-css", url);
+        /* No montar el contenido hasta que su CSS este aplicado: si el box
+           entra al body con el stylesheet aun cargando, el navegador lo pinta
+           sin estilos (FOUC). onload/onerror se fijan antes de insertar. */
+        cssReady.push(new Promise(function (resolve) {
+          var done = false;
+          var fin = function () { if (!done) { done = true; resolve(); } };
+          nl.onload = fin;
+          nl.onerror = fin;
+          if (typeof setTimeout === "function") setTimeout(fin, 4000);
+        }));
         document.head.appendChild(nl);
         /* Los CSS compartidos del core (kit/topbar/tabbar) quedan siempre activos:
            si el documento anfitrion no los traia (ej. el Home sin tabbar.css),
@@ -178,6 +189,7 @@
       /* Chat y shell quedan en #erpShellHost (fuera de esta vista): persisten
          el estado abierto/cerrado, el borrador y el scroll entre modulos. */
       if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(box);
+      await Promise.all(cssReady);
       document.body.appendChild(box);
       /* El topbar del modulo entrante puede no haberse renderizado si topbar.js
          ya estaba cargado de una vista anterior (su script se omite): se fuerza

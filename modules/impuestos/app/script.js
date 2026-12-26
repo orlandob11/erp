@@ -260,46 +260,95 @@ async function doExport(fmt, reportId, ids) {
 }
 
 /* ---------- cola offline (mutaciones de registros) ---------- */
+let queueOwner = "";
+function queueKey(suffix) { return "f606-" + suffix + (queueOwner ? ":" + queueOwner : ""); }
 function loadQueue() {
-  try { return JSON.parse(localStorage.getItem("f606-pending") || "[]"); } catch (e) { return []; }
+  try { return JSON.parse(localStorage.getItem(queueKey("pending")) || "[]"); } catch (e) { return []; }
 }
-function saveQueue(q) { try { localStorage.setItem("f606-pending", JSON.stringify(q)); } catch (e) {} renderOfflineBar(); }
+function saveQueue(q) { try { localStorage.setItem(queueKey("pending"), JSON.stringify(q)); } catch (e) {} renderOfflineBar(); }
 function enqueueOp(op) { const q = loadQueue(); q.push(op); saveQueue(q); }
+function loadConflicts() {
+  try { return JSON.parse(localStorage.getItem(queueKey("conflicts")) || "[]"); } catch (e) { return []; }
+}
+function saveConflicts(c) { try { localStorage.setItem(queueKey("conflicts"), JSON.stringify(c)); } catch (e) {} renderOfflineBar(); }
 function renderOfflineBar() {
   const bar = $("#offlineBar"); if (!bar) return;
   const q = loadQueue();
-  if (!q.length && navigator.onLine) { bar.classList.add("hidden"); return; }
+  const cf = loadConflicts();
+  if (!q.length && !cf.length && navigator.onLine) { bar.classList.add("hidden"); bar.innerHTML = ""; return; }
   bar.classList.remove("hidden");
-  bar.innerHTML = "<span>" + (navigator.onLine ? (q.length + " cambio(s) en cola por sincronizar") : "Sin conexión: los cambios se guardan en cola") + "</span>" +
-    (q.length ? '<button type="button" class="btn-ghost btn-sm" id="btnFlushQueue">Sincronizar ahora</button>' : "");
+  const parts = [];
+  if (q.length) parts.push(q.length + " cambio(s) en cola por sincronizar");
+  else if (!navigator.onLine) parts.push("Sin conexión: los cambios se guardan en cola");
+  if (cf.length) parts.push(cf.length + " en conflicto con el servidor");
+  bar.innerHTML = "<span>" + parts.join(" · ") + "</span>" +
+    (q.length ? '<button type="button" class="btn-ghost btn-sm" id="btnFlushQueue">Sincronizar ahora</button>' : "") +
+    (cf.length ? '<button type="button" class="btn-ghost btn-sm" id="btnForceConflicts">Forzar</button><button type="button" class="btn-ghost btn-sm" id="btnDiscardConflicts">Descartar</button>' : "");
   const b = $("#btnFlushQueue");
   if (b) b.addEventListener("click", flushQueue);
+  const bf = $("#btnForceConflicts");
+  if (bf) bf.addEventListener("click", forceConflicts);
+  const bd = $("#btnDiscardConflicts");
+  if (bd) bd.addEventListener("click", discardConflicts);
 }
 function isNetworkErr(e) { return !e || e.status === undefined; }
-async function execQueuedOp(op) {
-  if (op.kind === "create") return api(API + "/606/reports/" + op.report_id + "/records", {method: "POST", body: op.payload, quiet: true});
-  if (op.kind === "update") return api(API + "/606/records/" + op.id, {method: "PATCH", body: op.payload, quiet: true});
+async function execQueuedOp(op, force) {
+  const bodyOf = (b) => {
+    if (!force || !b) return b;
+    const c = Object.assign({}, b);
+    delete c.base_updated_at;
+    return c;
+  };
+  if (op.kind === "create") return api(API + "/606/reports/" + op.report_id + "/records", {method: "POST", body: bodyOf(op.payload), quiet: true});
+  if (op.kind === "update") return api(API + "/606/records/" + op.id, {method: "PATCH", body: bodyOf(op.payload), quiet: true});
   if (op.kind === "delete") return api(API + "/606/records/" + op.id, {method: "DELETE", quiet: true});
   if (op.kind === "bulk-delete") return api(API + "/606/records/bulk", {method: "POST", body: {ids: op.ids, delete: true}, quiet: true});
+  if (op.kind === "reorder") return api(API + "/606/reports/" + op.report_id + "/records/reorder", {method: "POST", body: {ids: op.ids}, quiet: true});
+  if (op.kind === "bulk") return api(API + "/606/records/bulk", {method: "POST", body: {ids: op.ids, fields: op.fields}, quiet: true});
+  if (op.kind === "settings") return api(API + "/606/settings", {method: "POST", body: bodyOf(op.body), quiet: true});
+  if (op.kind === "report-create") return api(API + "/606/reports", {method: "POST", body: bodyOf(op.body), quiet: true});
+  if (op.kind === "report-update") return api(API + "/606/reports/" + op.id, {method: "PATCH", body: bodyOf(op.body), quiet: true});
   throw new Error("operacion desconocida");
 }
 async function flushQueue() {
   let q = loadQueue();
+  const cf = loadConflicts();
   if (!q.length) { renderOfflineBar(); return; }
-  let ok = 0, conflicts = 0;
+  let ok = 0, moved = 0;
   const rest = [];
   for (let i = 0; i < q.length; i++) {
     try { await execQueuedOp(q[i]); ok++; }
     catch (e) {
       if (isNetworkErr(e)) { rest.push.apply(rest, q.slice(i)); break; }
-      if (e.status === 409) { conflicts++; continue; }
-      conflicts++;
+      cf.push(q[i]);
+      moved++;
     }
   }
+  saveConflicts(cf);
   saveQueue(rest);
   if (ok) toast("Cola sincronizada: " + ok + " cambio(s).");
-  if (conflicts) toast(conflicts + " cambio(s) no se pudieron aplicar (conflicto al sincronizar).", true);
-  if (ok || conflicts) await reloadCurrent();
+  if (moved) toast(moved + " cambio(s) en conflicto guardados: usa Forzar o Descartar en la barra inferior.", true);
+  if (ok || moved) await reloadCurrent();
+}
+async function forceConflicts() {
+  const cf = loadConflicts();
+  let ok = 0, dropped = 0;
+  const rest = [];
+  for (let i = 0; i < cf.length; i++) {
+    try { await execQueuedOp(cf[i], true); ok++; }
+    catch (e) {
+      if (isNetworkErr(e)) { rest.push.apply(rest, cf.slice(i)); break; }
+      dropped++;
+    }
+  }
+  saveConflicts(rest);
+  if (ok) toast("Conflictos forzados: " + ok + " cambio(s).");
+  if (dropped) toast(dropped + " cambio(s) no se pudieron aplicar ni forzando; se descartaron.", true);
+  if (ok || dropped) await reloadCurrent();
+}
+function discardConflicts() {
+  saveConflicts([]);
+  toast("Cambios en conflicto descartados.");
 }
 async function apiOrQueue(op, directFn) {
   try { return {res: await directFn(), queued: false}; }
@@ -310,6 +359,51 @@ async function apiOrQueue(op, directFn) {
     }
     throw e;
   }
+}
+
+/* ---------- polling de cambios ajenos (diferido mientras se edita) ---------- */
+let remoteChangedWhileEditing = false;
+let pollTimer = null;
+function isBusyEditing() {
+  if (editingId || addingRow || scanCam) return true;
+  const root = (window.ERP && ERP.activeViewEl) || document;
+  return !!root.querySelector(".sheet-backdrop:not(.hidden)");
+}
+function reportSignature(records) {
+  return (records || []).map((r) => r.id + ":" + (r.updated_at || "") + ":" + (r.sort_order || 0)).join("|");
+}
+async function pollRefresh() {
+  if (!currentReport || !currentReport.id) return;
+  if (document.hidden || !navigator.onLine) return;
+  if (loadQueue().length) return;
+  if (!$("#invTableBody")) return;
+  let fresh = null;
+  try { fresh = await api(API + "/606/reports/" + currentReport.id + "?meta=1", {quiet: true}); } catch (e) { return; }
+  if (!fresh || !fresh.records) return;
+  if (reportSignature(fresh.records) === reportSignature(currentReport.records)) return;
+  if (isBusyEditing()) { remoteChangedWhileEditing = true; return; }
+  remoteChangedWhileEditing = false;
+  let full = null;
+  try { full = await api(API + "/606/reports/" + fresh.id, {quiet: true}); }
+  catch (e) { return; }
+  if (isBusyEditing()) { remoteChangedWhileEditing = true; return; }
+  currentReport = full;
+  updateReportTitle();
+  renderRecords();
+  loadReports().catch(() => {});
+}
+function maybeDeferredRefresh() {
+  if (!remoteChangedWhileEditing || isBusyEditing()) return;
+  remoteChangedWhileEditing = false;
+  reloadCurrent();
+}
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(pollRefresh, 60000);
+  window.addEventListener("focus", () => pollRefresh());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pollRefresh(); });
+  window.addEventListener("online", () => flushQueue());
+  new MutationObserver(() => maybeDeferredRefresh()).observe(document.body, {attributes: true, subtree: true, attributeFilter: ["class"]});
 }
 
 /* ---------- carga de datos ---------- */
@@ -357,7 +451,15 @@ async function openReport(id, keepTab, silentUrl) {
     renderSummary(); renderRecords(); updateReportTitle(); renderHubSub();
     return;
   }
-  const r = await api(API + "/606/reports/" + id);
+  if (reorderMode && currentReport && currentReport.id !== id) setReorderMode(false);
+  if (!currentReport || currentReport.id !== id) renderSkeletonRows();
+  let r;
+  try {
+    r = await api(API + "/606/reports/" + id);
+  } catch (e) {
+    renderRecords();
+    throw e;
+  }
   currentReport = r;
   try { localStorage.setItem("f606-current-id", id); } catch (e) {}
   if (!silentUrl) pushReportUrl(r);
@@ -383,20 +485,24 @@ function pushReportUrl(r) {
 /* Hub de submódulos: la entrada del modulo muestra las declaraciones y
    el 606 se abre desde su tarjeta (o con ?seccion=606 / acciones directas). */
 function renderHubSub() {
+  /* La tarjeta del hub es solo un enlace al 606: texto estatico, sin datos
+     en vivo ni precarga del submódulo al entrar al modulo. */
   const el = $("#hub606Sub");
-  if (!el) return;
-  const per = currentPeriod();
-  const rep = reportsCache.find((r) => r.period === per) || (currentReport && currentReport.period === per ? currentReport : null);
-  if (!reportsCache.length && !currentReport) { el.textContent = "Sin reportes todavía"; return; }
-  if (rep) {
-    const cnt = rep.count !== undefined && rep.count !== null ? rep.count : (rep.records ? rep.records.length : 0);
-    const tot = rep.total !== undefined && rep.total !== null ? rep.total : 0;
-    el.textContent = cnt + " factura(s) · " + money(tot) + " · " + periodLabel(per);
-  } else if (currentReport) {
-    const cnt = currentReport.records ? currentReport.records.length : (currentReport.count || 0);
-    const tot = currentReport.records ? currentReport.records.reduce((sm, x) => sm + (Number(x.monto_total) || 0), 0) : (currentReport.total || 0);
-    el.textContent = cnt + " factura(s) · " + money(tot) + " · " + periodLabel(currentReport.period);
-  } else el.textContent = "Compras DGII · toca para abrir";
+  if (el) el.textContent = "Compras DGII · toca para abrir";
+}
+/* Carga perezosa del 606: meta + reportes + reporte inicial, una sola vez y
+   solo al entrar de verdad al submódulo (tarjeta/tab/deep-link). */
+let _data606Promise = null;
+function ensure606Data() {
+  if (!_data606Promise) {
+    _data606Promise = (async () => {
+      await Promise.all([loadMeta(), loadReports()]);
+      const initialId = pickInitialReport();
+      if (initialId) await openReport(initialId, true, true);
+      else { renderRecords(); updateReportTitle(); }
+    })();
+  }
+  return _data606Promise;
 }
 function updateFabVisibility() {
   const fab = $("#btnAddRecordFab");
@@ -430,7 +536,7 @@ function goHub() {
 }
 function goTo606() {
   setActiveTab("606");
-  show606List();
+  ensure606Data().then(() => show606List()).catch(() => show606List());
   const url = new URL(location.href);
   if (url.searchParams.get("seccion") !== "606") {
     url.searchParams.set("seccion", "606");
@@ -485,7 +591,7 @@ function invoiceRowHTML(r, idx) {
   const numTd = '<td class="idx">' + (idx + 1) + "</td>";
   if (editingId === r.id) {
     return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '" class="editing' + cls + '">' +
-      '<td class="c"><input type="checkbox" disabled' + (sel ? " checked" : "") + "></td>" + numTd + GRIP_TD +
+      '<td class="c"><input type="checkbox" disabled' + (sel ? " checked" : "") + "></td>" + numTd +
       '<td class="edit-input"><input data-field="rnc_emisor" list="rncEmisorList" inputmode="numeric" maxlength="11" value="' + esc(r.rnc_emisor) + '"></td>' +
       '<td class="edit-input"><input data-field="encf" maxlength="13" value="' + esc(r.encf) + '"></td>' +
       '<td class="edit-input"><input data-field="fecha" value="' + esc(r.fecha_display || r.fecha || "") + '" placeholder="DD/MM/AAAA"></td>' +
@@ -497,9 +603,11 @@ function invoiceRowHTML(r, idx) {
       '<td><div class="row-actions"><button type="button" class="btn-primary btn-sm" data-save-edit="' + esc(r.id) + '">Guardar</button>' +
       '<button type="button" class="btn-ghost btn-sm" data-cancel-edit>Cancelar</button></div></td></tr>';
   }
-  const canDrag = !editingId && !searchQ && !addingRow;
+  const canDrag = reorderMode && !editingId && !searchQ && !addingRow;
+  const firstCell = reorderMode ? GRIP_TD :
+    '<td class="c"><input type="checkbox" data-cb="' + esc(r.id) + '" data-idx="' + idx + '"' + (sel ? " checked" : "") + "></td>";
   return '<tr data-id="' + esc(r.id) + '" data-idx="' + idx + '"' + (canDrag ? ' draggable="true"' : "") + (cls ? ' class="' + cls.trim() + '"' : "") + ">" +
-    '<td class="c"><input type="checkbox" data-cb="' + esc(r.id) + '" data-idx="' + idx + '"' + (sel ? " checked" : "") + "></td>" + numTd + GRIP_TD +
+    firstCell + numTd +
     "<td>" + esc(r.rnc_emisor || "—") + "</td>" +
     "<td>" + esc(r.encf || "s/N") + "</td>" +
     "<td>" + esc(r.fecha_display || "") + "</td>" +
@@ -510,12 +618,25 @@ function invoiceRowHTML(r, idx) {
     '<td class="c"><input type="checkbox" data-ret="' + esc(r.id) + '" data-idx="' + idx + '" title="Retención de ITBIS"' + (r.itbis_retenido !== null && r.itbis_retenido !== undefined ? " checked" : "") + "></td>" +
     '<td><div class="row-actions">' +
     '<button type="button" class="icon-btn" data-quick="' + esc(r.id) + '" aria-label="Edición rápida" title="Edición rápida">' + icon("edit") + "</button>" +
-    '<button type="button" class="icon-btn" data-rec-menu="' + esc(r.id) + '" aria-label="Acciones" title="Acciones"><svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>' + (hasExtras(r) ? '<span class="extras-dot" title="Tiene datos 606"></span>' : "") + "</button>" +
+    '<button type="button" class="icon-btn" data-rec-menu="' + esc(r.id) + '" aria-label="Acciones" title="Acciones" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>' + (hasExtras(r) ? '<span class="extras-dot" title="Tiene datos 606"></span>' : "") + "</button>" +
     "</div></td></tr>";
 }
-/* ---------- reorden manual de filas (drag) ---------- */
+/* ---------- reorden manual de filas (modo Mover + drag) ---------- */
+let reorderMode = false;
+function syncReorderBtn() {
+  const btn = $("#btnReorderMode");
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", String(reorderMode));
+  const lbl = btn.querySelector("[data-label]");
+  if (lbl) lbl.textContent = reorderMode ? "Listo" : "Mover";
+}
+function setReorderMode(on) {
+  reorderMode = !!on;
+  syncReorderBtn();
+  renderRecords();
+}
 function canReorder() {
-  return !!currentReport && currentReport.records && !searchQ && !editingId && !addingRow;
+  return reorderMode && !!currentReport && currentReport.records && !searchQ && !editingId && !addingRow;
 }
 async function persistRecordOrder(ids) {
   const byId = new Map(currentReport.records.map((r) => [r.id, r]));
@@ -523,9 +644,10 @@ async function persistRecordOrder(ids) {
   currentReport.records.forEach((r, i) => { r.sort_order = i + 1; });
   renderRecords();
   try {
-    await api(API + "/606/reports/" + currentReport.id + "/records/reorder", {method: "POST", body: {ids: ids}});
+    await api(API + "/606/reports/" + currentReport.id + "/records/reorder", {method: "POST", body: {ids: ids}, quiet: true});
     toast("Orden actualizado.");
   } catch (e) {
+    if (isNetworkErr(e)) { enqueueOp({kind: "reorder", report_id: currentReport.id, ids: ids}); toast("Sin conexión: el orden quedó en cola."); return; }
     toast("No se pudo guardar el orden: " + (e.message || e), true);
     reloadCurrent();
   }
@@ -540,7 +662,22 @@ function moveRecordTo(srcId, tgtId) {
   recs.splice(tgtIdx, 0, moved);
   persistRecordOrder(recs.map((r) => r.id));
 }
+function renderSkeletonRows() {
+  closeRowMenu();
+  const body = $("#invTableBody");
+  if (!body) return;
+  const cells = '<td></td><td><div class="skel skel-block" style="width:20px"></div></td>' +
+    '<td><div class="skel skel-cell w50"></div></td><td><div class="skel skel-cell w70"></div></td>' +
+    '<td><div class="skel skel-cell w30"></div></td><td><div class="skel skel-cell w50"></div></td>' +
+    '<td><div class="skel skel-cell w30"></div></td><td><div class="skel skel-cell w30"></div></td>' +
+    '<td></td><td></td><td></td>';
+  body.innerHTML = Array.from({length: 5}, () => '<tr class="skel-row" aria-hidden="true">' + cells + "</tr>").join("");
+  const wrap = $("#tableWrap"), empty = $("#recordEmpty");
+  if (wrap) wrap.classList.remove("hidden");
+  if (empty) empty.classList.add("hidden");
+}
 function renderRecords() {
+  closeRowMenu();
   const body = $("#invTableBody");
   if (!body) return;
   const recs = visibleRecords();
@@ -554,10 +691,10 @@ function renderRecords() {
   if (dl && currentReport && currentReport.records) {
     const seen = new Set();
     const opts = [];
-    currentReport.records.forEach((r) => {
-      const v = digitsOnly(r.rnc_emisor || "");
-      if (v && !seen.has(v)) { seen.add(v); opts.push(v); }
-    });
+    const pushOpt = (v) => { if (v && !seen.has(v)) { seen.add(v); opts.push(v); } };
+    /* alcance global (meta) + los del reporte abierto por si son nuevos */
+    ((meta && meta.rnc_emisores) || []).forEach((v) => pushOpt(digitsOnly(v || "")));
+    currentReport.records.forEach((r) => pushOpt(digitsOnly(r.rnc_emisor || "")));
     opts.sort();
     dl.innerHTML = opts.map((v) => '<option value="' + esc(v) + '"></option>').join("");
   }
@@ -573,14 +710,16 @@ function renderRecords() {
     if (wrap) wrap.classList.remove("hidden");
   }
   const sa = $("#selectAll");
-  if (sa) sa.checked = recs.length > 0 && recs.every((r) => selected.has(r.id));
+  if (sa) { sa.checked = recs.length > 0 && recs.every((r) => selected.has(r.id)); sa.classList.toggle("hidden", reorderMode); }
+  const gh = $("#gripHead");
+  if (gh) gh.classList.toggle("hidden", !reorderMode);
   updateSelectInfo();
   renderSummary();
 }
 function addRowHTML(idx) {
   return '<tr class="add-row" data-idx="' + idx + '">' +
     '<td class="c" style="color:var(--brand);font-size:16px;font-weight:800">+</td>' +
-    '<td class="idx">' + (idx + 1) + "</td>" + GRIP_TD +
+    '<td class="idx">' + (idx + 1) + "</td>" +
     '<td class="edit-input"><input data-add-field="rnc_emisor" list="rncEmisorList" inputmode="numeric" maxlength="11" placeholder="RNC Emisor" autocomplete="off"><span class="field-error hidden" data-add-err="rnc_emisor"></span></td>' +
     '<td class="edit-input"><input data-add-field="encf" maxlength="13" placeholder="e-NCF" autocomplete="off"><span class="field-error hidden" data-add-err="encf"></span></td>' +
     '<td class="edit-input"><input data-add-field="fecha" placeholder="DD/MM/AAAA" autocomplete="off"></td>' +
@@ -598,6 +737,7 @@ function focusAddRnc() {
 }
 function startAddRow() {
   if (!currentReport) { toast("Primero crea un reporte.", true); return; }
+  if (reorderMode) setReorderMode(false);
   editingId = "";
   addingRow = true;
   renderRecords();
@@ -612,8 +752,10 @@ function addRecalc(tr) {
   if (exento) { if (itEl) { itEl.value = ""; itEl.disabled = true; } }
   else if (itEl) {
     itEl.disabled = false;
-    const v = total > 0 ? Math.round(total / 118 * 18 * 100) / 100 : 0;
-    itEl.value = v ? v.toFixed(2) : "";
+    if (tr.dataset.itbisTouched !== "1") {
+      const v = total > 0 ? Math.round(total / 118 * 18 * 100) / 100 : 0;
+      itEl.value = v ? v.toFixed(2) : "";
+    }
   }
   const sub = tr.querySelector("[data-add-subtotal]");
   if (sub) sub.textContent = money(total - (exento ? 0 : (itEl ? (parseFloat(itEl.value) || 0) : 0)));
@@ -673,7 +815,7 @@ async function saveAddRow(presetRnc) {
   }
   try {
     const out = await apiOrQueue({kind: "create", report_id: currentReport.id, payload: payload},
-      () => api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: payload}));
+      () => api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: payload, quiet: true}));
     if (out.queued) {
       toast("Sin conexión: la factura quedó en cola.");
       addingRow = true;
@@ -761,6 +903,7 @@ function markInlineErr(tr, field) {
   if (inp) { inp.classList.add("err"); inp.focus(); }
 }
 function startInlineEdit(id) {
+  if (reorderMode) setReorderMode(false);
   editingId = id;
   renderRecords();
   const inp = document.querySelector('#invTableBody tr[data-id="' + id + '"] input[data-field="rnc_emisor"]');
@@ -773,7 +916,7 @@ function inlineRecalc(tr) {
   const exento = !!(exEl && exEl.checked);
   const itEl = getEl("itbis");
   if (exento) { if (itEl) itEl.value = "0"; }
-  else if (itEl) {
+  else if (itEl && tr.dataset.itbisTouched !== "1") {
     const v = total > 0 ? Math.round(total / 118 * 18 * 100) / 100 : 0;
     itEl.value = v ? v.toFixed(2) : "";
   }
@@ -803,14 +946,29 @@ async function saveInlineEdit(id) {
   if (cb("retencion")) payload.aplicar_retencion = true; else payload.itbis_retenido = "";
   try {
     const out = await apiOrQueue({kind: "update", id: id, payload: payload},
-      () => api(API + "/606/records/" + id, {method: "PATCH", body: payload}));
+      () => api(API + "/606/records/" + id, {method: "PATCH", body: payload, quiet: true}));
     if (out.queued) { editingId = ""; toast("Sin conexión: el cambio quedó en cola."); await reloadCurrent(); return; }
     editingId = "";
     upsertRecordLocal(out.res, false);
     renderRecords(); updateReportTitle();
     toast("Registro actualizado.");
+    maybeDeferredRefresh();
   } catch (e) {
-    if (e.status === 409) { editingId = ""; toast("El registro cambió en el servidor; se recargó la lista.", true); await reloadCurrent(); return; }
+    if (e.status === 409) {
+      const force = await confirmDialog({title: "Conflicto de edición", message: "Este registro cambió en el servidor mientras lo editabas. Aceptar = guardar TU versión encima; Cancelar = descartar lo tuyo y cargar la del servidor.", confirmText: "Forzar mi versión", cancelText: "Recargar servidor", danger: true});
+      if (!force) { editingId = ""; toast("Se descartó tu cambio; se recargó la lista.", true); await reloadCurrent(); return; }
+      try {
+        const bodyF = Object.assign({}, payload);
+        delete bodyF.base_updated_at;
+        const recF = await api(API + "/606/records/" + id, {method: "PATCH", body: bodyF, quiet: true});
+        editingId = "";
+        upsertRecordLocal(recF, false);
+        renderRecords(); updateReportTitle();
+        toast("Registro actualizado (forzado sobre el del servidor).");
+        maybeDeferredRefresh();
+      } catch (e2) { toast(e2.message, true); }
+      return;
+    }
     if (e.data && e.data.errors) {
       const f = Object.keys(e.data.errors)[0];
       markInlineErr(tr, f);
@@ -823,14 +981,23 @@ async function saveInlineEdit(id) {
 
 /* ---------- toggles Exento / Retencion (con Shift por rango, como la original) ---------- */
 async function patchQuickRecs(recs, buildPayload) {
-  let ok = 0;
+  let ok = 0, failed = 0;
   for (let i = 0; i < recs.length; i++) {
     const r = recs[i];
+    const payload = buildPayload(r);
     try {
-      const out = await api(API + "/606/records/" + r.id, {method: "PATCH", body: buildPayload(r), quiet: true});
+      const out = await api(API + "/606/records/" + r.id, {method: "PATCH", body: payload, quiet: true});
       if (out && out.id) upsertRecordLocal(out, false);
       ok++;
-    } catch (e) { /* se recarga al final y se reporta abajo */ }
+    } catch (e) {
+      if (isNetworkErr(e)) { enqueueOp({kind: "update", id: r.id, payload: payload}); ok++; }
+      else failed++;
+    }
+  }
+  if (failed) {
+    toast(failed + " cambio(s) no se aplicaron (conflicto con el servidor); se recargó la lista.", true);
+    await reloadCurrent();
+    return ok;
   }
   renderRecords();
   return ok;
@@ -956,6 +1123,7 @@ function openRecordForm(rec) {
     set("isr_percibido", rec.isr_percibido);
     set("fecha_firma", rec.fecha_firma ? dmyOf(rec.fecha_firma) : "");
     set("source_url", rec.source_url || "");
+    set("rnc_comprador", rec.rnc_comprador || "");
     $("#rf-aplicar_retencion").checked = rec.itbis_retenido !== null && rec.itbis_retenido !== undefined &&
       Math.abs(Number(rec.itbis_retenido) - computedRetencionFrom(rec.exento ? 0 : rec.itbis)) <= 0.005;
   } else {
@@ -1017,6 +1185,8 @@ function buildRecordPayload() {
     isr_percibido: numOrEmpty("rf-isr_percibido"),
     source_url: $("#rf-source_url") ? $("#rf-source_url").value : "",
   };
+  const rcEl = $("#rf-rnc_comprador");
+  if (rcEl && rcEl.value) payload.rnc_comprador = rcEl.value;
   return payload;
 }
 async function submitRecordForm(ev) {
@@ -1046,14 +1216,14 @@ async function submitRecordForm(ev) {
       const body = Object.assign({}, payload, {base_updated_at: editingRecord.updated_at});
       const out = await apiOrQueue(
         {kind: "update", id: editingRecord.id, payload: body},
-        () => api(API + "/606/records/" + editingRecord.id, {method: "PATCH", body: body}));
+        () => api(API + "/606/records/" + editingRecord.id, {method: "PATCH", body: body, quiet: true}));
       if (out.queued) { closeSheet("recordFormSheet"); toast("Sin conexión: el cambio quedó en cola."); return; }
       rec = out.res;
     } else {
       const body = payload;
       const out = await apiOrQueue(
         {kind: "create", report_id: currentReport.id, payload: body},
-        () => api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: body}));
+        () => api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: body, quiet: true}));
       if (out.queued) { closeSheet("recordFormSheet"); toast("Sin conexión: la factura quedó en cola."); await reloadCurrent(); return; }
       rec = out.res;
     }
@@ -1063,10 +1233,22 @@ async function submitRecordForm(ev) {
     toast(isEdit ? "Factura actualizada." : "Factura agregada.");
   } catch (e) {
     if (e.data && e.data.code === "conflict" && e.data.record) {
-      const ok = await confirmDialog({title: "Conflicto de edición", message: "Este registro cambió en el servidor. ¿Recargar la versión actual?", confirmText: "Recargar", danger: true});
-      upsertRecordLocal(e.data.record, false);
-      renderRecords();
-      if (ok) openRecordForm(e.data.record);
+      const force = await confirmDialog({title: "Conflicto de edición", message: "Este registro cambió en el servidor mientras lo editabas. Aceptar = guardar TU versión encima; Cancelar = descartar lo tuyo y cargar la del servidor.", confirmText: "Forzar mi versión", cancelText: "Recargar servidor", danger: true});
+      if (!force) {
+        upsertRecordLocal(e.data.record, false);
+        renderRecords();
+        openRecordForm(e.data.record);
+        return;
+      }
+      try {
+        const bodyF = Object.assign({}, payload);
+        delete bodyF.base_updated_at;
+        const recF = await api(API + "/606/records/" + editingRecord.id, {method: "PATCH", body: bodyF, quiet: true});
+        upsertRecordLocal(recF, false);
+        closeSheet("recordFormSheet");
+        renderRecords(); updateReportTitle();
+        toast("Factura actualizada (forzada sobre la del servidor).");
+      } catch (e2) { toast(e2.message, true); }
       return;
     }
     if (e.data && e.data.code === "ask_cedula") {
@@ -1081,6 +1263,84 @@ async function submitRecordForm(ev) {
 }
 
 /* ---------- detalle / acciones de factura ---------- */
+async function deleteRecordFlow(rec) {
+  await undoableDelete({
+    title: "Eliminar factura", message: "Se eliminará el comprobante " + (rec.encf || "") + ".",
+    doneText: "Factura eliminada",
+    optimistic: () => { pendingDeleteIds.add(rec.id); renderRecords(); updateReportTitle(); },
+    restore: () => { pendingDeleteIds.delete(rec.id); renderRecords(); updateReportTitle(); },
+    execute: async () => {
+      pendingDeleteIds.delete(rec.id);
+      const out = await apiOrQueue({kind: "delete", id: rec.id}, () => api(API + "/606/records/" + rec.id, {method: "DELETE", quiet: true}));
+      if (out.queued) { if (currentReport && currentReport.records) currentReport.records = currentReport.records.filter((r) => r.id !== rec.id); toast("Sin conexión: el borrado quedó en cola."); }
+      else if (currentReport && currentReport.records) currentReport.records = currentReport.records.filter((r) => r.id !== rec.id);
+      renderRecords(); updateReportTitle();
+    },
+  });
+}
+/* Menu flotante de acciones por fila (como la app original): fixed en el body,
+   clampeado al viewport y volteado hacia arriba si no cabe abajo. */
+let rowMenuEl = null, rowMenuBtn = null;
+function closeRowMenu() {
+  if (rowMenuEl) { rowMenuEl.remove(); rowMenuEl = null; }
+  if (rowMenuBtn) { rowMenuBtn.setAttribute("aria-expanded", "false"); rowMenuBtn = null; }
+}
+function positionRowMenu(menu, btn) {
+  const r = btn.getBoundingClientRect();
+  const mw = menu.offsetWidth || 240, mh = menu.offsetHeight || 160;
+  let left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8));
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+  menu.style.visibility = "";
+}
+function openRowMenu(btn, rec) {
+  if (rowMenuBtn === btn) { closeRowMenu(); return; }
+  closeRowMenu();
+  if (typeof closeMenus === "function") closeMenus();
+  const ico = (paths) => '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
+  const items = [
+    {label: "Ver información", ico: ico('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'),
+     act: () => openRecordDetail(rec)},
+    {label: "Edición avanzada", ico: ico('<line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/>'),
+     dot: hasExtras(rec), act: () => openExtras([rec])},
+  ];
+  if (rec.source_url && /^https?:\/\//i.test(rec.source_url)) {
+    items.push({label: "Ver URL", ico: ico('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
+                act: () => window.open(rec.source_url, "_blank", "noopener")});
+  }
+  items.push({label: "Eliminar", danger: true,
+              ico: ico('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h2v2"/>'),
+              act: () => deleteRecordFlow(rec)});
+  const menu = document.createElement("div");
+  menu.className = "row-menu";
+  menu.setAttribute("role", "menu");
+  menu.style.visibility = "hidden";
+  menu.style.left = "0px";
+  menu.style.top = "0px";
+  items.forEach((it) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "row-menu-item" + (it.danger ? " danger" : "");
+    b.setAttribute("role", "menuitem");
+    b.innerHTML = it.ico + "<span>" + esc(it.label) + "</span>" + (it.dot ? '<span class="rm-dot" title="Tiene datos 606"></span>' : "");
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeRowMenu();
+      it.act();
+    });
+    menu.appendChild(b);
+  });
+  const host = document.getElementById("erpShellHost") || document.body;
+  host.appendChild(menu);
+  rowMenuEl = menu;
+  rowMenuBtn = btn;
+  btn.setAttribute("aria-expanded", "true");
+  positionRowMenu(menu, btn);
+  const first = menu.querySelector("button");
+  if (first) { try { first.focus({preventScroll: true}); } catch (e) { first.focus(); } }
+}
 function openRecordDetail(rec) {
   detailRecord = rec;
   const rows = [
@@ -1125,7 +1385,7 @@ async function deleteRecordWithUndo(rec) {
     pendingDeleteIds.delete(rec.id);
     try {
       const out = await apiOrQueue({kind: "delete", id: rec.id},
-        () => api(API + "/606/records/" + rec.id, {method: "DELETE"}));
+        () => api(API + "/606/records/" + rec.id, {method: "DELETE", quiet: true}));
       if (out.queued) { toast("Sin conexión: el borrado quedó en cola."); }
       else {
         if (currentReport && currentReport.records) currentReport.records = currentReport.records.filter((r) => r.id !== rec.id);
@@ -1155,7 +1415,7 @@ async function bulkDeleteWithUndo(ids) {
     if (!still.length) return;
     try {
       await apiOrQueue({kind: "bulk-delete", ids: still.map((r) => r.id)},
-        () => api(API + "/606/records/bulk", {method: "POST", body: {ids: still.map((r) => r.id), delete: true}}));
+        () => api(API + "/606/records/bulk", {method: "POST", body: {ids: still.map((r) => r.id), delete: true}, quiet: true}));
       if (currentReport && currentReport.records) {
         const gone = new Set(still.map((r) => r.id));
         currentReport.records = currentReport.records.filter((r) => !gone.has(r.id));
@@ -1299,7 +1559,7 @@ async function submitExtras(ev) {
   const before = extrasRecs.map((r) => JSON.parse(JSON.stringify(r)));
   const ids = extrasRecs.map((r) => r.id);
   try {
-    const res = await api(API + "/606/records/bulk", {method: "POST", body: {ids: ids, fields: fields}});
+    const res = await api(API + "/606/records/bulk", {method: "POST", body: {ids: ids, fields: fields}, quiet: true});
     (res.updated || []).forEach((u) => upsertRecordLocal(u, false));
     const errs = res.errors || [];
     closeSheet("extrasSheet");
@@ -1314,7 +1574,7 @@ async function submitExtras(ev) {
             const b = before[i];
             const payload = {};
             Object.keys(fields).forEach((k) => { payload[k] = b[k] === null || b[k] === undefined ? "" : b[k]; });
-            try { await api(API + "/606/records/" + b.id, {method: "PATCH", body: payload}); } catch (e) {}
+            try { await api(API + "/606/records/" + b.id, {method: "PATCH", body: payload, quiet: true}); } catch (e) {}
           }
           await reloadCurrent();
           toast("Cambio deshecho.");
@@ -1322,6 +1582,12 @@ async function submitExtras(ev) {
       });
     }
   } catch (e) {
+    if (isNetworkErr(e)) {
+      enqueueOp({kind: "bulk", ids: ids, fields: fields});
+      closeSheet("extrasSheet");
+      toast("Sin conexión: el cambio quedó en cola.");
+      return;
+    }
     err.textContent = e.message;
     err.classList.remove("hidden");
   }
@@ -1344,7 +1610,10 @@ async function createReportFlow() {
     await loadReports();
     await openReport(r.id);
     toast("Reporte " + periodLabel(period) + " creado.");
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (isNetworkErr(e)) { enqueueOp({kind: "report-create", body: {period: period}}); toast("Sin conexión: el reporte quedó en cola."); return; }
+    toast(e.message, true);
+  }
 }
 async function renameReportFlow(rep) {
   const v = await promptDialog({title: "Reporte 606", label: "Nombre del reporte", value: rep.name || rep.period, required: false, confirmText: "Guardar"});
@@ -1352,10 +1621,14 @@ async function renameReportFlow(rep) {
   const period = await promptPeriod("Periodo del reporte (AAAAMM)");
   if (!period) return;
   try {
-    await api(API + "/606/reports/" + rep.id, {method: "PATCH", body: {name: v || period, period: period}});
+    await api(API + "/606/reports/" + rep.id, {method: "PATCH", body: {name: v || period, period: period, base_updated_at: rep.updated_at}});
     await reloadCurrent();
     toast("Reporte actualizado.");
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (e.status === 409) { toast("El reporte cambió en el servidor; se recargó la lista.", true); await reloadCurrent(); return; }
+    if (isNetworkErr(e)) { enqueueOp({kind: "report-update", id: rep.id, body: {name: v || period, period: period, base_updated_at: rep.updated_at}}); toast("Sin conexión: el cambio quedó en cola."); return; }
+    toast(e.message, true);
+  }
 }
 async function deleteReportFlow(rep) {
   const ok = await confirmDialog({title: "Eliminar reporte", message: "Se eliminará el reporte " + periodLabel(rep.period) + " con " + (rep.count || 0) + " factura(s). Esta acción no se puede deshacer.", confirmText: "Eliminar", danger: true});
@@ -1411,6 +1684,14 @@ function beep(freq, ms) {
 }
 function feedback(err) {
   try { if (navigator.vibrate) navigator.vibrate(err ? [60, 40, 60] : 40); } catch (e) {}
+  const targets = [$("#scanReticle"), $("#scanMobileFrame")];
+  targets.forEach((el) => {
+    if (!el) return;
+    el.classList.remove("flash-ok", "flash-err");
+    void el.offsetWidth;
+    el.classList.add(err ? "flash-err" : "flash-ok");
+    setTimeout(() => el.classList.remove("flash-ok", "flash-err"), 350);
+  });
 }
 function findBarcodeDetector() {
   if (window.__bd) return window.__bd;
@@ -1436,10 +1717,10 @@ function contrastStretch(ctx2, w, h) {
     const img = ctx2.getImageData(0, 0, w, h);
     const d = img.data;
     let min = 255, max = 0;
-    for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (v < min) min = v; if (v > max) max = v; }
+    for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; if (v < min) min = v; if (v > max) max = v; }
     const range = Math.max(1, max - min);
     for (let i = 0; i < d.length; i += 4) {
-      const nv = Math.round((d[i] + d[i + 1] + d[i + 2]) / 3 * 255 / range);
+      const nv = Math.round(((d[i] + d[i + 1] + d[i + 2]) / 3 - min) / range * 255);
       const c = Math.max(0, Math.min(255, nv));
       d[i] = c; d[i + 1] = c; d[i + 2] = c;
     }
@@ -1516,7 +1797,7 @@ async function handleScannedText(text, opts) {
   const payload = Object.assign({}, rec, {_source: "scan"});
   if (opts.forceRnc) payload.rnc_emisor = opts.forceRnc;
   try {
-    const created = await api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: payload});
+    const created = await api(API + "/606/reports/" + currentReport.id + "/records", {method: "POST", body: payload, quiet: true});
     upsertRecordLocal(created, true);
     renderRecords(); updateReportTitle();
     toast("Comprobante " + (rec.encf || "") + " agregado.");
@@ -1534,19 +1815,51 @@ async function handleScannedText(text, opts) {
     return false;
   }
 }
+/* Punto de enfoque real: mapea el tap (coords de pantalla) a coordenadas del
+   video con object-fit: cover, y lo usa como pointsOfInterest si hay ImageCapture. */
+function coverPoint(videoEl, e) {
+  const rect = videoEl.getBoundingClientRect();
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  if (!vw || !vh || !rect.width || !rect.height) return null;
+  const scale = Math.max(rect.width / vw, rect.height / vh);
+  const ox = (rect.width - vw * scale) / 2, oy = (rect.height - vh * scale) / 2;
+  const x = Math.round((e.clientX - rect.left - ox) / scale);
+  const y = Math.round((e.clientY - rect.top - oy) / scale);
+  return {
+    x: Math.max(0, Math.min(vw - 1, x)), y: Math.max(0, Math.min(vh - 1, y)),
+    px: e.clientX - rect.left, py: e.clientY - rect.top,
+  };
+}
 function setupTapFocus(videoEl, getTrack) {
-  videoEl.addEventListener("click", () => {
+  videoEl.addEventListener("click", (e) => {
     try {
       const track = getTrack();
       if (!track || !track.getCapabilities) return;
       const caps = track.getCapabilities();
       const modes = caps.focusMode || [];
-      if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
-      else if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
-    } catch (e) {}
+      const pt = coverPoint(videoEl, e);
+      if (pt && videoEl.parentElement) {
+        const rip = document.createElement("span");
+        rip.className = "tap-ripple";
+        rip.style.left = pt.px + "px";
+        rip.style.top = pt.py + "px";
+        videoEl.parentElement.appendChild(rip);
+        setTimeout(() => rip.remove(), 500);
+      }
+      const fallback = () => {
+        if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
+        else if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
+      };
+      if (pt && typeof ImageCapture !== "undefined") {
+        new ImageCapture(track)
+          .setOptions({focusMode: "single-shot", pointsOfInterest: [{x: pt.x, y: pt.y}]})
+          .catch(fallback);
+      } else fallback();
+    } catch (err) {}
   });
 }
 async function startCameraGeneric(videoId, onText, statusFn) {
+  await ensureLib("/erp/modules/impuestos/jsQR.min.js", "jsQR");
   const video = $("#" + videoId);
   ensureAudio();
   const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}});
@@ -1612,8 +1925,42 @@ function setScanStatus(txt, live) {
   const ph = $("#scanPlaceholder"); if (ph) ph.style.display = live ? "none" : "";
   const ret = $("#scanReticle"); if (ret) ret.classList.toggle("hidden", !live);
 }
+/* Carga perezosa de librerias vendorizadas (qrcode/jsQR): en SPA los <script>
+   del head pueden no haber ejecutado todavia al momento de necesitarlas. */
+const _libPromises = {};
+function ensureLib(src, globalName) {
+  if (window[globalName]) return Promise.resolve(true);
+  if (_libPromises[src]) return _libPromises[src];
+  _libPromises[src] = new Promise((resolve) => {
+    const sc = document.createElement("script");
+    sc.src = src;
+    sc.onload = () => resolve(!!window[globalName]);
+    sc.onerror = () => resolve(false);
+    document.head.appendChild(sc);
+  });
+  return _libPromises[src];
+}
+/* Modos del sheet de escaneo: opciones | camera | mobile | paste.
+   Al abrir se muestran las opciones; la camara NO arranca por defecto. */
+let scanMode = "options";
+function showScanMode(mode) {
+  scanMode = mode;
+  const t = (id, show) => { const el = $("#" + id); if (el) el.classList.toggle("hidden", !show); };
+  t("scanOptions", mode === "options");
+  t("scanFrame", mode === "camera");
+  t("scanStatusRow", mode === "camera" || mode === "mobile");
+  t("scanCamActions", mode === "camera");
+  t("scanPasteBox", mode === "paste");
+  t("btnScanBack", mode !== "options");
+  if (mode === "options") t("pairBox", false);
+}
+function openScanSheet() {
+  showScanMode("options");
+  openSheet("scanSheet");
+}
 async function startLocalScan() {
   if (scanCam) return;
+  ensureLib("/erp/modules/impuestos/jsQR.min.js", "jsQR");
   try {
     scanCam = await startCameraGeneric("scanVideo", (code) => { handleScannedText(code); }, (s) => setScanStatus(s, true));
     setScanStatus("Escaneando…", true);
@@ -1648,7 +1995,26 @@ async function startMobileScan() {
     mobileScanLog("No se pudo acceder a la cámara. Verifica los permisos.");
   }
 }
+let mobileStatusTimer = null;
+async function checkMobileSession(autoStart) {
+  let st = null;
+  try { st = await api(API + "/606/scan-session/" + mobileSessionId + "/status", {quiet: true}); } catch (e) { st = null; }
+  const dead = $("#scanMobileDead");
+  if (!st || !st.ok) {
+    if (dead) dead.classList.remove("hidden");
+    mobileScanLog("Sesión desconectada: vuelve a emparejar desde la pantalla principal.");
+    return false;
+  }
+  if (dead) dead.classList.add("hidden");
+  const hs = $("#scanMobileStatus");
+  if (hs) hs.textContent = st.host_online
+    ? "Pantalla principal conectada. Enfoca el QR del timbre."
+    : "Abriendo emparejamiento… si la pantalla principal no lo muestra, ábrelo de nuevo.";
+  if (autoStart && !mobileCam) startMobileScan();
+  return true;
+}
 function stopMobileScan() {
+  if (mobileStatusTimer) { clearInterval(mobileStatusTimer); mobileStatusTimer = null; }
   if (mobileCam) { mobileCam.stop(); mobileCam = null; }
   flashOnLocal = false;
   const ph = $("#scanMobilePlaceholder"); if (ph) ph.style.display = "";
@@ -1664,6 +2030,11 @@ function fillFormFromScanned(rec) {
   if (rec.itbis !== undefined && rec.itbis !== null) $("#rf-itbis").value = rec.itbis;
   set("codigo_seguridad", rec.codigo_seguridad);
   set("source_url", rec.source_url || "");
+  set("rnc_comprador", rec.rnc_comprador || "");
+  if (rec.fecha_firma) {
+    const ff = $("#rf-fecha_firma");
+    if (ff) ff.value = /^\d{4}-\d{2}-\d{2}$/.test(rec.fecha_firma) ? dmyOf(rec.fecha_firma) : rec.fecha_firma;
+  }
   syncFormSubtotal();
   const rnc = $("#rf-rnc_emisor"); if (rnc) toggleRncWarn(rnc);
 }
@@ -1672,8 +2043,8 @@ function fillFormFromScanned(rec) {
 let pairSessionId = "", pairEvents = null;
 async function startPairing() {
   if (!currentReport) { toast("Selecciona un reporte primero.", true); return; }
-  closeSheet("scanSheet");
-  openSheet("scanSheet");
+  stopLocalScan();
+  showScanMode("mobile");
   try {
     const r = await api(API + "/606/scan-session", {method: "POST", body: {report_id: currentReport.id}});
     pairSessionId = r.id;
@@ -1682,6 +2053,7 @@ async function startPairing() {
     $("#pairBox").classList.remove("hidden");
     const qrBox = $("#pairQr");
     qrBox.innerHTML = "";
+    if (!window.qrcode) await ensureLib("/erp/modules/impuestos/qrcode.min.js", "qrcode");
     try {
       if (window.qrcode) {
         const qr = qrcode(0, "M");
@@ -1694,10 +2066,17 @@ async function startPairing() {
     pairEvents.onmessage = async (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === "scan") { await reloadCurrent(); }
+        if (msg.type === "scan") {
+          const encf = (msg.record && msg.record.encf) || "";
+          const hora = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+          beep(880, 120);
+          setScanStatus("Escaneado desde el móvil: " + (encf || "comprobante") + " · " + hora, true);
+          await reloadCurrent();
+        }
       } catch (e) {}
     };
     pairEvents.onerror = () => { /* reconexion automatica del navegador */ };
+    setScanStatus("Esperando escaneos del móvil…", true);
     toast("Emparejamiento listo: abre el enlace en el móvil.");
   } catch (e) { toast(e.message, true); }
 }
@@ -1772,7 +2151,8 @@ async function joinShare(code) {
           toast("La sesión compartida fue cerrada.");
           cleanupShare();
         } else if (msg.type === "op") {
-          await reloadCurrent();
+          if (isBusyEditing()) remoteChangedWhileEditing = true;
+          else await reloadCurrent();
         }
       } catch (e) {}
     };
@@ -1998,14 +2378,17 @@ async function saveSettings(ev) {
     tax_id: digitsOnly($("#set-tax_id").value),
     allow_past_dates: $("#set-allow_past").checked,
     allowed_ncf_prefixes: $("#set-prefixes").value.trim(),
-    retencion_pct: parseFloat($("#set-ret_pct").value) || 0,
+    retencion_pct: (() => { const v = parseFloat($("#set-ret_pct").value); return isNaN(v) ? 30 : v; })(),
   };
   try {
     const r = await api(API + "/606/settings", {method: "POST", body: body});
     if (meta) meta.settings = r;
     closeSheet("settingsSheet");
     toast("Configuración guardada.");
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (isNetworkErr(e)) { enqueueOp({kind: "settings", body: body}); closeSheet("settingsSheet"); toast("Sin conexión: la configuración quedó en cola."); return; }
+    toast(e.message, true);
+  }
 }
 function openSettings() {
   if (!meta) return;
@@ -2018,13 +2401,10 @@ function openSettings() {
 
 /* ---------- init ---------- */
 function bindSheetClosers() {
-  document.addEventListener("click", (e) => {
-    if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { closeSheet(bd.id); } }
-  });
-  document.addEventListener("click", (e) => {
-  });
-  document.addEventListener("keydown", (e) => {
-  });
+  /* El kit ya enlaza [data-sheet-close], click en backdrop y Escape a nivel
+     global (app/kit.js): esta copia local estaba mangled (handlers vacios y
+     referencia a `b` inexistente) y solo agregaba un ReferenceError por click. */
+  return;
 }
 async function init() {
   const params = new URLSearchParams(location.search);
@@ -2032,6 +2412,15 @@ async function init() {
   try { me = await api("/erp/api/me"); }
   catch (e) { location.href = "/erp/"; return; }
   currency = me.currency || currency;
+  queueOwner = ((me.username || me.id || "") + "@" + (me.company_id || "")).trim();
+  try {
+    const legacy = JSON.parse(localStorage.getItem("f606-pending") || "[]");
+    if (legacy.length && queueOwner) {
+      if (!loadQueue().length) saveQueue(legacy);
+      localStorage.removeItem("f606-pending");
+    }
+  } catch (e) { /* noop */ }
+  startPolling();
   const av = $("#btnAvatar");
   if (av && me.name) av.textContent = me.name.trim().charAt(0).toUpperCase();
   bindSheetClosers();
@@ -2045,7 +2434,14 @@ async function init() {
     ],
     onTab: (id) => {
       if (id === "inicio") renderHubSub();
-      if (id === "606") show606List(); // entrar al 606: primero los reportes
+      if (id === "606") {
+        ensure606Data().then(() => {
+          const det = $("#view606Detail");
+          const wantsDetail = det && !det.classList.contains("hidden") && currentReport;
+          if (!wantsDetail) show606List();
+          updateFabVisibility();
+        }).catch(() => { show606List(); });
+      } // entrar al 606: primero los reportes (datos bajo demanda)
       updateFabVisibility();
     },
   });
@@ -2060,17 +2456,23 @@ async function init() {
     $("#scanMobileView").classList.remove("hidden");
     $("#btnMobileStart").addEventListener("click", startMobileScan);
     $("#btnMobileStop").addEventListener("click", stopMobileScan);
+    $("#btnMobileFlash").addEventListener("click", async () => {
+      if (!mobileCam) return;
+      const on = await mobileCam.toggleFlash();
+      $("#btnMobileFlash").textContent = on ? "Flash: sí" : "Flash";
+    });
+    $("#btnMobileRetry").addEventListener("click", () => checkMobileSession(true));
+    checkMobileSession(true);
+    mobileStatusTimer = setInterval(() => checkMobileSession(false), 15000);
     return;
   }
 
   try {
-    await loadMeta();
-    await loadReports();
-    const initialId = pickInitialReport();
-    // En segundo plano (sin tocar la URL): el hub es la vista por defecto y
-    // el 606 solo se abre con ?seccion=606, una accion directa o al tocar su tarjeta.
-    if (initialId) await openReport(initialId, true, true);
-    else { renderRecords(); updateReportTitle(); }
+    // El hub es la vista por defecto: no se carga nada del 606 al entrar al
+    // modulo (la tarjeta es solo un enlace). Los datos se piden al entrar de
+    // verdad: tarjeta/tab 606 o un deep-link directo (?seccion/?accion/?q/?share).
+    const directBoot = params.get("seccion") === "606" || !!params.get("accion") || !!params.get("share") || !!params.get("q") || !!params.get("reporte");
+    if (directBoot) await ensure606Data();
   } catch (e) {
     console.error("Impuestos 606: error al cargar", e);
   } finally {
@@ -2080,6 +2482,12 @@ async function init() {
 
   const accion = params.get("accion") || "";
   const direct606 = params.get("seccion") === "606" || !!accion || !!params.get("share") || !!params.get("q");
+  if (accion) {
+    /* consumido: quitarlo de la URL para que un refresh no reabra la accion */
+    const _u = new URL(location.href);
+    _u.searchParams.delete("accion");
+    history.replaceState(history.state, "", _u.pathname + _u.search);
+  }
   if (!direct606) setActiveTab("inicio");
   else if (accion !== "reportes") { setActiveTab("606"); show606Detail(); }
   window.addEventListener("popstate", () => {
@@ -2092,7 +2500,7 @@ async function init() {
   if (searchQ) renderRecords();
   if (accion === "reportes") { setActiveTab("606"); show606List(); }
   else if (accion === "nueva-factura") startAddRow();
-  else if (accion === "escanear") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
+  else if (accion === "escanear" || accion === "escanear-qr") { openScanSheet(); }
   else if (accion === "buscar") { openSheet("searchSheet"); setTimeout(() => { const i = $("#globalSearchInput"); if (i) i.focus(); }, 80); if (searchQ) runGlobalSearch(searchQ); }
 
   const shareParam = params.get("share") || "";
@@ -2147,19 +2555,7 @@ function mountImpuestos() {
     if (!detailRecord) return;
     const rec = detailRecord;
     closeSheet("recordDetailSheet");
-    await undoableDelete({
-      title: "Eliminar factura", message: "Se eliminará el comprobante " + (rec.encf || "") + ".",
-      doneText: "Factura eliminada",
-      optimistic: () => { pendingDeleteIds.add(rec.id); renderRecords(); updateReportTitle(); },
-      restore: () => { pendingDeleteIds.delete(rec.id); renderRecords(); updateReportTitle(); },
-      execute: async () => {
-        pendingDeleteIds.delete(rec.id);
-        const out = await apiOrQueue({kind: "delete", id: rec.id}, () => api(API + "/606/records/" + rec.id, {method: "DELETE"}));
-        if (out.queued) { if (currentReport && currentReport.records) currentReport.records = currentReport.records.filter((r) => r.id !== rec.id); toast("Sin conexión: el borrado quedó en cola."); }
-        else if (currentReport && currentReport.records) currentReport.records = currentReport.records.filter((r) => r.id !== rec.id);
-        renderRecords(); updateReportTitle();
-      },
-    });
+    await deleteRecordFlow(rec);
   });
   /* extras */
   bindOnce("#extrasForm", "submit", submitExtras);
@@ -2168,14 +2564,14 @@ function mountImpuestos() {
   if (tbody) {
     tbody.addEventListener("click", (e) => {
       const menuBtn = e.target.closest("[data-rec-menu]");
-      if (menuBtn) { const rec = findRecord(menuBtn.dataset.recMenu); if (rec) openRecordDetail(rec); return; }
+      if (menuBtn) { const rec = findRecord(menuBtn.dataset.recMenu); if (rec) openRowMenu(menuBtn, rec); return; }
       const quickBtn = e.target.closest("[data-quick]");
       if (quickBtn) { startInlineEdit(quickBtn.dataset.quick); return; }
       if (e.target.closest("[data-add-save]")) { saveAddRow(); return; }
-      if (e.target.closest("[data-add-cancel]")) { addingRow = false; renderRecords(); return; }
+      if (e.target.closest("[data-add-cancel]")) { addingRow = false; renderRecords(); maybeDeferredRefresh(); return; }
       const saveBtn = e.target.closest("[data-save-edit]");
       if (saveBtn) { saveInlineEdit(saveBtn.dataset.saveEdit); return; }
-      if (e.target.closest("[data-cancel-edit]")) { editingId = ""; renderRecords(); return; }
+      if (e.target.closest("[data-cancel-edit]")) { editingId = ""; renderRecords(); maybeDeferredRefresh(); return; }
       const cb = e.target.closest("[data-cb]");
       if (cb) { toggleSelect(cb.dataset.cb, Number(cb.dataset.idx), e.shiftKey); return; }
       const ex = e.target.closest("[data-ex]");
@@ -2192,27 +2588,29 @@ function mountImpuestos() {
       const tr = e.target.closest("tr[data-id], tr.add-row");
       if (!tr) return;
       if (tr.classList.contains("add-row")) {
-        if (e.target.matches('[data-add-field="monto_total"]') || e.target.matches('[data-add-field="itbis"]')) addRecalc(tr);
+        if (e.target.matches('[data-add-field="monto_total"]')) addRecalc(tr);
+        else if (e.target.matches('[data-add-field="itbis"]')) { tr.dataset.itbisTouched = "1"; addRecalc(tr); }
         if (e.target.matches('[data-add-field="rnc_emisor"]')) toggleRncWarn(e.target);
         return;
       }
-      if (e.target.matches('[data-field="monto_total"]') || e.target.matches('[data-field="itbis"]')) inlineRecalc(tr);
+      if (e.target.matches('[data-field="monto_total"]')) inlineRecalc(tr);
+      else if (e.target.matches('[data-field="itbis"]')) { tr.dataset.itbisTouched = "1"; inlineRecalc(tr); }
     });
     tbody.addEventListener("change", (e) => {
       const tr = e.target.closest("tr[data-id], tr.add-row");
       if (!tr) return;
       if (tr.classList.contains("add-row")) {
-        if (e.target.matches('[data-add-field="exento"]')) addRecalc(tr);
+        if (e.target.matches('[data-add-field="exento"]')) { tr.dataset.itbisTouched = ""; addRecalc(tr); }
         if (e.target.matches('[data-add-field="fecha"]')) autoFillFecha(e.target);
         return;
       }
-      if (e.target.matches('[data-field="exento"]')) inlineRecalc(tr);
+      if (e.target.matches('[data-field="exento"]')) { tr.dataset.itbisTouched = ""; inlineRecalc(tr); }
       if (e.target.matches('[data-field="fecha"]')) autoFillFecha(e.target);
     });
     tbody.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (editingId) { editingId = ""; renderRecords(); }
-        else if (addingRow) { addingRow = false; renderRecords(); }
+        if (editingId) { editingId = ""; renderRecords(); maybeDeferredRefresh(); }
+        else if (addingRow) { addingRow = false; renderRecords(); maybeDeferredRefresh(); }
         return;
       }
       if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
@@ -2313,6 +2711,12 @@ function mountImpuestos() {
   });
   /* busqueda local */
   bindOnce("#searchInput", "input", (e) => { searchQ = e.target.value.trim(); renderRecords(); });
+  bindOnce("#btnReorderMode", "click", () => {
+    if (reorderMode) { setReorderMode(false); return; }
+    editingId = ""; addingRow = false; selected.clear();
+    if (searchQ) { searchQ = ""; const si = $("#searchInput"); if (si) si.value = ""; }
+    setReorderMode(true);
+  });
   bindOnce("#btnGlobalSearch", "click", () => {
     openSheet("searchSheet");
     setTimeout(() => { const i = $("#globalSearchInput"); if (i) i.focus(); }, 80);
@@ -2345,7 +2749,7 @@ function mountImpuestos() {
     closeSheet("addInvoiceMenuSheet");
     const act = b.dataset.addAction;
     if (act === "manual") startAddRow();
-    else if (act === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
+    else if (act === "scan") { openScanSheet(); }
     else if (act === "import") { setImpTab("csv"); openSheet("importSheet"); }
   });
   bindOnce("#btnAddRecordFab", "click", () => {
@@ -2361,6 +2765,18 @@ function mountImpuestos() {
     toggleMenu(btn.dataset.action === "export-menu" ? $("#exportMenu") : $("#actionsMenu"), btn);
   }));
   document.addEventListener("click", (e) => { if (e.target.closest && !e.target.closest(".export-wrap")) closeMenus(); });
+  /* cierre del menu flotante de fila: click fuera, Escape, resize, scroll
+     (sin guard global: en SPA cada montaje es una instancia nueva del modulo) */
+  document.addEventListener("click", (e) => {
+    if (!rowMenuEl) return;
+    if (e.target.closest && (e.target.closest(".row-menu") || e.target.closest("[data-rec-menu]"))) return;
+    closeRowMenu();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeRowMenu(); });
+  window.addEventListener("resize", closeRowMenu);
+  document.addEventListener("scroll", (e) => {
+    if (rowMenuEl && !(e.target && rowMenuEl.contains(e.target))) closeRowMenu();
+  }, true);
   $$("#exportMenu [data-export]").forEach((el) => el.addEventListener("click", () => {
     closeMenus();
     if (!currentReport) { toast("Selecciona un reporte primero.", true); return; }
@@ -2371,7 +2787,7 @@ function mountImpuestos() {
     const kind = el.dataset.reportAction;
     const rep = currentReport ? (reportsCache.find((r) => r.id === currentReport.id) || currentReport) : null;
     if (kind === "manual") startAddRow();
-    else if (kind === "scan") { openSheet("scanSheet"); setTimeout(startLocalScan, 350); }
+    else if (kind === "scan") { openScanSheet(); }
     else if (kind === "import") { setImpTab("csv"); openSheet("importSheet"); }
     else if (kind === "share") { if (shareCode) onShareLeaveClick(); else createShareFlow(); }
     else if (kind === "settings") openSettings();
@@ -2419,6 +2835,17 @@ function mountImpuestos() {
   });
   /* escaneo */
   bindOnce("#btnScanStart", "click", startLocalScan);
+  bindOnce("#btnScanLocalOpt", "click", () => { showScanMode("camera"); startLocalScan(); });
+  bindOnce("#btnScanMobileOpt", "click", startPairing);
+  bindOnce("#btnScanPasteOpt", "click", () => {
+    showScanMode("paste");
+    setTimeout(() => { const t = $("#scanPasteUrl"); if (t) t.focus(); }, 80);
+  });
+  bindOnce("#btnScanBack", "click", async () => {
+    if (scanMode === "camera") stopLocalScan();
+    else if (scanMode === "mobile") await closePairing();
+    showScanMode("options");
+  });
   bindOnce("#btnScanStop", "click", stopLocalScan);
   bindOnce("#btnFlash", "click", async () => {
     if (!scanCam) return;
@@ -2448,7 +2875,10 @@ function mountImpuestos() {
   const scanSheetEl = $("#scanSheet");
   if (scanSheetEl) {
     const obs = new MutationObserver(() => {
-      if (scanSheetEl.classList.contains("hidden")) { stopLocalScan(); }
+      if (scanSheetEl.classList.contains("hidden")) {
+        stopLocalScan();
+        if (pairSessionId) closePairing();
+      }
     });
     obs.observe(scanSheetEl, {attributes: true, attributeFilter: ["class"]});
   }

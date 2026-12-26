@@ -427,9 +427,10 @@ button .ico{vertical-align:-.2em}
 .rd-value{font-weight:600;text-align:right;overflow-wrap:anywhere}
 .rd-sep{font-weight:700;margin-top:8px;color:var(--brand-dark);border-bottom:none!important}
 .menu-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
-.menu-item{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;
+.menu-item{display:flex;justify-content:flex-start;align-items:center;gap:12px;width:100%;text-align:left;
   background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;font:inherit;font-weight:600;cursor:pointer;min-height:48px}
-.menu-item small{color:var(--ink-soft);font-weight:500}
+.menu-item>span:not(.ei-ico){flex:1;min-width:0}
+.menu-item small{color:var(--ink-soft);font-weight:500;margin-left:auto}
 .menu-item.danger{color:var(--red);border-color:#f3caca}
 .scan-frame{position:relative;border-radius:18px;overflow:hidden;background:#111827;aspect-ratio:4/3;max-height:46dvh;margin-top:6px}
 .scan-frame video{width:100%;height:100%;object-fit:cover;display:block}
@@ -500,7 +501,7 @@ button .ico{vertical-align:-.2em}
 
 /* El boton flotante + vive tambien en escritorio (crear reporte/factura) */
 @media(min-width:900px){.fab{display:flex}}
-.menu-item .ei-ico{flex:none;display:flex;align-items:center;color:var(--brand-dark)}
+.menu-item .ei-ico{flex:none;width:28px;display:flex;align-items:center;justify-content:center;color:var(--brand-dark)}
 .menu-item .ei-ico svg{width:22px;height:22px}
 .menu-item .ei-title{font-weight:700;display:block;font-size:.98rem}
 .menu-item .ei-sub{color:var(--ink-soft);font-size:.8rem;display:block;overflow-wrap:anywhere}
@@ -518,8 +519,9 @@ button .ico{vertical-align:-.2em}
 .inv-table .edit-input input.err{box-shadow:0 0 0 2px #B3441E}
 .inv-table .row-actions{display:flex;gap:6px;align-items:center}
 .inv-table .rnc-warn-row td{background:#FFF3CD!important}
-.inv-table th.grip-th{width:28px;padding:10px 4px}
-.inv-table td.grip{width:28px;text-align:center;padding:10px 4px;color:var(--ink-soft);opacity:.55;
+.inv-table .grip-head{color:var(--ink-soft);opacity:.55;font-size:15px}
+#btnReorderMode[aria-pressed="true"]{background:var(--brand);color:#fff;border-color:var(--brand)}
+.inv-table td.grip{width:36px;text-align:center;padding:10px 4px;color:var(--brand-dark,var(--ink-soft));opacity:.75;
   cursor:grab;font-size:15px;line-height:1;user-select:none;-webkit-user-select:none;touch-action:none}
 .inv-table td.grip:active{cursor:grabbing}
 .inv-table tr[draggable="true"]{cursor:grab}
@@ -527,6 +529,23 @@ button .ico{vertical-align:-.2em}
 .inv-table tr.drag-over td{border-bottom:2px solid var(--brand)}
 .inv-table .icon-btn{position:relative}
 .inv-table .extras-dot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--brand,#0f766e)}
+/* skeleton de filas al abrir/cambiar de reporte (kit .skel) */
+.inv-table .skel-row td{padding:13px 12px}
+.inv-table .skel-row .skel{margin-bottom:0}
+.inv-table .skel-cell{height:14px}
+.inv-table .skel-cell.w30{width:30%}
+.inv-table .skel-cell.w50{width:50%}
+.inv-table .skel-cell.w70{width:70%}
+.inv-table .skel-block{height:16px;border-radius:6px}
+/* menu flotante de acciones por fila (como la app original) */
+.row-menu{position:fixed;z-index:120;min-width:210px;max-width:240px;padding:6px;background:var(--card);
+  border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 40px rgba(16,40,36,.25)}
+.row-menu-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;
+  border:none;background:none;border-radius:9px;font:inherit;font-size:.92rem;color:var(--ink);cursor:pointer}
+.row-menu-item:hover{background:rgba(15,118,110,.08)}
+.row-menu-item.danger{color:#b91c1c}
+.row-menu-item .ico{width:19px;height:19px;flex:none}
+.row-menu-item .rm-dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--brand,#0f766e)}
 .selection-totals{font-size:.85rem;color:var(--ink-soft);margin:0 2px 8px;font-weight:600}
 @media(prefers-color-scheme:dark){
   
@@ -539,3 +558,12 @@ button .ico{vertical-align:-.2em}
 @media(max-width:899px){
   
 }
+#btnScanBack{margin-bottom:10px}
+.scan-status .status-dot{flex:none}
+/* feedback de escaneo: ripple de tap-to-focus y flash del reticle/marco */
+.tap-ripple{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:2px solid rgba(255,255,255,.9);border-radius:50%;pointer-events:none;z-index:3;animation:tapRipple .45s ease-out forwards}
+@keyframes tapRipple{from{transform:scale(.5);opacity:1}to{transform:scale(1.5);opacity:0}}
+.scan-reticle.flash-ok{border-color:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.35)}
+.scan-reticle.flash-err{border-color:#ef4444;box-shadow:0 0 0 4px rgba(239,68,68,.35)}
+#scanMobileFrame.flash-ok{outline:3px solid #22c55e;outline-offset:-3px}
+#scanMobileFrame.flash-err{outline:3px solid #ef4444;outline-offset:-3px}

@@ -71,7 +71,7 @@ function loadingStart(quiet) {
   _apiInFlight++;
   const bar = $("#loadingBar"); if (bar) bar.classList.remove("hidden");
   clearTimeout(_loaderTimer);
-  _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 350);
+  _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 900);
 }
 function loadingEnd(quiet) {
   if (quiet) return;
@@ -378,10 +378,10 @@ function _scanContrast(ctx2, w, h) {
   try {
     const img = ctx2.getImageData(0, 0, w, h); const d = img.data;
     let min = 255, max = 0;
-    for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (v < min) min = v; if (v > max) max = v; }
+    for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; if (v < min) min = v; if (v > max) max = v; }
     const range = Math.max(1, max - min);
     for (let i = 0; i < d.length; i += 4) {
-      const c = Math.max(0, Math.min(255, Math.round((d[i] + d[i + 1] + d[i + 2]) / 3 * 255 / range)));
+      const c = Math.max(0, Math.min(255, Math.round(((d[i] + d[i + 1] + d[i + 2]) / 3 - min) / range * 255)));
       d[i] = c; d[i + 1] = c; d[i + 2] = c;
     }
     ctx2.putImageData(img, 0, 0);

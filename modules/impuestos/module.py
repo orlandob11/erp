@@ -585,6 +585,18 @@ def normalize_fields(data, base=None):
     f["tipo_bien"] = normalize_tipo_bien(f["tipo_bien"]) if (base is None or has_key(data, "tipo_bien", "tipoBienServicio")) else f["tipo_bien"]
     f["forma_pago"] = normalize_forma_pago(f["forma_pago"]) if (base is None or has_key(data, "forma_pago", "formaPago")) else f["forma_pago"]
     f["tipo_id"] = normalize_tipo_id(f["tipo_id"], f["rnc_emisor"]) if (base is None or has_key(data, "tipo_id", "tipoId")) else f["tipo_id"]
+    # Subtotal desactualizado: en una actualizacion que cambia monto/ITBIS/
+    # exento/ISC/otros/propina SIN enviar subtotal explicito, se marca None
+    # para que validate_fields lo re-derive (si no, el export DGII saldria
+    # con la base vieja, porque el servidor siempre persiste subtotal_cents).
+    # Con desglose Bienes/Servicios el subtotal queda anclado por el balance
+    # srv+bien=subtotal y no se toca, igual que en la original.
+    if base is not None and not has_key(data, "subtotal", "subtotal_cents"):
+        if any(has_key(data, k) for k in ("monto_total", "montoTotal", "monto_total_cents",
+                                          "itbis", "itbis_cents", "exento", "isc",
+                                          "otros_impuestos", "propina_legal", "propina")):
+            if f["monto_servicios_cents"] is None and f["monto_bienes_cents"] is None:
+                f["subtotal_cents"] = None
     return f
 
 
@@ -651,9 +663,11 @@ def validate_fields(conn, cfg, f, report, exclude_id="", source="manual"):
         f["itbis_cents"] = 0
     itbis = f["itbis_cents"] or 0
     if f["subtotal_cents"] is None and total is not None:
-        # Fallback de recSubtotal() de la original: montoTotal - itbis.
-        # (El subtotal "total - itbis - isc - otros - propina" solo se guarda
-        # cuando el formulario lo envia explicitamente.)
+        # Fallback recSubtotal() de la original: montoTotal - itbis (exacto,
+        # asi el export cuadra byte a byte). El subtotal explicito del payload
+        # (form/respaldo/TXT) se respeta; normalize_fields lo marca None en
+        # actualizaciones que cambian monto/ITBIS/impuestos sin enviarlo, para
+        # que aqui se re-derive y no quede el viejo de la base.
         f["subtotal_cents"] = total - itbis
     sub = f["subtotal_cents"]
     if sub is not None and sub < 0:
@@ -840,7 +854,9 @@ def get_meta(h, m, q):
             "tipo_id_opciones": TIPO_ID_OPCIONES,
             "tipo_retencion_isr_opciones": TIPO_RETENCION_ISR_OPCIONES,
             "tipo_bien_default": FISCAL_TYPE_DEFAULT,
-            "forma_pago_default": FISCAL_FORMULA_PAGO_DEFAULT})
+            "forma_pago_default": FISCAL_FORMULA_PAGO_DEFAULT,
+            "rnc_emisores": [r[0] for r in conn.execute(
+                "SELECT DISTINCT rnc_emisor FROM f606_invoices WHERE rnc_emisor<>'' ORDER BY rnc_emisor ASC")]})
 
 
 def get_settings(h, m, q):
@@ -929,6 +945,14 @@ def get_report(h, m, q):
     row = get_report_row(conn, m.group(1))
     if not row:
         return h.json({"error": "reporte no encontrado"}, 404)
+    if (q.get("meta") or [""])[0] in ("1", "true"):
+        # Polling ligero: solo la firma de cambios (id/updated_at/sort_order),
+        # sin descargar las 800+ facturas completas cada minuto.
+        recs = conn.execute("SELECT id, updated_at, sort_order FROM f606_invoices WHERE report_id=? "
+                            "ORDER BY sort_order ASC, rowid ASC", (row["id"],)).fetchall()
+        out = report_public(row)
+        out["records"] = [{"id": r["id"], "updated_at": r["updated_at"], "sort_order": r["sort_order"]} for r in recs]
+        return h.json(out)
     recs = conn.execute("SELECT * FROM f606_invoices WHERE report_id=? ORDER BY sort_order ASC, rowid ASC", (row["id"],)).fetchall()
     out = report_public(row)
     out["records"] = [record_public(r) for r in recs]
@@ -1905,8 +1929,30 @@ def get_scan_events(h, m, q):
     sess = SCAN_SESSIONS.get(key)
     if not sess:
         return h.json({"error": "sesion de escaneo no encontrada o expirada"}, 404)
-    _sse_stream(h, sess, SCAN_SESSIONS, key,
-                [{"type": "ready", "session": sid, "report_id": sess["report_id"]}])
+    sess["host_online"] = True
+    try:
+        _sse_stream(h, sess, SCAN_SESSIONS, key,
+                    [{"type": "ready", "session": sid, "report_id": sess["report_id"]}])
+    finally:
+        sess["host_online"] = False
+
+
+def get_scan_status(h, m, q):
+    """Estado de la sesion de escaneo para la vista movil (handshake): existe?
+    esta conectada la pantalla principal? cuanto falta para expirar?"""
+    user = h.require_auth()
+    if not user:
+        return
+    conn = h.db()
+    tenant = _tenant_key(_CTXS[0], conn)
+    sid = clean_str(m.group(1), 40)
+    _prune_sessions()
+    sess = SCAN_SESSIONS.get("%s:%s" % (tenant, sid))
+    if not sess:
+        return h.json({"ok": False, "error": "sesion de escaneo no encontrada o expirada"}, 404)
+    h.json({"ok": True, "host_online": bool(sess.get("host_online")),
+            "report_id": sess["report_id"],
+            "expires_in": max(0, int(sess["exp"] - time.time()))})
 
 
 def post_scan_push(h, m, q):
@@ -1947,7 +1993,7 @@ def post_scan_push(h, m, q):
         return h.json({"error": "indica raw o record"}, 400)
     rec, errs, _code = _create_record_validated(conn, cfg, user, report, payload, source="scan")
     if errs:
-        return err_response(h, errs)
+        return err_response(h, errs, _code)
     _broadcast(SCAN_SESSIONS, key, {"type": "scan", "record": rec})
     broadcast_report_op(conn, report["id"], {"type": "record_added", "report_id": report["id"], "record_id": rec["id"], "record": rec})
     h.json({"ok": True, "record": rec}, 201)
@@ -2633,6 +2679,7 @@ ROUTES = [
     ("POST", r"^/api/modules/impuestos/606/dgii-lookup$", post_dgii_lookup),
     ("POST", r"^/api/modules/impuestos/606/scan-session$", post_scan_session),
     ("GET", r"^/api/modules/impuestos/606/scan-session/([a-f0-9]+)/events$", get_scan_events),
+    ("GET", r"^/api/modules/impuestos/606/scan-session/([a-f0-9]+)/status$", get_scan_status),
     ("POST", r"^/api/modules/impuestos/606/scan-session/([a-f0-9]+)/scan$", post_scan_push),
     ("DELETE", r"^/api/modules/impuestos/606/scan-session/([a-f0-9]+)$", delete_scan_session),
     ("POST", r"^/api/modules/impuestos/606/share$", post_share_create),
