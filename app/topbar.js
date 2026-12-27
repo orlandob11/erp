@@ -30,7 +30,33 @@
         '<a id="btnAvatar" class="avatar" href="/erp/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta">?</a>';
     }
   }
+  /* Inicial del avatar desde /api/me (una sola vez por documento, cacheada):
+     el placeholder "?" solo debe verse mientras llega la respuesta. Cada
+     modulo puede seguir seteandola a su manera; esto es la red de seguridad
+     para que ningun modulo la deje en "?" (p. ej. si no desenvuelve .user). */
+  var _mePromise = null;
+  function fillAvatars() {
+    /* cache compartida en window.ERP: este script se re-ejecuta en cada
+       montaje SPA y no debe repetir el /api/me en cada navegacion. */
+    var store = window.ERP = window.ERP || {};
+    if (!store._avatarPromise) {
+      store._avatarPromise = (typeof fetch === "function")
+        ? fetch("/erp/api/me", {headers: {"X-ERP-Request": "1"}, credentials: "same-origin"})
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .catch(function () { return null; })
+        : Promise.resolve(null);
+    }
+    _mePromise = store._avatarPromise;
+    return _mePromise.then(function (r) {
+      var u = r && (r.user || r);
+      var initial = u ? (((u.name || u.username || "?").trim().charAt(0)) || "?").toUpperCase() : "?";
+      document.querySelectorAll('[id="btnAvatar"]').forEach(function (el) { el.textContent = initial; });
+    });
+  }
+  var _renderTopbars = renderTopbars;
+  renderTopbars = function () { _renderTopbars(); fillAvatars(); };
   window.ERP = window.ERP || {};
   window.ERP.renderTopbars = renderTopbars;
+  window.ERP.fillAvatars = fillAvatars;
   renderTopbars();
 })();

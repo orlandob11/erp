@@ -43,6 +43,29 @@
     if (window.ERP) ERP.activeViewEl = cur.el;
     return cur;
   }
+  /* Al activar la vista del Home hay que honrar ?view= (avatar -> cuenta):
+     su script no se re-ejecuta si ya esta cargado, asi que sin esto la
+     navegacion SPA a /erp/?view=cuenta aterriza siempre en Inicio. */
+  function applyHomeView(url) {
+    try {
+      var u = new URL(url, location.href);
+      if ((u.pathname === "/erp" || u.pathname === "/erp/") && typeof window.showView === "function") {
+        /* El markup del Home trae #mainView oculto y lo muestra enterApp()
+           al ejecutarse el script del core; si el script ya estaba cargado
+           (host = Home) no se re-ejecuta y la vista queda en blanco (solo el
+           fondo). Con sesion activa en este realm, se muestra aqui. */
+        var loggedIn = false;
+        try { loggedIn = typeof me !== "undefined" && !!me; } catch (e) { /* noop */ }
+        if (loggedIn) {
+          var root = (window.ERP && ERP.activeViewEl) || document;
+          var mv = root.querySelector("#mainView"), av = root.querySelector("#authView");
+          if (mv) mv.classList.remove("hidden");
+          if (av) av.classList.add("hidden");
+        }
+        window.showView(u.searchParams.get("view") === "cuenta" ? "cuenta" : "inicio");
+      }
+    } catch (e) { /* noop */ }
+  }
   function setViewActive(url, active) {
     var v = views.get(url);
     if (!v) return;
@@ -84,6 +107,45 @@
     if (window.ERP && ERP.closeShortcutMenu) ERP.closeShortcutMenu();
     var prev = views.get(currentUrl);
     if (prev) prev.scroll = window.scrollY;
+    /* El Home nunca se duplica: si ya hay una vista del Home cacheada (la
+       anfitriona o una montada), se reutiliza para cualquier ?view= en vez de
+       montar otra sin bindings ni datos del script del core (que no se
+       re-ejecuta). Se re-clavea la entrada a la URL pedida. */
+    if (!views.has(url)) {
+      var _isHome = false;
+      try {
+        var _hp = new URL(url, location.href).pathname;
+        _isHome = (_hp === "/erp" || _hp === "/erp/");
+      } catch (e) { /* noop */ }
+      if (_isHome) {
+        var _foundKey = null;
+        views.forEach(function (_v, _k) {
+          if (_foundKey !== null) return;
+          try {
+            var _kp = new URL(_k, location.href).pathname;
+            if (_kp === "/erp" || _kp === "/erp/") _foundKey = _k;
+          } catch (e) { /* noop */ }
+        });
+        if (_foundKey !== null) {
+          var _hv = views.get(_foundKey);
+          setViewActive(currentUrl, false);
+          views.delete(_foundKey);
+          views.set(url, _hv);
+          currentUrl = url;
+          setViewActive(url, true);
+          if (window.ERP) ERP.activeViewEl = _hv.el;
+          if (window.ERP && ERP.moveShellDom) ERP.moveShellDom(_hv.el);
+          if (window.ERP && ERP.setupSheetDrag) ERP.setupSheetDrag();
+          if (window.ERP && ERP.renderTopbars) ERP.renderTopbars();
+          touch(url);
+          if (!opts.pop) history.pushState({ spa: url }, "", url);
+          document.title = _hv.title || document.title;
+          window.scrollTo(0, _hv.scroll || 0);
+          applyHomeView(url);
+          return;
+        }
+      }
+    }
     if (views.has(url)) {
       /* Vista cacheada: mostrar sin red ni re-evaluar scripts (instantaneo). */
       setViewActive(currentUrl, false);
@@ -100,6 +162,7 @@
       if (!opts.pop) history.pushState({ spa: url }, "", url);
       document.title = views.get(url).title || document.title;
       window.scrollTo(0, views.get(url).scroll || 0);
+      applyHomeView(url);
       return;
     }
     loading = true;
@@ -204,6 +267,7 @@
       evictIfNeeded();
       if (!opts.pop) history.pushState({spa: url}, "", url);
       window.scrollTo(0, 0);
+      applyHomeView(url);
     } catch (e) {
       loading = false;
       loadingBar(false);

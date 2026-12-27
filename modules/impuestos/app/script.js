@@ -2409,9 +2409,14 @@ function bindSheetClosers() {
 async function init() {
   const params = new URLSearchParams(location.search);
   const scanParam = params.get("scan") || "";
-  try { me = await api("/erp/api/me"); }
+  let _meRes = null;
+  try { _meRes = await api("/erp/api/me"); }
   catch (e) { location.href = "/erp/"; return; }
-  currency = me.currency || currency;
+  /* /api/me devuelve {user, currency, ...}: desenvolver el usuario real
+     (sin esto me.name/username/company_id quedan undefined: avatar en "?"
+     y dueno de la cola offline compartido entre cuentas). */
+  me = (_meRes && _meRes.user) || _meRes;
+  currency = (_meRes && _meRes.currency) || currency;
   queueOwner = ((me.username || me.id || "") + "@" + (me.company_id || "")).trim();
   try {
     const legacy = JSON.parse(localStorage.getItem("f606-pending") || "[]");
