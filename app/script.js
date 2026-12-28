@@ -116,6 +116,7 @@ function enterApp(r) {
   renderChatHistory();
   const startView = new URLSearchParams(location.search).get("view") || "inicio";
   showView(startView === "cuenta" ? "cuenta" : "inicio");
+  if (window.ERP && ERP.finishLoading) ERP.finishLoading();
   loadDashboard().catch((e) => toast(e.message, true));
   if (startView === "chat") setTimeout(openAIChat, 400);
 }
@@ -252,6 +253,7 @@ async function loadDashboard() {
   aiTile.innerHTML = '<span class="app-icon" style="background:linear-gradient(145deg,#c084fc,#0f766e)">' + icon("sparkles") + '</span>' +
     '<span class="app-name">Asistente IA</span><span class="app-sub">Pregúntale al ERP</span>';
   aiTile.addEventListener("click", () => { if (!homeEditing) openAIChat(); });
+  if (window.ERP && ERP.aiEnabled && !ERP.aiEnabled()) aiTile.classList.add("hidden");
   $("#appGrid").appendChild(aiTile);
   applyHomeOrder($$("#appGrid .app-tile")).forEach((el) => $("#appGrid").appendChild(el));
   if (homeEditing) { const g = $("#appGrid"); if (g) g.classList.add("editing"); }
@@ -468,15 +470,17 @@ function openCommandPalette() {
     localItems.push({label: m.name, sub: "Módulo", go: () => { if (window.ERP && ERP.spaGo) ERP.spaGo(m.url); else location.href = m.url; }});
     (m.shortcuts || []).forEach((s) => localItems.push({label: m.name + ": " + s.label, sub: "Atajo", go: () => { if (window.ERP && ERP.spaGo) ERP.spaGo(s.url); else location.href = s.url; }}));
   });
-  localItems.push({label: "Asistente IA", sub: "Núcleo", go: () => openAIChat()});
+  const aiOn = !(window.ERP && ERP.aiEnabled) || ERP.aiEnabled();
+  if (aiOn) localItems.push({label: "Asistente IA", sub: "Núcleo", go: () => openAIChat()});
   localItems.push({label: "Cuenta", sub: "Núcleo", go: () => showView("cuenta")});
   _dialog(
-    "<h3>Buscar</h3><label>Módulos, acciones, contenido o pregúntale a la IA<input data-pal-input placeholder='Escribe para buscar…' autocomplete='off'></label><div data-pal-list></div>",
+    "<h3>Buscar</h3><label>Módulos, acciones, contenido" + (aiOn ? " o pregúntale a la IA" : "") + "<input data-pal-input placeholder='Escribe para buscar…' autocomplete='off'></label><div data-pal-list></div>",
     (dlg, close) => {
       const input = dlg.querySelector("[data-pal-input]");
       const list = dlg.querySelector("[data-pal-list]");
       let filtered = localItems, sel = 0, timer = null;
       const aiItem = (q) => ({label: "Preguntar a la IA: «" + q + "»", sub: "IA", go: () => { openAIChat(); sendChat(q); }});
+      const withAi = (q, items) => (aiOn ? [aiItem(q), ...items] : items);
       const runItem = (it) => { if (!it) return; close(null); it.go(); };
       const render = () => {
         sel = Math.max(0, Math.min(sel, filtered.length - 1));
@@ -489,7 +493,7 @@ function openCommandPalette() {
         const q = input.value.trim();
         clearTimeout(timer);
         if (!q) { filtered = localItems; sel = 0; render(); return; }
-        filtered = [aiItem(q), ...localItems.filter((it) => it.label.toLowerCase().includes(q.toLowerCase()))];
+        filtered = withAi(q, localItems.filter((it) => it.label.toLowerCase().includes(q.toLowerCase())));
         sel = 0; render();
         timer = setTimeout(async () => {
           try {
@@ -502,7 +506,7 @@ function openCommandPalette() {
                 else if (it.url) location.href = it.url;
               },
             }));
-            filtered = [aiItem(q), ...serverItems];
+            filtered = withAi(q, aiOn ? serverItems : serverItems.filter((it) => it.action !== "open-chat"));
             sel = 0; render();
           } catch (e) { /* se queda el filtrado local */ }
         }, 220);
@@ -563,6 +567,7 @@ async function loadAISettings() {
     $("#aiProvider").value = r.provider || "openai";
     $("#aiModel").value = r.model || "";
     $("#aiEnabled").checked = !!r.enabled;
+    if (window.ERP && ERP.setAiEnabled) ERP.setAiEnabled(!!r.enabled);
     $("#aiKey").value = "";
     $("#aiKeyStatus").textContent = r.env_key ? "La API key viene de la variable de entorno ERP_AI_API_KEY (esta pantalla no la reemplaza)." :
       (r.key_masked ? "Key guardada: " + r.key_masked + " (déjala vacía para conservarla)" : "Sin API key guardada para este proveedor.");

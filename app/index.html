@@ -12,14 +12,22 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ERP">
+<style>
+/* CSS critico del loader: primer paint con spinner sin esperar los <link> */
+body{margin:0}
+.hidden{display:none!important}
+.page-loader{position:fixed;inset:0;z-index:81;background:rgba(244,246,245,.66);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-weight:700;color:#0b5f59;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.spinner{width:42px;height:42px;border-radius:50%;border:4px solid rgba(15,118,110,.2);border-top-color:#0f766e;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=8">
-<link rel="stylesheet" href="/erp/app/kit.css?v=5">
+<link rel="stylesheet" href="/erp/app/kit.css?v=7">
 <link rel="stylesheet" href="/erp/app/style.css?v=36">
 </head>
 <body>
 <div id="loadingBar" class="loading-bar hidden"><span></span></div>
-<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
+<div id="pageLoader" class="page-loader"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
 
 <div id="authView" class="auth-wrap hidden">
   <div class="auth-card">
@@ -60,7 +68,7 @@
     <span class="mod-title-text hidden" id="modTitle">Cuenta</span>
     <span class="spacer"></span>
     <button id="btnInstall" class="icon-btn hidden" title="Instalar app" aria-label="Instalar app"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg></button>
-    <button id="btnAIChat" class="icon-btn" title="Asistente IA" aria-label="Abrir asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+    <button id="btnAIChat" class="icon-btn hidden" title="Asistente IA" aria-label="Abrir asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
     <button id="btnPalette" class="icon-btn" title="Buscar módulo o acción (Ctrl+K)" aria-label="Buscar (Ctrl+K)">⌘</button>
     <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
     <select id="tenantSwitch" class="tenant-switch hidden" aria-label="Cambiar de empresa" title="Empresa activa"></select>
@@ -187,7 +195,7 @@
       <button id="btnLogout" class="btn-danger-ghost btn-big">Cerrar sesión</button>
     </section>
   </main>
-  <button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="ai-fab-badge hidden" id="aiFabBadge"></span></button>
+  <button id="btnAIChatFloat" class="ai-fab hidden" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="ai-fab-badge hidden" id="aiFabBadge"></span></button>
 </div>
 
 <div id="shortcutMenu" class="shortcut-menu hidden" role="menu" aria-label="Atajos del módulo"></div>
@@ -222,8 +230,8 @@
 <div id="dialogRoot"></div>
 <div id="toast" class="toast hidden"></div>
 <script src="/erp/app/homemenu.js?v=1"></script>
-<script src="/erp/app/kit.js?v=10"></script>
-<script src="/erp/app/script.js?v=43"></script>
-<script src="/erp/app/spa.js?v=14"></script>
+<script src="/erp/app/kit.js?v=16"></script>
+<script src="/erp/app/script.js?v=45"></script>
+<script src="/erp/app/spa.js?v=15"></script>
 </body>
 </html>

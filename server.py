@@ -1823,12 +1823,13 @@ class Handler(BaseHTTPRequestHandler):
                 conn = self.tenant_conn(user)
                 try:
                     self.json({"user": user, "currency": get_setting(conn, "currency", "RD$"),
+                               "ai_enabled": get_setting(conn, "ai_enabled", "0") == "1",
                                "company": get_setting(conn, "company", ""), "access_mode": _mode, "access_message": _amsg,
                                "logo_url": APP_PREFIX + "/api/company-logo" if get_setting(conn, "company_logo", "") else ""})
                 finally:
                     conn.close()
             else:
-                self.json({"user": user, "currency": "RD$", "company": "", "access_mode": _mode, "access_message": _amsg, "logo_url": ""})
+                self.json({"user": user, "currency": "RD$", "ai_enabled": False, "company": "", "access_mode": _mode, "access_message": _amsg, "logo_url": ""})
             return
         if path == "/api/settings":
             if not self.require_auth():

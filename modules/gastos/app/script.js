@@ -275,14 +275,32 @@ function rememberScanVendor(rnc, name) {
   try { localStorage.setItem("erp-gastos-vendors-rnc", JSON.stringify(scanVendorCache)); } catch (e) {}
 }
 function parseScanDate(v) {
-  const t = String(v || "").trim();
-  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return m[1] + "-" + m[2] + "-" + m[3];
-  m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (m) return m[3] + "-" + m[2] + "-" + m[1];
-  m = t.match(/^(\d{2})(\d{2})(\d{4})$/);
-  if (m) return m[3] + "-" + m[2] + "-" + m[1];
-  return "";
+  /* Mismos formatos que parse_date_iso del servidor (606): el QR DGII trae
+     DD/MM/AAAA o DD-MM-AAAA; tambien ISO, AAAAMMDD y ano de 2 digitos. */
+  const t = String(v || "").trim().split(" ")[0].split("T")[0];
+  if (!t) return "";
+  let y, mo, d;
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if (/^\d{8}$/.test(t)) {
+    const a4 = +t.slice(0, 4), b4 = +t.slice(4);
+    if (a4 >= 1900 && a4 <= 2100) { y = a4; mo = +t.slice(4, 6); d = +t.slice(6, 8); }
+    else if (b4 >= 1900 && b4 <= 2100) { d = +t.slice(0, 2); mo = +t.slice(2, 4); y = b4; }
+    else return "";
+  } else {
+    const parts = t.split(/[/.-]/).map((x) => x.trim());
+    if (parts.length !== 3 || !parts.every((x) => /^\d+$/.test(x))) return "";
+    const a = +parts[0], b = +parts[1], c = +parts[2];
+    if (parts[0].length === 4) { y = a; mo = b; d = c; }
+    else if (parts[2].length === 4) { d = a; mo = b; y = c; }
+    else if (parts[2].length === 2) { d = a; mo = b; y = 2000 + c; }
+    else return "";
+  }
+  if (y < 2000 || y > 2100) return "";
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return "";
+  const p2 = (n) => String(n).padStart(2, "0");
+  return y + "-" + p2(mo) + "-" + p2(d);
 }
 function setExpScanStatus(txt, live) {
   const t = $("#expScanStatusText"); if (t) t.textContent = txt;
@@ -313,7 +331,7 @@ async function handleExpenseScannedQR(text) {
   }
   if (vendor) $("#exVendor").value = vendor;
   if (window.ERP) ERP.scanFeedback(false);
-  toast("Factura escaneada: " + (rec.monto_total ? fmtC(Math.round(rec.monto_total * 100)) : "monto no detectado") + (vendor ? " · " + vendor : "") + ". Agrega la descripción.");
+  toast("Factura escaneada: " + (rec.monto_total ? fmtC(Math.round(rec.monto_total * 100)) : "monto no detectado") + (d ? " · " + d.split("-").reverse().join("/") : "") + (vendor ? " · " + vendor : "") + ". Agrega la descripción.");
   setTimeout(() => { const el = $("#exDesc"); if (el) el.focus(); }, 120);
 }
 async function startExpenseScan() {
@@ -800,7 +818,12 @@ $("#btnRefresh").addEventListener("click", () => {
     gSearch = _bp.get("q");
   }
   try { await Promise.all([loadGastos(), loadExpReports()]); }
-  finally { const sk = $("#moduleSkeleton"); if (sk) sk.remove(); }
+  finally {
+    const sk = $("#moduleSkeleton"); if (sk) sk.remove();
+    /* La interfaz real (filtros, busqueda, botones, listas) aparece solo
+       cuando la data ya cargo; antes se ve unicamente el esqueleto. */
+    $$(".gas-load-hide").forEach((el) => el.classList.remove("hidden"));
+  }
   document.addEventListener("click", (e) => { if (!e.target.closest(".export-wrap")) closeMenus(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
   /* Atajos del Home (long-press): ?accion=nuevo-gasto|nuevo-reporte|reportes */

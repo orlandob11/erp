@@ -1663,70 +1663,6 @@ async function runGlobalSearch(q) {
 
 /* ---------- escaneo QR (local) ---------- */
 let scanStream = null, scanRAF = 0, scanningNow = false, flashOn = false;
-let lastScannedRaw = "", lastScannedAt = 0;
-let audioCtx = null;
-function ensureAudio() {
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-  } catch (e) {}
-}
-function beep(freq, ms) {
-  try {
-    ensureAudio();
-    if (!audioCtx) return;
-    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-    o.frequency.value = freq; o.type = "sine";
-    g.gain.value = 0.08;
-    o.connect(g); g.connect(audioCtx.destination);
-    o.start(); o.stop(audioCtx.currentTime + (ms || 120) / 1000);
-  } catch (e) {}
-}
-function feedback(err) {
-  try { if (navigator.vibrate) navigator.vibrate(err ? [60, 40, 60] : 40); } catch (e) {}
-  const targets = [$("#scanReticle"), $("#scanMobileFrame")];
-  targets.forEach((el) => {
-    if (!el) return;
-    el.classList.remove("flash-ok", "flash-err");
-    void el.offsetWidth;
-    el.classList.add(err ? "flash-err" : "flash-ok");
-    setTimeout(() => el.classList.remove("flash-ok", "flash-err"), 350);
-  });
-}
-function findBarcodeDetector() {
-  if (window.__bd) return window.__bd;
-  if (window.BarcodeDetector) {
-    try { window.__bd = new BarcodeDetector({formats: ["qr_code"]}); } catch (e) { window.__bd = null; }
-  }
-  return window.__bd;
-}
-async function decodeQRFromCanvas(cv, ctx2) {
-  const bd = findBarcodeDetector();
-  if (bd) {
-    try { const res = await bd.detect(cv); if (res && res.length) return res[0].rawValue || ""; } catch (e) {}
-  }
-  try {
-    const img = ctx2.getImageData(0, 0, cv.width, cv.height);
-    const code = window.jsQR ? window.jsQR(img.data, cv.width, cv.height, {inversionAttempts: "attemptBoth"}) : null;
-    if (code && code.data) return code.data;
-  } catch (e) {}
-  return "";
-}
-function contrastStretch(ctx2, w, h) {
-  try {
-    const img = ctx2.getImageData(0, 0, w, h);
-    const d = img.data;
-    let min = 255, max = 0;
-    for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; if (v < min) min = v; if (v > max) max = v; }
-    const range = Math.max(1, max - min);
-    for (let i = 0; i < d.length; i += 4) {
-      const nv = Math.round(((d[i] + d[i + 1] + d[i + 2]) / 3 - min) / range * 255);
-      const c = Math.max(0, Math.min(255, nv));
-      d[i] = c; d[i + 1] = c; d[i + 2] = c;
-    }
-    ctx2.putImageData(img, 0, 0);
-  } catch (e) {}
-}
 function parseFacturaUrl(text) {
   const raw = String(text || "").trim();
   let params;
@@ -1771,23 +1707,23 @@ async function handleScannedText(text, opts) {
   opts = opts || {};
   const preview = text.length > 120 ? text.slice(0, 120) + "…" : text;
   const rec = parseFacturaUrl(text);
-  if (!rec) { toast("QR no reconocido: " + preview, true); beep(220, 250); feedback(true); return false; }
+  if (!rec) { toast("QR no reconocido: " + preview, true); ERP.scanBeep(220, 250); ERP.scanFeedback(true); return false; }
   if (opts.remoteSession) {
     try {
       const scanBody = {raw: text};
       if (opts.forceRnc) scanBody.rnc_emisor = opts.forceRnc;
       const out = await api(API + "/606/scan-session/" + opts.remoteSession + "/scan", {method: "POST", body: scanBody});
-      beep(880, 120); feedback(false);
+      ERP.scanBeep(880, 120); ERP.scanFeedback(false);
       mobileScanLog("Enviada: " + (out.record ? out.record.encf : rec.encf));
       return true;
     } catch (e) {
       if (e.data && e.data.code === "ask_cedula" && !opts.forceRnc) {
         const v = await askCedulaScan();
         if (v) return handleScannedText(text, {remoteSession: opts.remoteSession, forceRnc: v, silent: opts.silent});
-        beep(300, 250); feedback(true);
+        ERP.scanBeep(300, 250); ERP.scanFeedback(true);
         return false;
       }
-      beep(300, 250); feedback(true);
+      ERP.scanBeep(300, 250); ERP.scanFeedback(true);
       mobileScanLog("Error: " + e.message);
       if (!opts.silent) toast(e.message, true);
       return false;
@@ -1801,122 +1737,23 @@ async function handleScannedText(text, opts) {
     upsertRecordLocal(created, true);
     renderRecords(); updateReportTitle();
     toast("Comprobante " + (rec.encf || "") + " agregado.");
-    beep(880, 120); feedback(false);
+    ERP.scanBeep(880, 120); ERP.scanFeedback(false);
     return true;
   } catch (e) {
     if (e.data && e.data.code === "ask_cedula" && !opts.forceRnc) {
       const v = await askCedulaScan();
       if (v) return handleScannedText(text, {forceRnc: v});
-      beep(300, 250); feedback(true);
+      ERP.scanBeep(300, 250); ERP.scanFeedback(true);
       return false;
     }
-    beep(300, 250); feedback(true);
+    ERP.scanBeep(300, 250); ERP.scanFeedback(true);
     toast(e.message, true);
     return false;
   }
 }
 /* Punto de enfoque real: mapea el tap (coords de pantalla) a coordenadas del
    video con object-fit: cover, y lo usa como pointsOfInterest si hay ImageCapture. */
-function coverPoint(videoEl, e) {
-  const rect = videoEl.getBoundingClientRect();
-  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
-  if (!vw || !vh || !rect.width || !rect.height) return null;
-  const scale = Math.max(rect.width / vw, rect.height / vh);
-  const ox = (rect.width - vw * scale) / 2, oy = (rect.height - vh * scale) / 2;
-  const x = Math.round((e.clientX - rect.left - ox) / scale);
-  const y = Math.round((e.clientY - rect.top - oy) / scale);
-  return {
-    x: Math.max(0, Math.min(vw - 1, x)), y: Math.max(0, Math.min(vh - 1, y)),
-    px: e.clientX - rect.left, py: e.clientY - rect.top,
-  };
-}
-function setupTapFocus(videoEl, getTrack) {
-  videoEl.addEventListener("click", (e) => {
-    try {
-      const track = getTrack();
-      if (!track || !track.getCapabilities) return;
-      const caps = track.getCapabilities();
-      const modes = caps.focusMode || [];
-      const pt = coverPoint(videoEl, e);
-      if (pt && videoEl.parentElement) {
-        const rip = document.createElement("span");
-        rip.className = "tap-ripple";
-        rip.style.left = pt.px + "px";
-        rip.style.top = pt.py + "px";
-        videoEl.parentElement.appendChild(rip);
-        setTimeout(() => rip.remove(), 500);
-      }
-      const fallback = () => {
-        if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
-        else if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
-      };
-      if (pt && typeof ImageCapture !== "undefined") {
-        new ImageCapture(track)
-          .setOptions({focusMode: "single-shot", pointsOfInterest: [{x: pt.x, y: pt.y}]})
-          .catch(fallback);
-      } else fallback();
-    } catch (err) {}
-  });
-}
-async function startCameraGeneric(videoId, onText, statusFn) {
-  await ensureLib("/erp/modules/impuestos/jsQR.min.js", "jsQR");
-  const video = $("#" + videoId);
-  ensureAudio();
-  const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}});
-  video.srcObject = stream;
-  await video.play();
-  const track = stream.getVideoTracks()[0];
-  try {
-    const caps = track.getCapabilities();
-    const modes = caps.focusMode || [];
-    if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
-    else if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
-  } catch (e) {}
-  const cv = document.createElement("canvas");
-  const ctx2 = cv.getContext("2d", {willReadFrequently: true});
-  let alive = true;
-  async function loop() {
-    if (!alive) return;
-    requestAnimationFrame(loop);
-    if (video.readyState < video.HAVE_ENOUGH_DATA) return;
-    const vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh) return;
-    const scale = Math.min(1, 960 / Math.max(vw, vh));
-    cv.width = Math.round(vw * scale); cv.height = Math.round(vh * scale);
-    try { ctx2.drawImage(video, 0, 0, cv.width, cv.height); } catch (e) { return; }
-    contrastStretch(ctx2, cv.width, cv.height);
-    const code = await decodeQRFromCanvas(cv, ctx2);
-    const now = Date.now();
-    if (code) {
-      if (code !== lastScannedRaw || now - lastScannedAt > 4000) {
-        lastScannedRaw = code; lastScannedAt = now;
-        if (statusFn) statusFn("QR detectado");
-        onText(code);
-      }
-    } else if (now - lastScannedAt > 1500) lastScannedRaw = "";
-  }
-  loop();
-  return {
-    stream: stream,
-    stop: () => {
-      alive = false;
-      try {
-        if (track.getCapabilities && track.getCapabilities().torch && flashOnLocal) track.applyConstraints({advanced: [{torch: false}]}).catch(() => {});
-      } catch (e) {}
-      stream.getTracks().forEach((t) => t.stop());
-    },
-    toggleFlash: async () => {
-      try {
-        const caps = track.getCapabilities();
-        if (!caps || !caps.torch) { toast("Flash no disponible.", true); return false; }
-        flashOnLocal = !flashOnLocal;
-        await track.applyConstraints({advanced: [{torch: flashOnLocal}]});
-        return flashOnLocal;
-      } catch (e) { toast("No se pudo controlar el flash.", true); return flashOnLocal; }
-    },
-  };
-}
-let flashOnLocal = false;
+
 let scanCam = null, mobileCam = null;
 let mobileSessionId = "";
 function setScanStatus(txt, live) {
@@ -1960,9 +1797,8 @@ function openScanSheet() {
 }
 async function startLocalScan() {
   if (scanCam) return;
-  ensureLib("/erp/modules/impuestos/jsQR.min.js", "jsQR");
   try {
-    scanCam = await startCameraGeneric("scanVideo", (code) => { handleScannedText(code); }, (s) => setScanStatus(s, true));
+    scanCam = await ERP.scanQR($("#scanVideo"), {onText: (code) => { handleScannedText(code); }, onStatus: (s) => setScanStatus(s, true)});
     setScanStatus("Escaneando…", true);
     $("#btnScanStart").classList.add("hidden");
     $("#btnScanStop").classList.remove("hidden");
@@ -1972,7 +1808,7 @@ async function startLocalScan() {
 }
 function stopLocalScan() {
   if (scanCam) { scanCam.stop(); scanCam = null; }
-  flashOnLocal = false; flashOn = false;
+  flashOn = false;
   setScanStatus("En espera", false);
   $("#btnScanStart").classList.remove("hidden");
   $("#btnScanStop").classList.add("hidden");
@@ -1986,7 +1822,7 @@ function mobileScanLog(msg) {
 async function startMobileScan() {
   if (mobileCam || !mobileSessionId) return;
   try {
-    mobileCam = await startCameraGeneric("scanMobileVideo", (code) => { handleScannedText(code, {remoteSession: mobileSessionId}); }, null);
+    mobileCam = await ERP.scanQR($("#scanMobileVideo"), {onText: (code) => { handleScannedText(code, {remoteSession: mobileSessionId}); }});
     const ph = $("#scanMobilePlaceholder"); if (ph) ph.style.display = "none";
     $("#btnMobileStart").classList.add("hidden");
     $("#btnMobileStop").classList.remove("hidden");
@@ -2016,7 +1852,6 @@ async function checkMobileSession(autoStart) {
 function stopMobileScan() {
   if (mobileStatusTimer) { clearInterval(mobileStatusTimer); mobileStatusTimer = null; }
   if (mobileCam) { mobileCam.stop(); mobileCam = null; }
-  flashOnLocal = false;
   const ph = $("#scanMobilePlaceholder"); if (ph) ph.style.display = "";
   $("#btnMobileStart").classList.remove("hidden");
   $("#btnMobileStop").classList.add("hidden");
@@ -2069,7 +1904,7 @@ async function startPairing() {
         if (msg.type === "scan") {
           const encf = (msg.record && msg.record.encf) || "";
           const hora = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-          beep(880, 120);
+          ERP.scanBeep(880, 120);
           setScanStatus("Escaneado desde el móvil: " + (encf || "comprobante") + " · " + hora, true);
           await reloadCurrent();
         }
@@ -2426,6 +2261,13 @@ async function init() {
     }
   } catch (e) { /* noop */ }
   startPolling();
+  /* Al ocultar esta vista (navegacion SPA) la camara de escaneo/pareo no debe
+     seguir corriendo en segundo plano: su loop de decode satura el hilo
+     principal y deja la siguiente vista sin renderizar (pantalla en blanco). */
+  document.addEventListener("erp:viewhide", () => {
+    if (scanCam) stopLocalScan();
+    if (pairSessionId) closePairing();
+  });
   const av = $("#btnAvatar");
   if (av && me.name) av.textContent = me.name.trim().charAt(0).toUpperCase();
   bindSheetClosers();
@@ -2450,8 +2292,6 @@ async function init() {
       updateFabVisibility();
     },
   });
-  setupTapFocus($("#scanVideo"), () => scanCam && scanCam.stream ? scanCam.stream.getVideoTracks()[0] : null);
-  setupTapFocus($("#scanMobileVideo"), () => mobileCam && mobileCam.stream ? mobileCam.stream.getVideoTracks()[0] : null);
 
   if (scanParam) {
     mobileSessionId = scanParam;
@@ -2854,9 +2694,8 @@ function mountImpuestos() {
   bindOnce("#btnScanStop", "click", stopLocalScan);
   bindOnce("#btnFlash", "click", async () => {
     if (!scanCam) return;
-    flashOnLocal = await scanCam.toggleFlash();
-    flashOn = flashOnLocal;
-    $("#btnFlash").textContent = flashOnLocal ? "Flash: sí" : "Flash";
+    flashOn = await scanCam.toggleFlash();
+    $("#btnFlash").textContent = flashOn ? "Flash: sí" : "Flash";
   });
   bindOnce("#btnPairMobile", "click", startPairing);
   bindOnce("#btnPairClose", "click", closePairing);

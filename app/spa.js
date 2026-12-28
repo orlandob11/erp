@@ -70,6 +70,11 @@
     var v = views.get(url);
     if (!v) return;
     v.el.style.display = active ? "" : "none";
+    if (!active) {
+      /* Aviso a la vista saliente: que detenga trabajo invisible (camara/
+         loops de escaneo) que seguiria consumiendo el hilo en segundo plano. */
+      try { window.dispatchEvent(new CustomEvent("erp:viewhide", {detail: {url: url}})); } catch (e) { /* noop */ }
+    }
     v.links.forEach(function (l) { try { if (l.sheet) l.sheet.disabled = !active; } catch (e) { /* noop */ } });
   }
   function touch(url) {

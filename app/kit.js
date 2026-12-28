@@ -66,6 +66,9 @@ function icon(name) {
   return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
 }
 let _apiInFlight = 0, _loaderTimer = null;
+/* Estado IA (Cuenta): null=sin conocer, true/false tras /api/me. Declarado
+   arriba porque ensureChatDom() se ejecuta durante la evaluacion del kit. */
+let _aiEnabled = null;
 function loadingStart(quiet) {
   if (quiet) return;
   _apiInFlight++;
@@ -73,6 +76,15 @@ function loadingStart(quiet) {
   clearTimeout(_loaderTimer);
   _loaderTimer = setTimeout(() => { const p = $("#pageLoader"); if (p) p.classList.remove("hidden"); }, 900);
 }
+function finishLoading() {
+  /* Oculta barra+overlay ya (shell visible): lo que siga cargando en segundo
+     plano re-muestra el overlay solo si pasa el delay de loadingStart. */
+  clearTimeout(_loaderTimer);
+  const bar = $("#loadingBar"); if (bar) bar.classList.add("hidden");
+  const p = $("#pageLoader"); if (p) p.classList.add("hidden");
+}
+window.ERP = window.ERP || {};
+window.ERP.finishLoading = finishLoading;
 function loadingEnd(quiet) {
   if (quiet) return;
   _apiInFlight = Math.max(0, _apiInFlight - 1);
@@ -320,7 +332,7 @@ function ensureChatDom() {
   if (!host) return;
   if (!$("#btnAIChatFloat")) {
     var b = document.createElement("button");
-    b.type = "button"; b.id = "btnAIChatFloat"; b.className = "ai-fab";
+    b.type = "button"; b.id = "btnAIChatFloat"; b.className = "ai-fab" + (_aiEnabled === true ? "" : " hidden");
     b.setAttribute("aria-label", "Abrir asistente IA"); b.title = "Asistente IA";
     b.innerHTML = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="ai-fab-badge hidden" id="aiFabBadge"></span>';
     host.appendChild(b);
@@ -348,6 +360,7 @@ function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).spli
 function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
 /* ---------- Escaneo QR (compartido; en Impuestos el 606 usa su flujo propio sobre el mismo parseo) ---------- */
 let _scanLastRaw = "", _scanLastAt = 0, _scanAudio = null, _scanFlashOn = false;
+let _scanActiveHandle = null;
 function scanBeep(freq, ms) {
   try {
     if (!_scanAudio) _scanAudio = new (window.AudioContext || window.webkitAudioContext)();
@@ -358,7 +371,48 @@ function scanBeep(freq, ms) {
     o.start(); o.stop(_scanAudio.currentTime + (ms || 120) / 1000);
   } catch (e) {}
 }
-function scanFeedback(err) { try { if (navigator.vibrate) navigator.vibrate(err ? [60, 40, 60] : 40); } catch (e) {} }
+function scanFeedback(err) {
+  try { if (navigator.vibrate) navigator.vibrate(err ? [60, 40, 60] : 40); } catch (e) {}
+  /* Flash visual en el reticle/marco del escaner de cada modulo (606 y Gastos). */
+  ["scanReticle", "expScanReticle", "scanMobileFrame"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove("flash-ok", "flash-err");
+    void el.offsetWidth;
+    el.classList.add(err ? "flash-err" : "flash-ok");
+    setTimeout(() => el.classList.remove("flash-ok", "flash-err"), 350);
+  });
+}
+/* jsQR vendorizado en el core (/erp/app/jsQR.min.js): se inyecta una sola vez
+   y se espera antes de escanear (sin depender de CDN ni del timing SPA). */
+let _jsqrPromise = null;
+function _ensureJsQR() {
+  if (window.jsQR) return Promise.resolve(true);
+  if (_jsqrPromise) return _jsqrPromise;
+  _jsqrPromise = new Promise((resolve) => {
+    const sc = document.createElement("script");
+    sc.src = "/erp/app/jsQR.min.js";
+    sc.onload = () => resolve(!!window.jsQR);
+    sc.onerror = () => resolve(false);
+    document.head.appendChild(sc);
+  });
+  return _jsqrPromise;
+}
+/* Punto de enfoque real (object-fit: cover): del tap al video, para
+   ImageCapture pointsOfInterest. */
+function _scanCoverPoint(videoEl, e) {
+  const rect = videoEl.getBoundingClientRect();
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  if (!vw || !vh || !rect.width || !rect.height) return null;
+  const scale = Math.max(rect.width / vw, rect.height / vh);
+  const ox = (rect.width - vw * scale) / 2, oy = (rect.height - vh * scale) / 2;
+  const x = Math.round((e.clientX - rect.left - ox) / scale);
+  const y = Math.round((e.clientY - rect.top - oy) / scale);
+  return {
+    x: Math.max(0, Math.min(vw - 1, x)), y: Math.max(0, Math.min(vh - 1, y)),
+    px: e.clientX - rect.left, py: e.clientY - rect.top,
+  };
+}
 function _scanDetector() {
   if (window.__bd) return window.__bd;
   if (window.BarcodeDetector) { try { window.__bd = new BarcodeDetector({formats: ["qr_code"]}); } catch (e) { window.__bd = null; } }
@@ -389,6 +443,18 @@ function _scanContrast(ctx2, w, h) {
 }
 /* Parseo del QR de factura electronica (DGII e-CF), igual que el 606:
    devuelve {encf, rnc_emisor, rnc_comprador, fecha, monto_total, itbis, ...} o null. */
+/* Si el parametro de fecha viene con otro nombre (o sin nombre), se busca el
+   patron de fecha en el texto crudo del QR (ya decodificado). */
+function _huntDate(text) {
+  let t = String(text || "");
+  try { t = decodeURIComponent(t); } catch (e) { /* noop */ }
+  const pats = [/\d{4}-\d{2}-\d{2}/, /\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}/, /\b\d{8}\b/];
+  for (let i = 0; i < pats.length; i++) {
+    const m = t.match(pats[i]);
+    if (m) return m[0];
+  }
+  return "";
+}
 function parseFacturaQR(text) {
   const raw = String(text || "").trim();
   let params;
@@ -413,7 +479,7 @@ function parseFacturaQR(text) {
     encf: encf,
     rnc_emisor: digits(ci("rncemisor") || ci("rnc")),
     rnc_comprador: digits(ci("rnccomprador")),
-    fecha: ci("fechaemision") || ci("fecha"),
+    fecha: ci("fechaemision") || ci("fecha") || ci("fecha_emision") || _huntDate(raw),
     monto_total: montoTotal,
     itbis: montoTotal > 0 ? Math.round(montoTotal / 118 * 18 * 100) / 100 : 0,
     exento: false,
@@ -425,6 +491,7 @@ function parseFacturaQR(text) {
 }
 async function scanQR(videoEl, opts) {
   opts = opts || {};
+  await _ensureJsQR();
   const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}});
   videoEl.srcObject = stream;
   await videoEl.play();
@@ -435,14 +502,36 @@ async function scanQR(videoEl, opts) {
     if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
     else if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
   } catch (e) {}
-  videoEl.addEventListener("click", () => {
-    try {
-      if (!track.getCapabilities) return;
-      const modes = track.getCapabilities().focusMode || [];
-      if (modes.indexOf("continuous") > -1) track.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
-      else if (modes.indexOf("single-shot") > -1) track.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
-    } catch (e) {}
-  });
+  videoEl._scanTrack = track;
+  if (!videoEl.dataset.scanTapBound) {
+    videoEl.dataset.scanTapBound = "1";
+    videoEl.addEventListener("click", (e) => {
+      try {
+        const tr = videoEl._scanTrack;
+        if (!tr || !tr.getCapabilities) return;
+        const caps = tr.getCapabilities();
+        const modes = caps.focusMode || [];
+        const pt = _scanCoverPoint(videoEl, e);
+        if (pt && videoEl.parentElement) {
+          const rip = document.createElement("span");
+          rip.className = "tap-ripple";
+          rip.style.left = pt.px + "px";
+          rip.style.top = pt.py + "px";
+          videoEl.parentElement.appendChild(rip);
+          setTimeout(() => rip.remove(), 500);
+        }
+        const fallback = () => {
+          if (modes.indexOf("single-shot") > -1) tr.applyConstraints({advanced: [{focusMode: "single-shot"}]}).catch(() => {});
+          else if (modes.indexOf("continuous") > -1) tr.applyConstraints({advanced: [{focusMode: "continuous"}]}).catch(() => {});
+        };
+        if (pt && typeof ImageCapture !== "undefined") {
+          new ImageCapture(tr)
+            .setOptions({focusMode: "single-shot", pointsOfInterest: [{x: pt.x, y: pt.y}]})
+            .catch(fallback);
+        } else fallback();
+      } catch (err) {}
+    });
+  }
   const cv = document.createElement("canvas");
   const ctx2 = cv.getContext("2d", {willReadFrequently: true});
   let alive = true;
@@ -468,9 +557,10 @@ async function scanQR(videoEl, opts) {
     } else if (now - _scanLastAt > 1500) _scanLastRaw = "";
   }
   loop();
-  return {
+  const handle = {
     stop: () => {
       alive = false;
+      if (_scanActiveHandle === handle) _scanActiveHandle = null;
       try { if (track.getCapabilities && track.getCapabilities().torch && _scanFlashOn) track.applyConstraints({advanced: [{torch: false}]}).catch(() => {}); } catch (e) {}
       _scanFlashOn = false;
       stream.getTracks().forEach((t) => t.stop());
@@ -485,9 +575,13 @@ async function scanQR(videoEl, opts) {
       } catch (e) { toast("No se pudo controlar el flash.", true); return _scanFlashOn; }
     },
   };
+  _scanActiveHandle = handle;
+  return handle;
 }
 window.ERP = window.ERP || {};
 window.ERP.scanQR = scanQR;
+/* Al ocultar la vista (SPA), el escaner no debe seguir en segundo plano. */
+document.addEventListener("erp:viewhide", () => { if (_scanActiveHandle) _scanActiveHandle.stop(); });
 window.ERP.parseFacturaQR = parseFacturaQR;
 window.ERP.scanBeep = scanBeep;
 window.ERP.scanFeedback = scanFeedback;
@@ -550,6 +644,35 @@ let lastFailedText = null;
 let _chatScrollT = null;
 let aiContinueDepth = 0; /* continuaciones automaticas tras confirmar (tope anti-bucle) */
 let aiInFlight = 0, aiUnread = false, aiConvUpdatedAt = "";
+/* IA desactivada (Cuenta): el chat y sus disparadores desaparecen de la UI.
+   _aiEnabled: null=sin conocer aun, true/false tras cargar /api/me (declarado arriba). */
+function aiEnabledNow() { return _aiEnabled === true; }
+function applyAiVisibility() {
+  const on = _aiEnabled === true;
+  document.querySelectorAll('[id="btnAIChatFloat"],[id="btnAIChat"],[id="aiTile"]').forEach((el) => {
+    el.classList.toggle("hidden", !on);
+  });
+  if (!on) {
+    const bd = document.getElementById("aiChatSheet");
+    if (bd) bd.classList.add("hidden");
+  }
+}
+function setAiEnabled(v) {
+  _aiEnabled = !!v;
+  applyAiVisibility();
+}
+async function loadAiEnabled() {
+  try {
+    const r = await api("/erp/api/me", {quiet: true});
+    _aiEnabled = !!(r && r.ai_enabled);
+  } catch (e) { _aiEnabled = false; }
+  applyAiVisibility();
+  return _aiEnabled;
+}
+window.ERP = window.ERP || {};
+window.ERP.aiEnabled = aiEnabledNow;
+window.ERP.setAiEnabled = setAiEnabled;
+window.ERP.applyAiVisibility = applyAiVisibility;
 function aiSheetOpen() { const bd = $("#aiChatSheet"); return !!(bd && !bd.classList.contains("hidden")); }
 function refreshAiFabBadge() {
   const _stop = $("#btnChatStop"), _send = $("#btnChatSend");
@@ -696,6 +819,7 @@ function renderChatHistory() {
   _trows.forEach((r) => box.appendChild(r));
 }
 async function sendChat(text) {
+  if (_aiEnabled === false) return;
   text = (text || "").trim();
   if (!text) return;
   if (aiInFlight > 0) { toast("Espera la respuesta actual…"); return; }
@@ -745,6 +869,7 @@ async function sendChat(text) {
   chatScroll();
 }
 function openAIChat() {
+  if (_aiEnabled === false) return;
   renderChatHistory(); openSheet("aiChatSheet");
   /* Restaurar scroll guardado (sobrevive recargas); si no hay, al final. */
   var _restoredScroll = false;
@@ -990,3 +1115,4 @@ function initAIChat() {
   }
 }
 initAIChat();
+loadAiEnabled();

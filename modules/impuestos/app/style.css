@@ -561,9 +561,3 @@ button .ico{vertical-align:-.2em}
 #btnScanBack{margin-bottom:10px}
 .scan-status .status-dot{flex:none}
 /* feedback de escaneo: ripple de tap-to-focus y flash del reticle/marco */
-.tap-ripple{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:2px solid rgba(255,255,255,.9);border-radius:50%;pointer-events:none;z-index:3;animation:tapRipple .45s ease-out forwards}
-@keyframes tapRipple{from{transform:scale(.5);opacity:1}to{transform:scale(1.5);opacity:0}}
-.scan-reticle.flash-ok{border-color:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.35)}
-.scan-reticle.flash-err{border-color:#ef4444;box-shadow:0 0 0 4px rgba(239,68,68,.35)}
-#scanMobileFrame.flash-ok{outline:3px solid #22c55e;outline-offset:-3px}
-#scanMobileFrame.flash-err{outline:3px solid #ef4444;outline-offset:-3px}

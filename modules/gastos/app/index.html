@@ -8,8 +8,7 @@
 <link rel="icon" href="/erp/modules/gastos/icon-512.png" type="image/png">
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
-<link rel="stylesheet" href="/erp/app/kit.css?v=8">
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
+<link rel="stylesheet" href="/erp/app/kit.css?v=10">
 <link rel="stylesheet" href="/erp/modules/gastos/style.css?v=23">
 </head>
 <body>
@@ -23,17 +22,17 @@
         <button type="button" data-tab-seg="reportes">Reportes</button>
       </div>
       <div id="gtab-gastos" data-tab-panel="gastos">
-        <div class="section-head only-desktop" style="margin-bottom:10px"><span class="spacer"></span>
+        <div class="section-head only-desktop gas-load-hide hidden" style="margin-bottom:10px"><span class="spacer"></span>
           <button type="button" id="btnNewExpense" class="btn-primary btn-sm">＋ Nuevo gasto</button></div>
         <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
-        <div class="summary" id="summaryCards"></div>
-        <div class="search-row">
+        <div class="summary gas-load-hide hidden" id="summaryCards"></div>
+        <div class="search-row gas-load-hide hidden">
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="searchInput" type="search" placeholder="Buscar descripción, lugar…" autocomplete="off">
           </div>
           <button id="btnSelectMode" class="btn-ghost">Seleccionar</button>
         </div>
-        <div class="chips" id="filterChips">
+        <div class="chips gas-load-hide hidden" id="filterChips">
           <button data-filter="unassigned" class="chip active">Por reportar</button>
           <button data-filter="all" class="chip">Todos</button>
           <button data-filter="month" class="chip">Este mes</button>
@@ -43,14 +42,14 @@
           <button id="btnCreateFromSelection" class="btn-primary btn-sm">Crear reporte</button>
           <button id="btnCancelSelect" class="btn-ghost btn-sm">Cancelar</button>
         </div>
-        <div id="expenseList"></div>
+        <div id="expenseList" class="gas-load-hide hidden"></div>
         <div id="expenseEmpty" class="empty hidden"></div>
       </div>
       <div id="gtab-reportes" class="hidden" data-tab-panel="reportes">
-        <div class="section-head"><h2>Reportes de reembolso</h2><span class="spacer"></span>
+        <div class="section-head gas-load-hide hidden"><h2>Reportes de reembolso</h2><span class="spacer"></span>
           <button id="btnNewExpReport" class="btn-primary btn-sm">＋ Nuevo reporte</button></div>
-        <p class="hint">Reúne los gastos de un periodo, mándalo a la empresa y marca cuando te paguen.</p>
-        <div id="reportList"></div>
+        <p class="hint gas-load-hide hidden">Reúne los gastos de un periodo, mándalo a la empresa y marca cuando te paguen.</p>
+        <div id="reportList" class="gas-load-hide hidden"></div>
         <div id="reportEmpty" class="empty hidden"><p>Aún no tienes reportes.</p></div>
       </div>
     </section>
@@ -62,7 +61,7 @@
   </main>
 
   <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Gastos"></nav>
-  <button id="fab" class="fab" aria-label="Nuevo gasto">＋</button>
+  <button id="fab" class="fab hidden" aria-label="Nuevo gasto">＋</button>
 </div>
 
 <!-- ============ SHEET: GASTO ============ -->
@@ -71,6 +70,7 @@
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="expenseSheetTitle">Nuevo gasto</h3>
+    <div class="photo-actions"><button type="button" id="btnScanExpenseQR" class="btn-ghost btn-sm"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Escanear QR de la factura</button></div>
     <form id="expenseForm">
       <label>Fecha<input id="exDate" type="date" required></label>
       <label>Monto<input id="exAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="0.00"></label>
@@ -78,7 +78,6 @@
       <label>Lugar (opcional)<input id="exVendor" maxlength="120" list="vendorList" placeholder="Ej.: Restaurante X" autocomplete="off">
         <datalist id="vendorList"></datalist></label>
       <label>Nota (opcional)<textarea id="exNotes" rows="2" maxlength="1000"></textarea></label>
-      <div class="photo-actions"><button type="button" id="btnScanExpenseQR" class="btn-ghost btn-sm"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Escanear QR de la factura</button></div>
       <div class="photo-box">
         <span class="photo-label">Fotos de la factura (opcional, hasta 6)</span>
         <div id="photoPreview" class="photo-preview hidden"></div>
@@ -235,8 +234,8 @@
 
 <script src="/erp/app/topbar.js?v=3"></script>
 <script src="/erp/app/tabbar.js?v=5"></script>
-<script src="/erp/app/kit.js?v=10"></script>
-<script src="/erp/app/spa.js?v=14"></script>
-<script src="/erp/modules/gastos/script.js?v=30"></script>
+<script src="/erp/app/kit.js?v=16"></script>
+<script src="/erp/app/spa.js?v=15"></script>
+<script src="/erp/modules/gastos/script.js?v=32"></script>
 </body>
 </html>
