@@ -14,8 +14,21 @@
    modulo + onSelect). Sin arrastre, el comportamiento es el click normal. */
 (function () {
   "use strict";
-  var state = { items: [], active: null, onSelect: null };
-  var tabsCfg = null, segBound = false;
+  /* Estado POR VISTA (clave: el elemento de su barra): con varias vistas SPA
+     cacheadas, un singleton global haria que los clicks de un modulo resolvieran
+     contra los tabs del ultimo modulo montado (tabbar muerta al volver). */
+  var stateByBar = new WeakMap();
+  var fallbackState = { items: [], active: null, onSelect: null, cfg: null };
+  function stateFor(bar) {
+    if (!bar) return fallbackState;
+    var st = stateByBar.get(bar);
+    if (!st) { st = { items: [], active: null, onSelect: null, cfg: null }; stateByBar.set(bar, st); }
+    return st;
+  }
+  function rootFor(bar) {
+    var c = bar && bar.closest ? bar.closest("[data-spa-view]") : null;
+    return c || activeRoot();
+  }
   var lens = null;
   var drag = null; /* {pointerId, startX, captured, downId} */
   var ignoreClick = null; /* {id, until} click nativo tras un arrastre (red de seguridad) */
@@ -55,9 +68,10 @@
     lens.style.transform = "translateX(" + btn.offsetLeft + "px)";
     if (!animate) { void lens.offsetWidth; lens.style.transition = ""; }
   }
-  function render() {
-    var bar = barEl();
+  function render() { renderBar(barEl()); }
+  function renderBar(bar) {
     if (!bar) return;
+    var state = stateFor(bar);
     bar.classList.toggle("hidden", !state.items.length);
     var iconFn = window.icon;
     bar.innerHTML = state.items.map(function (t) {
@@ -85,18 +99,20 @@
     var b = e.target.closest ? e.target.closest("[data-mtab]") : null;
     if (!b) return;
     if (ignoreClick && b.dataset.mtab === ignoreClick.id && Date.now() < ignoreClick.until) { ignoreClick = null; return; }
+    var bar = b.closest ? b.closest('[id="moduleTabbar"]') : null;
+    var state = stateFor(bar || barEl());
     var t = null;
     for (var i = 0; i < state.items.length; i++) if (state.items[i].id === b.dataset.mtab) { t = state.items[i]; break; }
     if (!t) return;
     state.active = t.id;
-    render();
+    renderBar(bar || barEl());
     if (state.onSelect) state.onSelect(t);
   });
   document.addEventListener("pointerdown", function (e) {
-    var bar = barEl();
-    if (!bar || !state.items.length) return;
     var b = e.target.closest ? e.target.closest("[data-mtab]") : null;
-    if (!b || !bar.contains(b)) return;
+    if (!b) return;
+    var bar = b.closest ? b.closest('[id="moduleTabbar"]') : null;
+    if (!bar || !bar.contains(b) || !stateFor(bar).items.length) return;
     drag = { pointerId: e.pointerId, startX: e.clientX, captured: false, downId: b.dataset.mtab };
   });
   document.addEventListener("pointermove", function (e) {
@@ -142,41 +158,63 @@
   document.addEventListener("pointerup", function (e) { endDrag(e, true); });
   document.addEventListener("pointercancel", function (e) { endDrag(e, false); });
   window.addEventListener("resize", function () { placeLens(false); });
-  function syncSegs(id) {
-    var segs = document.querySelectorAll("[data-tab-seg]");
+  /* Los paneles/segs se acotan a la vista SPA activa: con vistas cacheadas,
+     tocar los de todo el documento esconde los paneles de otros modulos
+     (al volver a ese modulo nadie los re-muestra: queda en blanco). */
+  function activeRoot() { return (window.ERP && ERP.activeViewEl) || document; }
+  function syncSegs(id) { syncSegsIn(activeRoot(), id); }
+  function syncSegsIn(root, id) {
+    var segs = root.querySelectorAll("[data-tab-seg]");
     for (var i = 0; i < segs.length; i++) segs[i].classList.toggle("active", segs[i].dataset.tabSeg === id);
   }
-  function setActiveTab(id) {
+  function setActiveTab(id) { setActiveTabFor(barEl(), id); }
+  function setActiveTabFor(bar, id) {
+    var state = stateFor(bar);
     state.active = id;
-    var panels = document.querySelectorAll("[data-tab-panel]");
+    var root = rootFor(bar);
+    var panels = root.querySelectorAll("[data-tab-panel]");
     for (var i = 0; i < panels.length; i++) panels[i].classList.toggle("hidden", panels[i].dataset.tabPanel !== id);
-    syncSegs(id);
-    render();
-    if (tabsCfg && tabsCfg.onTab) tabsCfg.onTab(id);
-    if (tabsCfg && tabsCfg.onSetTab) tabsCfg.onSetTab(id);
+    syncSegsIn(root, id);
+    renderBar(bar || barEl());
+    if (state.cfg && state.cfg.onTab) state.cfg.onTab(id);
+    if (state.cfg && state.cfg.onSetTab) state.cfg.onSetTab(id);
   }
   window.ERP = window.ERP || {};
   window.ERP.setModuleTabs = function (items, activeId, onSelect) {
+    var bar = barEl();
+    var state = stateFor(bar);
     state.items = items || [];
     state.active = activeId || (state.items[0] && state.items[0].id) || null;
     if (onSelect !== undefined) state.onSelect = onSelect;
-    render();
+    renderBar(bar);
   };
-  window.ERP.setActiveModuleTab = function (id) { state.active = id; syncSegs(id); render(); };
+  window.ERP.setActiveModuleTab = function (id) {
+    var bar = barEl();
+    stateFor(bar).active = id;
+    syncSegs(id);
+    renderBar(bar);
+  };
   window.ERP.setActiveTab = setActiveTab;
-  window.ERP.getActiveTab = function () { return state.active; };
-  window.ERP.getModuleTabs = function () { return state.items; };
+  window.ERP.getActiveTab = function () { return stateFor(barEl()).active; };
+  window.ERP.getModuleTabs = function () { return stateFor(barEl()).items; };
   window.ERP.initModuleTabs = function (cfg) {
-    tabsCfg = cfg || {};
+    var bar = barEl();
+    var st = stateFor(bar);
+    st.cfg = cfg || {};
     /* Enlaza solo los seg. aun no enlazados: en el SPA cada modulo entrante
-       trae los suyos (los de las vistas cacheadas ya quedaron enlazados). */
+       trae los suyos (los de las vistas cacheadas ya quedaron enlazados). El
+       click resuelve la barra de SU vista, no la activa global. */
     document.querySelectorAll("[data-tab-seg]").forEach(function (b) {
       if (b.dataset.erpSegBound) return;
       b.dataset.erpSegBound = "1";
-      b.addEventListener("click", function () { setActiveTab(b.dataset.tabSeg); });
+      b.addEventListener("click", function () {
+        var root = b.closest ? b.closest("[data-spa-view]") : null;
+        var sbar = (root && root.querySelector('[id="moduleTabbar"]')) || barEl();
+        setActiveTabFor(sbar, b.dataset.tabSeg);
+      });
     });
-    var first = (tabsCfg.tabs && tabsCfg.tabs[0]) || null;
-    window.ERP.setModuleTabs(tabsCfg.tabs || [], first ? first.id : null, function (tab) {
+    var first = (st.cfg.tabs && st.cfg.tabs[0]) || null;
+    window.ERP.setModuleTabs(st.cfg.tabs || [], first ? first.id : null, function (tab) {
       if (tab.go) tab.go(); else setActiveTab(tab.id);
     });
     if (first) setActiveTab(first.id);
