@@ -6,22 +6,14 @@
 <meta name="theme-color" content="#0f766e">
 <title>Gastos — ERP</title>
 <link rel="icon" href="/erp/modules/gastos/icon-512.png" type="image/png">
-<link rel="stylesheet" href="/erp/modules/gastos/style.css?v=18">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=10">
+<link rel="stylesheet" href="/erp/modules/gastos/style.css?v=23">
 </head>
 <body>
-<div id="loadingBar" class="loading-bar hidden"><span></span></div>
-<div id="pageLoader" class="page-loader hidden"><div class="spinner" aria-hidden="true"></div><span>Cargando…</span></div>
 <div id="mainView">
-  <header class="topbar">
-    <a id="btnHome" class="home-btn" href="/erp/" title="Volver al inicio del ERP" aria-label="Volver al inicio">
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="2.2" fill="currentColor" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="2.2" fill="currentColor"/></svg>
-      <span>Inicio</span>
-    </a>
-    <span class="mod-title-text" id="modTitle">Gastos</span>
-    <span class="spacer"></span>
-    <button id="btnRefresh" class="icon-btn" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.4 2.6L21 8"/><path d="M21 3v5h-5"/></svg></button>
-    <a id="btnAvatar" class="avatar" href="/?view=cuenta" title="Mi cuenta" aria-label="Mi cuenta" style="display:flex;align-items:center;justify-content:center;text-decoration:none">?</a>
-  </header>
+  <header class="topbar" data-erp-topbar data-title="Gastos"></header>
 
   <main class="wrap">
     <section id="view-gastos">
@@ -30,17 +22,17 @@
         <button type="button" data-tab-seg="reportes">Reportes</button>
       </div>
       <div id="gtab-gastos" data-tab-panel="gastos">
-        <div class="section-head only-desktop" style="margin-bottom:10px"><span class="spacer"></span>
+        <div class="section-head only-desktop gas-load-hide hidden" style="margin-bottom:10px"><span class="spacer"></span>
           <button type="button" id="btnNewExpense" class="btn-primary btn-sm">＋ Nuevo gasto</button></div>
         <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-summary"></div><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
-        <div class="summary" id="summaryCards"></div>
-        <div class="search-row">
+        <div class="summary gas-load-hide hidden" id="summaryCards"></div>
+        <div class="search-row gas-load-hide hidden">
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="searchInput" type="search" placeholder="Buscar descripción, lugar…" autocomplete="off">
           </div>
           <button id="btnSelectMode" class="btn-ghost">Seleccionar</button>
         </div>
-        <div class="chips" id="filterChips">
+        <div class="chips gas-load-hide hidden" id="filterChips">
           <button data-filter="unassigned" class="chip active">Por reportar</button>
           <button data-filter="all" class="chip">Todos</button>
           <button data-filter="month" class="chip">Este mes</button>
@@ -50,14 +42,14 @@
           <button id="btnCreateFromSelection" class="btn-primary btn-sm">Crear reporte</button>
           <button id="btnCancelSelect" class="btn-ghost btn-sm">Cancelar</button>
         </div>
-        <div id="expenseList"></div>
+        <div id="expenseList" class="gas-load-hide hidden"></div>
         <div id="expenseEmpty" class="empty hidden"></div>
       </div>
       <div id="gtab-reportes" class="hidden" data-tab-panel="reportes">
-        <div class="section-head"><h2>Reportes de reembolso</h2><span class="spacer"></span>
+        <div class="section-head gas-load-hide hidden"><h2>Reportes de reembolso</h2><span class="spacer"></span>
           <button id="btnNewExpReport" class="btn-primary btn-sm">＋ Nuevo reporte</button></div>
-        <p class="hint">Reúne los gastos de un periodo, mándalo a la empresa y marca cuando te paguen.</p>
-        <div id="reportList"></div>
+        <p class="hint gas-load-hide hidden">Reúne los gastos de un periodo, mándalo a la empresa y marca cuando te paguen.</p>
+        <div id="reportList" class="gas-load-hide hidden"></div>
         <div id="reportEmpty" class="empty hidden"><p>Aún no tienes reportes.</p></div>
       </div>
     </section>
@@ -69,7 +61,7 @@
   </main>
 
   <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Gastos"></nav>
-  <button id="fab" class="fab" aria-label="Nuevo gasto">＋</button>
+  <button id="fab" class="fab hidden" aria-label="Nuevo gasto">＋</button>
 </div>
 
 <!-- ============ SHEET: GASTO ============ -->
@@ -78,6 +70,7 @@
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="expenseSheetTitle">Nuevo gasto</h3>
+    <div class="photo-actions"><button type="button" id="btnScanExpenseQR" class="btn-ghost btn-sm"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Escanear QR de la factura</button></div>
     <form id="expenseForm">
       <label>Fecha<input id="exDate" type="date" required></label>
       <label>Monto<input id="exAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="0.00"></label>
@@ -101,6 +94,28 @@
         <button type="submit" class="btn-primary" id="btnSaveExpense">Guardar gasto</button>
       </div>
     </form>
+  </div>
+</div>
+
+
+<!-- ============ SHEET: ESCANEAR QR (factura) ============ -->
+<div id="expScanSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Escanear QR de la factura</h3>
+    <div class="scan-frame">
+      <video id="expScanVideo" playsinline muted></video>
+      <div id="expScanPlaceholder" class="scan-placeholder">Sin cámara</div>
+      <div id="expScanReticle" class="scan-reticle hidden"></div>
+    </div>
+    <div class="scan-status"><span id="expScanDot" class="status-dot"></span><span id="expScanStatusText">En espera</span></div>
+    <p class="hint">Enfoca el QR del timbre e-CF: se llenan el monto total y el vendedor, y tú agregas la descripción.</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn-primary btn-sm" id="btnExpScanStart">Iniciar cámara</button>
+      <button type="button" class="btn-ghost btn-sm hidden" id="btnExpScanStop">Detener</button>
+      <button type="button" class="btn-ghost btn-sm" id="btnExpScanFlash">Flash</button>
+    </div>
   </div>
 </div>
 
@@ -215,39 +230,12 @@
   <div id="viewerBody" class="viewer-body"></div>
 </div>
 
-<button id="btnAIChatFloat" class="ai-fab" aria-label="Abrir asistente IA" title="Asistente IA"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
-<div id="aiChatSheet" class="sheet-backdrop hidden">
-  <div class="sheet chat-sheet" role="dialog" aria-modal="true">
-    <div class="sheet-grip"></div>
-    <div class="chat-topbar">
-      <div class="chat-topbar-title"><span class="chat-avatar lg"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg></span><div><div class="chat-title">Asistente IA</div><div class="chat-subtitle" id="aiStatusLine">En línea</div></div></div>
-      <div class="chat-top-actions">
-        <button type="button" class="chat-top-icon" id="btnChatHistory" title="Historial" aria-label="Ver historial"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></button>
-        <button type="button" class="chat-top-icon" id="btnNewChatTop" title="Nuevo chat" aria-label="Nuevo chat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg></button>
-        <button type="button" class="sheet-close chat-top-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-      </div>
-    </div>
-    <div id="chatHistoryPanel" class="chat-history-panel hidden">
-      <div class="chat-history-head"><span>Historial</span><button type="button" class="icon-btn" id="btnCloseHistory" aria-label="Cerrar historial"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-      <div id="chatHistoryList"></div>
-    </div>
-    <div id="chatMessages" class="chat-messages"></div>
-    <div id="chatSuggests" class="chips hidden" style="margin:10px 0 0">
-      <button type="button" class="chip" data-suggest="¿Cómo va el negocio hoy? Dame un resumen">Resumen de hoy</button>
-      <button type="button" class="chip" data-suggest="¿Cuánto dinero tengo por reportar en gastos?">Gastos por reportar</button>
-      <button type="button" class="chip" data-suggest="¿Quiénes son mis empleados activos y cuánto ganan?">Empleados activos</button>
-    </div>
-    <form id="chatForm" class="chat-form">
-      <button type="button" id="btnSuggests" class="icon-btn" title="Sugerencias" aria-expanded="false" aria-label="Mostrar sugerencias"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></button>
-      <input id="chatInput" autocomplete="off" placeholder="Escribe tu mensaje…" aria-label="Mensaje para la IA">
-      <button type="submit" class="btn-primary chat-send" id="btnChatSend" aria-label="Enviar">➤</button>
-    </form>
-  </div>
-</div>
 <div id="printArea"></div>
-<div id="dialogRoot"></div>
-<div id="toast" class="toast hidden"></div>
 
-<script src="/erp/modules/gastos/script.js?v=21"></script>
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=7"></script>
+<script src="/erp/app/kit.js?v=16"></script>
+<script src="/erp/app/spa.js?v=15"></script>
+<script src="/erp/modules/gastos/script.js?v=32"></script>
 </body>
 </html>

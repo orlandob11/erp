@@ -88,9 +88,11 @@ configuración de cada ERP-empresa:
   de usuarios se aplica al crear usuarios.
 - **Suscripciones** (`subscriptions`): una empresa nueva nace en
   **prueba** (14 días en Pro por defecto). Estados: `trial`, `active`,
-  `past_due`, `canceled`, `expired`. Si la prueba o el periodo vence,
-  o la suscripción se cancela, los usuarios de esa empresa no pueden
-  entrar (el súper-admin nunca se bloquea). La empresa migrada
+  `past_due`, `canceled`, `expired`. **Fail-closed**: sin suscripción no
+  hay acceso (el súper-admin nunca se bloquea). Al vencer la prueba o el
+  periodo hay **7 días de solo lectura** (se puede entrar y consultar,
+  pero toda mutación responde 403); después, y si se cancela, el acceso
+  se bloquea. La empresa migrada
   (ADVIBOARD) quedó con plan Empresa activo sin vencimiento.
 - **Estadísticas**: MRR, empresas/usuarios, suscripciones por estado
   y plan, y embudo de la landing — visitas (`GET /`), clics en
@@ -213,6 +215,11 @@ usuario que ejecutó la acción.
   HTTPS, pon `COOKIE_SECURE=1` en el entorno del servicio.
 - Los usuarios de una empresa comparten los datos de su empresa; las
   empresas no se ven entre sí.
-- Respaldo completo: copia `erp.db` (central) + `tenants/` (una BD por
+- Respaldo cifrado automatizable: `ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py`
+  (copia consistente de la central + todos los tenants + uploads, manifiesto con
+  sha256, AES-256 y rotación; ver el docstring del script para restaurar).
+- Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
+  actives: la cookie no viajaría por HTTP).
+- Respaldo completo manual: copia `erp.db` (central) + `tenants/` (una BD por
   empresa) + `uploads/` (logos por empresa) + `modules/*/uploads/`
   (archivos por empresa dentro de cada módulo).

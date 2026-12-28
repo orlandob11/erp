@@ -49,7 +49,7 @@ function subEnd(sub) {
   return "sin vencimiento";
 }
 
-let me = null, plans = [], companies = [], subscriptions = [], stats = null;
+let me = null, plans = [], companies = [], subscriptions = [], stats = null, auditEvents = [];
 
 function fillPlanSelect(sel, includeEmpty) {
   const cur = sel.value;
@@ -203,19 +203,30 @@ function renderEvents() {
       '</div><div class="row-meta">' + esc(e.created_at || "") + (e.ip ? " · " + esc(e.ip) : "") + (e.company_id ? " · empresa " + esc(e.company_id) : "") + "</div></div></div>";
   }).join("") : '<p class="hint">Sin eventos todavía. Entra a la landing (/) para registrar la primera visita.</p>';
 }
+function renderAudit() {
+  const box = $("#auditList");
+  if (!box) return;
+  box.innerHTML = auditEvents.length ? auditEvents.map(function (e) {
+    return '<div class="row-item"><div class="row-main"><div class="row-name" style="font-size:14px">' + esc(e.action) +
+      '</div><div class="row-meta">' + esc(e.actor || "—") + " · " + esc(e.company_name || e.company_id || "plataforma") +
+      (e.resource ? " · " + esc(e.resource) : "") + " · " + esc((e.created_at || "").replace("T", " ").slice(0, 16)) + "</div></div></div>";
+  }).join("") : '<p class="hint">Sin eventos de auditoría todavía.</p>';
+}
 async function loadAll() {
   const r = await Promise.all([
     api("/api/super/stats"),
     api("/api/super/plans"),
     api("/api/companies"),
     api("/api/super/subscriptions"),
+    api("/api/super/audit?limit=30"),
   ]);
-  stats = r[0]; plans = r[1].plans || []; companies = r[2].companies || []; subscriptions = r[3].subscriptions || [];
+  stats = r[0]; plans = r[1].plans || []; companies = r[2].companies || []; subscriptions = r[3].subscriptions || []; auditEvents = r[4].events || [];
   renderKPIs();
   renderCompanies();
   renderPlans();
   renderSubscriptions();
   renderEvents();
+  renderAudit();
   fillPlanSelect($("#ncPlan"), false);
   fillPlanSelect($("#subPlan"), false);
 }

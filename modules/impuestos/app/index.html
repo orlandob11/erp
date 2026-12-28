@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Impuestos — ERP</title>
+<link rel="icon" href="/erp/modules/impuestos/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=9">
+<link rel="stylesheet" href="/erp/modules/impuestos/style.css?v=20">
+</head>
+<body>
+
+<!-- Vista movil de escaneo remoto (emparejamiento por QR) -->
+<main id="scanMobileView" class="wrap hidden">
+  <h2>Escanear comprobantes</h2>
+  <p class="hint">Enfoca el QR del timbre e-CF. Cada factura se envía a la pantalla principal.</p>
+  <div id="scanMobileStatus" class="hint">Verificando la sesión…</div>
+  <div id="scanMobileDead" class="empty hidden">
+    <p><b>Sesión desconectada</b></p>
+    <p class="hint">El emparejamiento expiró o la pantalla principal lo cerró. Vuelve a emparejar desde el reporte.</p>
+    <button type="button" class="btn-primary btn-sm" id="btnMobileRetry">Reintentar</button>
+  </div>
+  <div class="scan-frame" id="scanMobileFrame">
+    <video id="scanMobileVideo" playsinline muted></video>
+    <div id="scanMobilePlaceholder" class="scan-placeholder">Sin cámara</div>
+  </div>
+  <div class="sheet-actions" style="margin-top:12px">
+    <button type="button" class="btn-primary btn-sm" id="btnMobileStart">Iniciar cámara</button>
+    <button type="button" class="btn-ghost btn-sm hidden" id="btnMobileStop">Detener</button>
+    <button type="button" class="btn-ghost btn-sm" id="btnMobileFlash">Flash</button>
+  </div>
+  <div id="scanMobileLog" class="scan-log"></div>
+</main>
+
+<div id="mainView">
+<header class="topbar" data-erp-topbar data-title="Impuestos"></header>
+
+<main class="wrap">
+  <div class="seg" role="tablist">
+    <button type="button" data-tab-seg="inicio">Impuestos</button>
+    <button type="button" data-tab-seg="606">606 Compras</button>
+  </div>
+
+  <!-- ===== Inicio del modulo: hub de submódulos ===== -->
+  <section data-tab-panel="inicio" id="hubView">
+    <div class="section-head"><h2>Impuestos</h2></div>
+    <p class="hint">Elige una declaración para trabajar. Los nuevos submódulos aparecerán aquí.</p>
+    <div class="hub-grid">
+      <button type="button" class="sub-card" id="btnOpen606">
+        <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg></span>
+        <span class="sub-main"><span class="sub-title">606 · Compras</span><span class="item-meta" id="hub606Sub">Compras DGII · toca para abrir</span></span>
+        <svg class="ico sub-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <button type="button" class="sub-card disabled" id="btnSoon607" aria-disabled="true">
+        <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span>
+        <span class="sub-main"><span class="sub-title">607 · Ventas</span><span class="item-meta">Ingresos y ventas</span></span>
+        <span class="badge badge-draft">Próximamente</span>
+      </button>
+      <button type="button" class="sub-card disabled" id="btnSoon608" aria-disabled="true">
+        <span class="sub-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="M12 2 3 7h18z"/></svg></span>
+        <span class="sub-main"><span class="sub-title">608 · Retenciones</span><span class="item-meta">Retenciones en la fuente</span></span>
+        <span class="badge badge-draft">Próximamente</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ===== Pestaña 606: primero el listado de reportes ===== -->
+  <section data-tab-panel="606" class="hidden">
+   <div id="view606Reports">
+    <button type="button" id="btnBackImpuestosList" class="back-btn">‹ Volver a impuestos</button>
+    <div class="section-head">
+      <h2>Reportes 606</h2><span class="spacer"></span>
+      <button type="button" id="btnImportTxtList" class="btn-ghost btn-sm">Importar TXT</button>
+    </div>
+    <p class="hint">Un reporte por periodo (AAAAMM). Toca un reporte para ver sus facturas.</p>
+    <div id="moduleSkeleton" aria-hidden="true"><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div>
+    <div id="reportList"></div>
+    <div id="reportEmpty" class="empty hidden"></div>
+   </div>
+
+   <div id="view606Detail" class="hidden">
+    <button type="button" id="btnBackReports" class="back-btn">‹ Volver a reportes</button>
+
+    <div class="section-head">
+      <h2 id="currentReportTitle">606</h2>
+    </div>
+    <div class="detail-actions">
+      <div class="export-wrap"><button type="button" class="btn-primary" data-action="export-menu" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg> Exportar ▾</button>
+      <div class="export-menu align-left hidden" id="exportMenu" role="menu">
+        <button type="button" class="export-item" data-export="txt" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span><span class="ei-main"><span class="ei-title">Formato TXT (DGII)</span><span class="ei-sub">Archivo oficial para la DGII</span></span></button>
+        <button type="button" class="export-item" data-export="csv" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg></span><span class="ei-main"><span class="ei-title">CSV</span><span class="ei-sub">Descargar para Excel</span></span></button>
+        <button type="button" class="export-item" data-export="xlsx" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg></span><span class="ei-main"><span class="ei-title">Excel</span><span class="ei-sub">Planilla .xlsx con hoja 606</span></span></button>
+      </div></div>
+      <div class="export-wrap"><button type="button" class="btn-ghost" data-action="actions-menu" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l2.2 2.2M7.1 16.9l2.2 2.2"/></svg> Acciones ▾</button>
+      <div class="export-menu hidden" id="actionsMenu" role="menu">
+        <button type="button" class="export-item" data-report-action="manual" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg></span><span class="ei-main"><span class="ei-title">Nueva factura manual</span><span class="ei-sub">Escribir los datos a mano</span></span></button>
+        <button type="button" class="export-item" data-report-action="scan" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span><span class="ei-main"><span class="ei-title">Escanear QR</span><span class="ei-sub">Cámara local o móvil emparejado</span></span></button>
+        <button type="button" class="export-item" data-report-action="import" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg></span><span class="ei-main"><span class="ei-title">Importar</span><span class="ei-sub">TXT 606 oficial o CSV</span></span></button>
+        <button type="button" class="export-item" data-report-action="share" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="ei-main"><span class="ei-title">Compartir en vivo</span><span class="ei-sub">Editar el reporte entre varios</span></span></button>
+        <button type="button" class="export-item" data-report-action="rename" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg></span><span class="ei-main"><span class="ei-title">Renombrar / cambiar periodo</span><span class="ei-sub">Nombre y periodo del reporte</span></span></button>
+        <button type="button" class="export-item" data-report-action="settings" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l2.2 2.2M7.1 16.9l2.2 2.2"/></svg></span><span class="ei-main"><span class="ei-title">Ajustes 606</span><span class="ei-sub">RNC, prefijos, retención y respaldo</span></span></button>
+        <button type="button" class="export-item danger" data-report-action="clear" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></span><span class="ei-main"><span class="ei-title">Vaciar facturas</span><span class="ei-sub">Borra todas las facturas del reporte (con deshacer)</span></span></button>
+        <button type="button" class="export-item danger" data-report-action="delete" role="menuitem"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span><span class="ei-main"><span class="ei-title">Eliminar reporte</span><span class="ei-sub">Borra el reporte y sus facturas</span></span></button>
+      </div></div>
+    </div>
+    <div id="sharePresence" class="share-presence hidden"></div>
+    <div id="offlineBar" class="offline-bar hidden"></div>
+
+    <div class="summary" id="summaryCards"></div>
+
+    <div class="search-row">
+      <div class="search-box"><span aria-hidden="true">⌕</span>
+        <input id="searchInput" type="search" placeholder="Buscar e-NCF, RNC…" autocomplete="off">
+      </div>
+      <button type="button" id="btnGlobalSearch" class="btn-ghost">Buscar</button>
+      <button type="button" id="btnReorderMode" class="btn-ghost" aria-pressed="false" title="Reordenar filas arrastrando el agarre"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg><span data-label>Mover</span></button>
+    </div>
+
+    <div id="selectBar" class="select-bar hidden">
+      <span id="selectInfo">0 seleccionados</span>
+      <span class="spacer"></span>
+      <button type="button" id="btnBulkExtras" class="btn-ghost btn-sm">Datos 606</button>
+      <button type="button" id="btnBulkExport" class="btn-ghost btn-sm">Exportar</button>
+      <button type="button" id="btnBulkDelete" class="btn-mini danger">Eliminar</button>
+      <button type="button" id="btnCancelSelect" class="btn-ghost btn-sm">Cancelar</button>
+    </div>
+
+    <div id="selectionTotals" class="selection-totals hidden"></div>
+    <div class="table-wrap" id="tableWrap">
+      <table class="tbl inv-table" id="invTable">
+        <thead>
+          <tr>
+            <th class="c"><input type="checkbox" id="selectAll" title="Seleccionar todo"><span id="gripHead" class="grip-head hidden" aria-hidden="true">⠿</span></th>
+            <th class="c">#</th>
+            <th>RNC Emisor</th>
+            <th>e-NCF</th>
+            <th>Fecha Emisión</th>
+            <th class="r">Monto Total</th>
+            <th class="r">ITBIS</th>
+            <th class="r">Subtotal</th>
+            <th class="c">Exento</th>
+            <th class="c">Retención</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="invTableBody"></tbody>
+      </table>
+    </div>
+    <div id="recordEmpty" class="empty hidden"></div>
+    <p class="hint">Botón Mover: la columna de selección se convierte en agarres ⠿ para reordenar · Doble toque para editar rápido · Shift+clic para seleccionar un rango.</p>
+    <datalist id="rncEmisorList"></datalist>
+   </div>
+  </section>
+</main>
+</div>
+
+<nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones del módulo"></nav>
+<button type="button" id="btnAddRecordFab" class="fab hidden" aria-label="Crear" title="Crear">＋</button>
+
+<!-- ===== Sheet: menu del boton + dentro de un reporte ===== -->
+<div class="sheet-backdrop hidden" id="addInvoiceMenuSheet">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Agregar factura</h3>
+    <div class="menu-list">
+      <button type="button" class="menu-item" data-add-action="manual"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg></span><span><span class="ei-title">Manual</span><span class="ei-sub">Escribir los datos de la factura</span></span></button>
+      <button type="button" class="menu-item" data-add-action="scan"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span><span><span class="ei-title">Escanear QR</span><span class="ei-sub">Timbre e-CF con la cámara o el móvil</span></span></button>
+      <button type="button" class="menu-item" data-add-action="import"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg></span><span><span class="ei-title">Importar</span><span class="ei-sub">Archivo TXT 606 oficial o CSV</span></span></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sheet: factura (nueva/editar) ===== -->
+<div class="sheet-backdrop hidden" id="recordFormSheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="recordFormTitle">Nueva factura</h3>
+    <form id="recordForm">
+      <input type="hidden" id="rf-source_url" value="">
+      <input type="hidden" id="rf-rnc_comprador" value="">
+      <div class="row-2">
+        <label>e-NCF<input id="rf-encf" placeholder="B0100000001 / E310000000001" autocomplete="off"><span class="field-error hidden" id="rf-err-encf"></span></label>
+        <label>RNC o cédula emis<input id="rf-rnc_emisor" list="rncEmisorList" inputmode="numeric" placeholder="solo números" autocomplete="off"><span class="field-error hidden" id="rf-err-rnc_emisor"></span></label>
+      </div>
+      <div class="row-2">
+        <label>Fecha de emisión<input id="rf-fecha" placeholder="DD/MM/AAAA (o solo el día)" autocomplete="off"><span class="field-error hidden" id="rf-err-fecha"></span></label>
+        <label>Monto total (RD$)<input id="rf-monto_total" type="number" step="0.01" min="0" inputmode="decimal"><span class="field-error hidden" id="rf-err-monto_total"></span></label>
+      </div>
+      <div class="row-2">
+        <label>ITBIS (RD$)<input id="rf-itbis" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>Subtotal (base)<input id="rf-subtotal" type="number" step="0.01" readonly tabindex="-1"><span class="hint">Total − ITBIS − ISC − otros − propina</span></label>
+      </div>
+      <label class="check-row"><input type="checkbox" id="rf-exento"><span>Exento<small>El ITBIS se pone en 0</small></span></label>
+      <label class="check-row"><input type="checkbox" id="rf-aplicar_retencion"><span>Aplicar retención de ITBIS<small>Calcula el ITBIS retenido con el % de Ajustes</small></span></label>
+      <div id="rf-balance" class="balance-ok"></div>
+      <h4 class="form-subhead">Datos 606</h4>
+      <div class="row-2">
+        <label>Tipo de bien/servicio<select id="rf-tipo_bien"></select></label>
+        <label>Forma de pago<select id="rf-forma_pago"></select></label>
+      </div>
+      <div class="row-2">
+        <label>Tipo de ID<select id="rf-tipo_id"></select></label>
+        <label>NCF modificado<input id="rf-ncf_modificado" autocomplete="off"></label>
+      </div>
+      <div class="row-2">
+        <label>Monto en servicios<input id="rf-monto_servicios" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>Monto en bienes<input id="rf-monto_bienes" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      </div>
+      <div class="row-2">
+        <label>ISC<input id="rf-isc" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>Otros impuestos<input id="rf-otros_impuestos" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      </div>
+      <div class="row-2">
+        <label>Propina legal<input id="rf-propina_legal" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>Código de seguridad<input id="rf-codigo_seguridad" autocomplete="off"></label>
+      </div>
+      <div class="row-2">
+        <label>ITBIS retenido<input id="rf-itbis_retenido" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>ITBIS proporcionalidad<input id="rf-itbis_proporcional" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      </div>
+      <div class="row-2">
+        <label>ITBIS al costo<input id="rf-itbis_costo" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>ITBIS percibido<input id="rf-itbis_percibido" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      </div>
+      <div class="row-2">
+        <label>Tipo retención ISR<select id="rf-tipo_retencion_isr"></select></label>
+        <label>Monto retención renta<input id="rf-monto_retencion_renta" type="number" step="0.01" min="0" inputmode="decimal"><span class="field-error hidden" id="rf-err-monto_retencion_renta"></span></label>
+      </div>
+      <div class="row-2">
+        <label>ISR percibido<input id="rf-isr_percibido" type="number" step="0.01" min="0" inputmode="decimal"></label>
+        <label>Fecha de firma<input id="rf-fecha_firma" placeholder="DD/MM/AAAA" autocomplete="off"></label>
+      </div>
+      <p class="form-err hidden" id="rf-formErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" data-sheet-close>Cancelar</button>
+        <button type="submit" class="btn-primary" id="btnSaveRecord">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===== Sheet: detalle de factura ===== -->
+<div class="sheet-backdrop hidden" id="recordDetailSheet">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Detalle del comprobante</h3>
+    <div id="recordDetailBody"></div>
+    <div class="sheet-actions" style="margin-top:14px">
+      <button type="button" class="btn-ghost btn-sm" id="btnDetailExtras">Datos 606</button>
+      <button type="button" class="btn-ghost btn-sm" id="btnDetailEdit">Editar</button>
+      <button type="button" class="btn-ghost btn-sm" id="btnDetailQuick">Edición rápida</button>
+      <button type="button" class="btn-mini danger" id="btnDetailDelete">Eliminar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sheet: Datos 606 (extras, individual/masivo) ===== -->
+<div class="sheet-backdrop hidden" id="extrasSheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="extrasTitle">Datos 606</h3>
+    <div id="extrasBalance" class="balance-ok"></div>
+    <form id="extrasForm">
+      <label class="check-row"><input type="checkbox" id="ef-aplicarRetencion"><span>Aplicar retención de ITBIS<small>ITBIS retenido = ITBIS × % de Ajustes</small></span></label>
+      <div id="extrasFields"></div>
+      <p class="form-err hidden" id="extrasErr"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" data-sheet-close>Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===== Sheet: escanear ===== -->
+<div class="sheet-backdrop hidden" id="scanSheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Escanear QR del timbre</h3>
+    <div id="scanOptions" class="scan-options">
+      <div class="menu-list">
+        <button type="button" class="menu-item" id="btnScanLocalOpt"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span><span><span class="ei-title">Cámara de este dispositivo</span><span class="ei-sub">Enfoca el QR del timbre con la cámara</span></span></button>
+        <button type="button" class="menu-item" id="btnScanMobileOpt"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></span><span><span class="ei-title">Escanear con el móvil</span><span class="ei-sub">Empareja otro teléfono escaneando un QR</span></span></button>
+        <button type="button" class="menu-item" id="btnScanPasteOpt"><span class="ei-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span><span><span class="ei-title">Pegar URL DGII</span><span class="ei-sub">Rellena o consulta el timbre desde el enlace</span></span></button>
+      </div>
+    </div>
+    <button type="button" class="btn-ghost btn-sm hidden" id="btnScanBack">‹ Opciones</button>
+    <div class="scan-frame hidden" id="scanFrame">
+      <video id="scanVideo" playsinline muted></video>
+      <div id="scanPlaceholder" class="scan-placeholder">Sin cámara</div>
+      <div id="scanReticle" class="scan-reticle hidden"></div>
+    </div>
+    <div class="scan-status hidden" id="scanStatusRow"><span id="scanDot" class="status-dot"></span><span id="scanStatusText">En espera</span></div>
+    <div class="sheet-actions hidden" id="scanCamActions">
+      <button type="button" class="btn-primary btn-sm" id="btnScanStart">Iniciar cámara</button>
+      <button type="button" class="btn-ghost btn-sm hidden" id="btnScanStop">Detener</button>
+      <button type="button" class="btn-ghost btn-sm" id="btnFlash">Flash</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn-ghost btn-sm" id="btnPairMobile">Usar el móvil</button>
+    </div>
+    <div id="pairBox" class="hidden">
+      <p class="hint">Abre este enlace en el móvil (misma cuenta ERP) y enfoca el QR:</p>
+      <div id="pairQr" class="pair-qr"></div>
+      <div class="row-copy"><input id="pairUrl" readonly><button type="button" class="btn-ghost btn-sm" id="btnCopyPair">Copiar</button></div>
+      <button type="button" class="btn-ghost btn-sm" id="btnPairClose">Cerrar emparejamiento</button>
+    </div>
+    <div id="scanPasteBox" class="hidden">
+      <h4>Pegar URL de consulta DGII</h4>
+      <label>URL del timbre<textarea id="scanPasteUrl" rows="2" placeholder="https://ecf.dgii.gov.do/ecf/ConsultaTimbre?…"></textarea></label>
+      <div class="sheet-actions">
+        <button type="button" class="btn-primary btn-sm" id="btnPasteFill">Rellenar formulario</button>
+        <button type="button" class="btn-ghost btn-sm" id="btnDgiiLookup">Consultar en la DGII</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sheet: importar ===== -->
+<div class="sheet-backdrop hidden" id="importSheet">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Importar facturas</h3>
+    <div class="seg" style="margin-bottom:12px">
+      <button type="button" id="impTabCsv" class="active">CSV</button>
+      <button type="button" id="impTabTxt">TXT 606 oficial</button>
+    </div>
+    <div id="impTxtPanel" class="hidden">
+      <label>Archivo TXT 606<input type="file" id="impTxtFile" accept=".txt,text/plain" class="mf-input"></label>
+      <p class="hint">Debe ser el TXT oficial (cabecera <code>606|RNC|AAAAMM</code>). Si el RNC no coincide con tu empresa te pedirá confirmación; si el periodo ya existe, las duplicadas se omitirán.</p>
+      <div id="impTxtStatus" class="hint" style="margin-top:8px"></div>
+    </div>
+    <div id="impCsvPanel">
+      <label>Archivo CSV<input type="file" id="impCsvFile" accept=".csv,text/csv,text/plain" class="mf-input"></label>
+      <div class="hint" style="margin-top:6px">o pega el contenido CSV aquí:</div>
+      <textarea id="impCsvPaste" class="mf-input" rows="4" placeholder="Pega aquí el contenido CSV..." style="margin-top:6px;font-family:monospace;font-size:12px;resize:vertical"></textarea>
+      <div class="sheet-actions" style="margin-top:6px"><button type="button" class="btn-ghost btn-sm" id="impPasteBtn">Procesar texto pegado</button></div>
+      <div id="impCsvStatus" class="hint" style="margin-top:6px"></div>
+      <div id="impMapWrap" class="hidden">
+        <label class="check-row"><input type="checkbox" id="impHasHeader" checked><span>La primera fila es el encabezado</span></label>
+        <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;margin:10px 0 6px">Asignación de columnas</div>
+        <div id="impMapGrid"></div>
+        <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px">Vista previa (primeras 5 filas)</div>
+        <div id="impPreview" style="overflow-x:auto;margin-bottom:12px"></div>
+        <div class="sheet-actions">
+          <button type="button" class="btn-ghost" data-sheet-close>Cancelar</button>
+          <button type="button" class="btn-primary" id="impDoImport" disabled>Importar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sheet: ajustes 606 ===== -->
+<div class="sheet-backdrop hidden" id="settingsSheet">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Configuración 606</h3>
+    <form id="settingsForm">
+      <label>RNC de mi empresa<input id="set-tax_id" inputmode="numeric" placeholder="solo números, sin guiones"><span class="field-error hidden" id="set-err-tax_id"></span></label>
+      <label class="check-row"><input type="checkbox" id="set-allow_past"><span>Permitir fechas de periodos anteriores<small>Si está apagado, una factura de otro periodo (anterior) no se guarda en el reporte</small></span></label>
+      <label>Prefijos de NCF permitidos<input id="set-prefixes" placeholder="E31,B01,E34,E41,E43"><span class="hint">Vacío = todos permitidos</span></label>
+      <label>% de retención de ITBIS<input id="set-ret_pct" type="number" step="0.01" min="0" max="100" inputmode="decimal"></label>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" data-sheet-close>Cancelar</button>
+        <button type="submit" class="btn-primary">Guardar</button>
+      </div>
+    </form>
+    <h4>Respaldo completo</h4>
+    <div class="sheet-actions">
+      <button type="button" class="btn-ghost btn-sm" id="btnBackupExport">Exportar respaldo</button>
+      <label class="btn-ghost btn-sm" style="cursor:pointer">Importar respaldo<input type="file" id="backupFile" accept=".json,application/json" class="hidden"></label>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sheet: buscar en todo el 606 ===== -->
+<div class="sheet-backdrop hidden" id="searchSheet">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Buscar factura</h3>
+    <div class="search-box"><span aria-hidden="true">⌕</span><input id="globalSearchInput" type="search" placeholder="e-NCF o RNC…" autocomplete="off"></div>
+    <div id="globalSearchResults" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<!-- ===== Sheet: menu exportar ===== -->
+<div class="sheet-backdrop hidden" id="exportSheet">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="exportTitle">Exportar 606</h3>
+    <div class="menu-list">
+      <button type="button" class="menu-item" data-export="txt"><span>Formato TXT (DGII)</span><small>.txt</small></button>
+      <button type="button" class="menu-item" data-export="csv"><span>CSV</span><small>.csv</small></button>
+      <button type="button" class="menu-item" data-export="xlsx"><span>Excel</span><small>.xlsx</small></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sheet: acciones de reporte ===== -->
+<div class="sheet-backdrop hidden" id="reportActionsSheet">
+  <div class="sheet sheet-sm" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="reportActionsTitle">Reporte</h3>
+    <div class="menu-list">
+      <button type="button" class="menu-item" data-rep-action="ver"><span>Ver facturas</span></button>
+      <button type="button" class="menu-item" data-rep-action="txt"><span>Exportar TXT</span></button>
+      <button type="button" class="menu-item" data-rep-action="csv"><span>Exportar CSV</span></button>
+      <button type="button" class="menu-item" data-rep-action="xlsx"><span>Exportar Excel</span></button>
+      <button type="button" class="menu-item" data-rep-action="rename"><span>Renombrar / cambiar periodo</span></button>
+      <button type="button" class="menu-item" data-rep-action="share"><span>Compartir en vivo</span></button>
+      <button type="button" class="menu-item danger" data-rep-action="delete"><span>Eliminar reporte</span></button>
+    </div>
+  </div>
+</div>
+
+<div id="calendarRoot"></div>
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=7"></script>
+<script src="/erp/app/kit.js?v=16"></script>
+<script src="/erp/app/spa.js?v=15"></script>
+<script src="/erp/modules/impuestos/script.js?v=34"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 services:
   app:
-    image: python:3.12-alpine
+    build: .
     container_name: erp-app
     ports:
       - "8088:80"

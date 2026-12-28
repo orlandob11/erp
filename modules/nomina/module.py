@@ -178,7 +178,17 @@ def pay_settings(conn, ctx):
         except (TypeError, ValueError):
             return d
     return {"dias_mes": fnum("dias_mes", 23.83) or 23.83, "horas_jornada": fnum("horas_jornada", 8) or 8,
-            "rec_extra": fnum("rec_extra", 35), "rec_100": fnum("rec_100", 100), "rec_noct": fnum("rec_noct", 54)}
+            "rec_extra": fnum("rec_extra", 35), "rec_100": fnum("rec_100", 100), "rec_noct": fnum("rec_noct", 54),
+            "vacation_policy": _vacation_policy(ctx, conn)}
+
+
+def _vacation_policy(ctx, conn):
+    """Politica de anticipos por empresa: 'strict' (defecto) o 'advance'."""
+    try:
+        v = ctx.setting(conn, "vacation_policy", "strict") if ctx else "strict"
+    except Exception:
+        v = "strict"
+    return v if v in ("strict", "advance") else "strict"
 
 
 def _period_end_iso(period):
@@ -570,6 +580,128 @@ def _assemble_pdf(pages_content, extra_objs):
     return bytes(pdf)
 
 
+def build_table_pdf(company_name, logo_dataurl, title, subtitle, columns, rows, total_row=None):
+    """PDF Carta vertical con logo para reportes tabulares (vacaciones).
+    columns: [(header, peso, 'l'|'r')]; rows: [[str, ...]] (como en la app original)."""
+    W_PT, H_PT = 612.0, 792.0
+    ML, MR, MT, MB = 36, 36, 40, 36
+    usable = W_PT - ML - MR
+    weights = [c[1] for c in columns]
+    tot_w = sum(weights) or 1
+    widths = [usable * w / tot_w for w in weights]
+    LH = 13.0
+
+    def text_op(x, y, font, size, txt):
+        return b"BT /%s %.1f Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (font, size, x, y, _pdf_txt(txt))
+
+    def right(x_right, y, font, size, txt):
+        return text_op(x_right - len(str(txt)) * size * 0.6, y, font, size, txt)
+
+    def trunc(txt, w):
+        txt = str(txt)
+        mx = max(4, int(w / 4.8))
+        return txt if len(txt) <= mx else txt[:max(1, mx - 3)] + "..."
+
+    img_obj = None
+    if logo_dataurl:
+        try:
+            import base64 as _b64
+            raw = _b64.b64decode(str(logo_dataurl).split(",", 1)[1])
+            w, h, ncomp = _jpeg_size(raw)
+            img_obj = (raw, w, h, ncomp)
+        except Exception:
+            img_obj = None
+
+    def capacity(first):
+        top = H_PT - MT
+        if first:
+            if img_obj:
+                top -= 92
+            top -= 58
+        return max(5, int((top - MB - 30) // LH))
+
+    rows = list(rows)
+    chunks, idx, first = [], 0, True
+    while True:
+        cap = capacity(first)
+        chunk = rows[idx:idx + cap]
+        chunks.append(chunk)
+        idx += len(chunk)
+        first = False
+        if idx >= len(rows):
+            break
+    if not chunks:
+        chunks = [[]]
+
+    extra_objs, img_ref = [], ""
+    if img_obj:
+        img_no = 7 + 2 * len(chunks)
+        img_ref = " /XObject << /Im0 %d 0 R >>" % img_no
+        raw, w, h, ncomp = img_obj
+        cs = b"/DeviceRGB" if ncomp >= 3 else b"/DeviceGray"
+        extra_objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % (w, h, cs, len(raw)) + raw + b"\nendstream")
+
+    pages = []
+    for pi, chunk in enumerate(chunks):
+        c = b""
+        y = H_PT - MT
+        if pi == 0:
+            if img_obj:
+                raw, w, h, ncomp = img_obj
+                dw, dh = 152, 152 * h / w
+                if dh > 80:
+                    dh, dw = 80, 80 * w / h
+                y -= dh
+                c += b"q %.2f 0 0 %.2f %.2f %.2f cm /Im0 Do Q\n" % (dw, dh, ML, y)
+                y -= 8
+            y -= 15
+            c += b"BT /F2 13 Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (ML, y, _pdf_txt(company_name or ""))
+            y -= 14
+            c += b"BT /F2 11 Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (ML, y, _pdf_txt(title or ""))
+            y -= 13
+            c += b"BT /F1 9 Tf 1 0 0 1 %.1f %.1f Tm (%s) Tj ET\n" % (ML, y, _pdf_txt(subtitle or ""))
+            y -= 10
+        x = ML
+        for i, (hdr, _w, align) in enumerate(columns):
+            if align == "r":
+                c += right(x + widths[i], y, b"F2", 8, trunc(hdr, widths[i]))
+            else:
+                c += text_op(x, y, b"F2", 8, trunc(hdr, widths[i]))
+            x += widths[i]
+        y -= 4
+        c += b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y, ML + usable, y)
+        if not chunk:
+            y -= LH
+            c += text_op(ML, y, b"F1", 8.5, "(sin registros)")
+        for r in chunk:
+            y -= LH
+            x = ML
+            for i, (_hdr, _w, align) in enumerate(columns):
+                val = trunc(r[i] if i < len(r) else "", widths[i])
+                if align == "r":
+                    c += right(x + widths[i], y, b"F3", 8, val)
+                else:
+                    c += text_op(x, y, b"F1", 8, val)
+                x += widths[i]
+        if pi == len(chunks) - 1 and total_row:
+            y -= 6
+            c += b"%.1f %.1f m %.1f %.1f l S\n" % (ML, y, ML + usable, y)
+            y -= LH
+            x = ML
+            for i, (_hdr, _w, align) in enumerate(columns):
+                val = trunc(total_row[i] if i < len(total_row) else "", widths[i])
+                if align == "r":
+                    c += right(x + widths[i], y, b"F4", 8.5, val)
+                elif val:
+                    c += text_op(x, y, b"F2", 8.5, val)
+                x += widths[i]
+        y = MB - 4
+        c += b"BT /F1 7 Tf 1 0 0 1 %.1f %.1f Tm (Pag. %d de %d) Tj ET\n" % (ML, y, pi + 1, len(chunks))
+        pages.append((W_PT, H_PT, c, img_ref if pi == 0 else ""))
+    return _assemble_pdf(pages, extra_objs)
+
+
+
 def build_nomina_pdf(company_name, logo_dataurl, period_label, rows, rec_extra=35):
     """Reporte de nómina del periodo en Carta apaisada (792x612).
     rows: [(nombre, base, mExtra, m100, mNoct, mAus, desc, total)]"""
@@ -812,56 +944,144 @@ def vacation_workdays(inicio_iso, fin_iso, holidays):
     return round(total * 2) / 2
 
 
+def _anniversary(ing, offset=1):
+    """Fecha en que se cumplen `offset` anos de servicio desde el ingreso.
+
+    Criterio 29 de febrero: en anos no bisiestos el aniversario es el 28 de
+    febrero (mismo criterio en devengo, disponibilidad y anos cumplidos)."""
+    y = ing.year + int(offset)
+    try:
+        return _date(y, ing.month, ing.day)
+    except ValueError:
+        return _date(y, 2, 28)  # solo posible si ing es 29-feb y el ano destino no es bisiesto
+
+
 def service_years(fecha_ingreso_iso, ref=None):
     a = _date_of(fecha_ingreso_iso)
     if not a:
         return 0
     t = ref or _date.today()
-    y = t.year - a.year
-    if (t.month, t.day) < (a.month, a.day):
-        y -= 1
-    return max(0, y)
+    n = 0
+    while _anniversary(a, n + 1) <= t:
+        n += 1
+    return n
 
 
 def _round_half(x):
     return round(float(x or 0) * 2) / 2
 
 
-def vacation_assignments(emp, taken_rows, payout_rows, holidays):
-    """FIFO por año de servicio (14 dias/ano): devuelve balances por año."""
+def _fifo_allocate(emp, taken_rows, payout_rows, holidays, policy="strict"):
+    """Asignacion FIFO acumulativa de dias de vacaciones por año de servicio.
+
+    Parte de los saldos devengados (14/ano) y procesa TODOS los movimientos
+    (disfrutados y pagados) en orden cronologico ascendente (desempate por id):
+    cada movimiento descuenta primero del año mas antiguo con saldo y sigue
+    con los siguientes al agotarlo. Un ano solo es consumible desde su
+    aniversario (disponibilidad historica): los movimientos anteriores a ese
+    aniversario no tocan ese saldo. Ningun dia se asigna dos veces.
+
+    Politica 'strict' (defecto): lo que excede el saldo devengado en la fecha
+    del movimiento queda sin_asignar.
+    Politica 'advance': ese excedente queda como anticipo (cola FIFO por
+    movimiento); al devengarse cada año nuevo, absorbe primero los anticipos
+    pendientes mas antiguos, con trazabilidad movimiento -> año que lo absorbio.
+    Devuelve (asignaciones, balances) con anticipado/anticipos_absorbidos/anticipado_pendiente por movimiento."""
+    from datetime import timedelta
+    advance = (policy == "advance")
+    movs = []
+    for v in taken_rows or []:
+        dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+        movs.append((v["inicio"] or "", str(v["id"]), "vacation", v["id"], float(dias or 0)))
+    for p in payout_rows or []:
+        movs.append((p["fecha"] or "", str(p["id"]), "payout", p["id"], float(_round_half(p["dias"]))))
+    movs.sort(key=lambda t: (t[0], t[1]))
+
+    def _entry(parts, sin_asignar, anticipado=0.0):
+        return {"asignaciones": parts, "sin_asignar": _round_half(sin_asignar),
+                "anticipado": _round_half(anticipado), "anticipos_absorbidos": [],
+                "anticipado_pendiente": _round_half(anticipado if advance else 0.0)}
+
     ing = _date_of(emp["fecha_ingreso"]) if emp else None
     if not ing:
-        return []
+        return {(k, r): _entry([], d, anticipado=(d if advance else 0.0)) for _f, _s, k, r, d in movs}, []
     years = service_years(emp["fecha_ingreso"])
-    used = 0.0
-    for v in taken_rows:
-        used += vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
-    for p in payout_rows:
-        used += _round_half(p["dias"])
-    out = []
-    remaining = used
+    buckets = []
     for y in range(years):
-        from datetime import timedelta
-        start = _date(ing.year + y, ing.month, ing.day)
-        end = _date(ing.year + y + 1, ing.month, ing.day) - timedelta(days=1)
-        take = min(14.0, remaining)
-        remaining -= take
-        out.append({"year": y + 1, "accrued": 14.0, "taken": _round_half(take),
-                    "balance": _round_half(14.0 - take), "start": start.isoformat(), "end": end.isoformat()})
-    return out
+        start = _anniversary(ing, y)
+        avail = _anniversary(ing, y + 1)
+        end = avail - timedelta(days=1)
+        buckets.append({"year": y + 1, "accrued": 14.0, "remaining": 14.0, "available_from": avail,
+                        "start": start.isoformat(), "end": end.isoformat()})
+    alloc = {}
+    pending = []  # cola FIFO de anticipos: {"entry": alloc-entry, "remaining": float}
+    activated = 0
 
+    def _activate(bucket):
+        if not advance:
+            return
+        for adv in pending:
+            if adv["remaining"] <= 0 or bucket["remaining"] <= 0:
+                continue
+            take = _round_half(min(bucket["remaining"], adv["remaining"]))
+            if take > 0:
+                bucket["remaining"] = _round_half(bucket["remaining"] - take)
+                adv["remaining"] = _round_half(adv["remaining"] - take)
+                adv["entry"]["anticipos_absorbidos"].append({"year": bucket["year"], "days": take})
+
+    for _fecha, _sid, kind, rid, dias in movs:
+        fdate = _date_of(_fecha)
+        while activated < len(buckets) and fdate is not None and buckets[activated]["available_from"] <= fdate:
+            _activate(buckets[activated])
+            activated += 1
+        rem = _round_half(dias)
+        parts = []
+        for b in buckets[:activated]:
+            if rem <= 0:
+                break
+            take = _round_half(min(b["remaining"], rem))
+            if take > 0:
+                parts.append({"year": b["year"], "days": take})
+                b["remaining"] = _round_half(b["remaining"] - take)
+                rem = _round_half(rem - take)
+        if advance and rem > 0:
+            entry = _entry(parts, rem, anticipado=rem)
+            alloc[(kind, rid)] = entry
+            pending.append({"entry": entry, "remaining": rem})
+        else:
+            alloc[(kind, rid)] = _entry(parts, rem)
+    while activated < len(buckets):
+        _activate(buckets[activated])
+        activated += 1
+    if advance:
+        for adv in pending:
+            adv["entry"]["anticipado_pendiente"] = _round_half(adv["remaining"])
+            adv["entry"]["sin_asignar"] = _round_half(adv["remaining"])
+    balances = [{"year": b["year"], "accrued": 14.0, "taken": _round_half(14.0 - b["remaining"]),
+                 "balance": _round_half(b["remaining"]), "start": b["start"], "end": b["end"],
+                 "available_from": b["available_from"].isoformat()} for b in buckets]
+    return alloc, balances
+
+def vacation_assignments(emp, taken_rows, payout_rows, holidays, policy="strict"):
+    """Balances por año tras consumir todos los movimientos en FIFO (ver _fifo_allocate)."""
+    _alloc, balances = _fifo_allocate(emp, taken_rows, payout_rows, holidays, policy)
+    return balances
 
 def vacation_balance(conn, ctx, emp):
     holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
     taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio", (emp["id"],)).fetchall()
     payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha", (emp["id"],)).fetchall()
-    balances = vacation_assignments(emp, taken_rows, payout_rows, holidays)
+    _policy = _vacation_policy(ctx, conn)
+    alloc, balances = _fifo_allocate(emp, taken_rows, payout_rows, holidays, _policy)
     accrued = sum(b["accrued"] for b in balances)
     taken = sum((vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])) for v in taken_rows)
     paid = sum(_round_half(p["dias"]) for p in payout_rows)
     balance = sum(b["balance"] for b in balances)
+    ant_pend = sum(e.get("anticipado_pendiente") or 0 for e in alloc.values())
+    ant_abs = sum(sum(a["days"] for a in e.get("anticipos_absorbidos") or []) for e in alloc.values())
     return {"years": len(balances), "accrued": accrued, "taken": _round_half(taken),
-            "paid": _round_half(paid), "balance": _round_half(balance), "year_balances": balances}
+            "paid": _round_half(paid), "balance": _round_half(balance), "year_balances": balances,
+            "policy": _policy, "anticipado_pendiente": _round_half(ant_pend), "anticipado_absorbido": _round_half(ant_abs)}
 
 
 def vacation_status(inicio_iso, fin_iso, dias):
@@ -879,6 +1099,11 @@ def vacation_status(inicio_iso, fin_iso, dias):
     if ini <= today <= fin:
         return {"key": "en-curso", "label": "En curso", "color": "#FF9500"}
     return {"key": "tomada", "label": "Tomada", "color": "#27864A"}
+
+
+def _fmt_days(n):
+    n = float(n or 0)
+    return str(int(n)) if float(n).is_integer() else ("%g" % n)
 
 
 def public_vacation(row):
@@ -1369,6 +1594,10 @@ def patch_period(h, m, q):
         fecha = (iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"]) if period_tipo(row) != "nomina" else row["fecha"]
         conn.execute("UPDATE pay_periods SET pagada=?, fecha_pago=?, titulo=?, fecha=? WHERE id=?", (pagada, fecha_pago, titulo, fecha, row["id"]))
         conn.commit()
+        if "pagada" in data:
+            h.audit("nomina.period_paid" if pagada else "nomina.period_reopened", row["id"], {"tipo": period_tipo(row)})
+        else:
+            h.audit("nomina.period_update", row["id"], {"titulo": titulo, "fecha": fecha})
         r2 = conn.execute("SELECT * FROM pay_periods WHERE id=?", (row["id"],)).fetchone()
         h.json({"period": public_period(r2, conn, _CTX[0])})
     finally:
@@ -1383,6 +1612,7 @@ def delete_period(h, m, q):
         conn.execute("DELETE FROM pay_special_payments WHERE period_id=?", (m.group(1),))
         conn.execute("DELETE FROM pay_periods WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.period_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1556,6 +1786,8 @@ def post_settings_route(h, m, q):
         for k in ("dias_mes", "horas_jornada", "rec_extra", "rec_100", "rec_noct"):
             if k in data:
                 ctx.set_setting(conn, k, clean_str(data.get(k), 12))
+        if data.get("vacation_policy") in ("strict", "advance"):
+            ctx.set_setting(conn, "vacation_policy", data["vacation_policy"])
         conn.commit()
         h.json({"ok": True, "pay": pay_settings(conn, ctx)})
     finally:
@@ -1628,6 +1860,7 @@ def get_period_csv(h, m, q):
                         c["horas"]["noct"], "%.2f" % (c["m_noct_cents"] / 100), c["horas"]["aus"],
                         "%.2f" % (c["m_aus_cents"] / 100), "%.2f" % (c["otros_desc_cents"] / 100),
                         "%.2f" % (c["total_cents"] / 100), e["banco"], e["cuenta"]])
+        h.audit("nomina.export_csv", row["id"])
         h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
                      "nomina_%s%s_%s.csv" % (row["year"], str(row["month"]).zfill(2), row["half"]))
     finally:
@@ -1649,6 +1882,7 @@ def get_period_bhd(h, m, q):
                 continue
             c = calc_pay(conn, row, e, s)
             lines.append(";".join([e["cuenta"] or "", e["nombre"], "1", "%.2f" % (c["total_cents"] / 100), "Pago quincena"]))
+        h.audit("nomina.export_bhd", row["id"])
         h.send_bytes(("\r\n".join(lines) + ("\r\n" if lines else "")).encode("utf-8"),
                      "text/plain; charset=utf-8",
                      "nomina_bhd_%s%s_%s.txt" % (row["year"], str(row["month"]).zfill(2), row["half"]))
@@ -1682,6 +1916,7 @@ def get_special_csv(h, m, q):
             _pue = emp_eff(conn, _emp, row)[1] if _emp else r["emp_puesto"]
             w.writerow([r["emp_nombre"], _pue,
                         r["concepto"], _dmy(r["fecha"]), "%.2f" % (r["monto_cents"] / 100), r["emp_banco"], r["emp_cuenta"]])
+        h.audit("nomina.special_export_csv", row["id"], {"tipo": period_tipo(row)})
         h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
                      "pago_especial_%s.csv" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
     finally:
@@ -1703,6 +1938,7 @@ def get_special_bhd(h, m, q):
             a = agg.setdefault(r["empleado_id"], {"cuenta": r["emp_cuenta"] or "", "nombre": r["emp_nombre"], "monto": 0})
             a["monto"] += r["monto_cents"]
         lines = [";".join([a["cuenta"], a["nombre"], "1", "%.2f" % (a["monto"] / 100), (_period_label(row)[:40])]) for a in agg.values()]
+        h.audit("nomina.special_export_bhd", row["id"], {"tipo": period_tipo(row)})
         h.send_bytes(("\r\n".join(lines) + ("\r\n" if lines else "")).encode("utf-8"),
                      "text/plain; charset=utf-8",
                      "pago_especial_bhd_%s.txt" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
@@ -1726,6 +1962,7 @@ def get_special_pdf(h, m, q):
             a[7] += r["monto_cents"] / 100
         rows = [tuple(v) for v in agg.values()]
         pdf = build_nomina_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row), rows, s["rec_extra"])
+        h.audit("nomina.special_export_pdf", row["id"], {"tipo": period_tipo(row)})
         h.send_bytes(pdf, "application/pdf", "pago_especial_%s.pdf" % re.sub(r"[^A-Za-z0-9]+", "_", _period_label(row))[:50])
     finally:
         conn.close()
@@ -1751,10 +1988,125 @@ def get_special_volante(h, m, q):
         pdf = build_volante_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row),
                                 {"nombre": emp["nombre"] if emp else "", "puesto": puesto}, calc,
                                 encabezado="VOLANTE DE PAGO ESPECIAL", mostrar_fijo=False, manual_prefix="")
+        h.audit("nomina.special_export_volante", row["id"], {"pago_id": sp["id"], "tipo": period_tipo(row)})
         h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"] if emp else "pago"))
     finally:
         conn.close()
 
+
+def _vac_record_rows(conn, emp_id=None):
+    """Filas de registros (disfrutadas + pagadas) como en la app original."""
+    sql = "SELECT v.*, e.nombre AS emp_nombre FROM pay_vacations v JOIN pay_employees e ON e.id=v.empleado_id"
+    args = []
+    if emp_id:
+        sql += " WHERE v.empleado_id=?"
+        args.append(emp_id)
+    rows = []
+    holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+    for v in conn.execute(sql + " ORDER BY v.inicio", args).fetchall():
+        dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+        per = (_dmy(v["inicio"]) if v["inicio"] else "-") + ((" → " + _dmy(v["fin"])) if v["fin"] else "")
+        rows.append(["Disfrutadas", v["emp_nombre"], _fmt_days(dias), per, "", v["nota"] or ""])
+    sql2 = "SELECT p.*, e.nombre AS emp_nombre FROM pay_vacation_payouts p JOIN pay_employees e ON e.id=p.empleado_id"
+    args2 = []
+    if emp_id:
+        sql2 += " WHERE p.empleado_id=?"
+        args2.append(emp_id)
+    for p in conn.execute(sql2 + " ORDER BY p.fecha", args2).fetchall():
+        rows.append(["Pagados", p["emp_nombre"], _fmt_days(p["dias"]), _dmy(p["fecha"]) if p["fecha"] else "-",
+                     _money(p["monto_cents"] / 100), p["nota"] or ""])
+    return rows
+
+
+def get_vacations_pdf(h, m, q):
+    if not h.require_auth():
+        return
+    emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        company = ctx.setting(conn, "company", "")
+        logo = _logo_dataurl(conn)
+        if emp_id != "all":
+            emp = conn.execute("SELECT * FROM pay_employees WHERE id=?", (emp_id,)).fetchone()
+            if not emp:
+                return h.json({"error": "empleado no encontrado"}, 404)
+            b = vacation_balance(conn, ctx, emp)
+            subtitle = "%s · Corresp. %s · Tomados %s · Pagados %s · Saldo %s" % (
+                emp["nombre"] or "-", _fmt_days(b["accrued"]), _fmt_days(b["taken"]), _fmt_days(b["paid"]), _fmt_days(b["balance"]))
+            if b.get("anticipado_pendiente"):
+                subtitle += " · Anticipo pend. %s" % _fmt_days(b["anticipado_pendiente"])
+            columns = [("TIPO", 1.2, "l"), ("EMPLEADO", 2, "l"), ("DIAS", 0.7, "r"),
+                       ("FECHA/PERIODO", 1.8, "l"), ("MONTO", 1.1, "r"), ("NOTA", 2, "l")]
+            rows = _vac_record_rows(conn, emp["id"])
+            fname = "vacaciones_%s.pdf" % re.sub(r"[^A-Za-z0-9]+", "_", emp["nombre"] or "empleado")[:40]
+            h.audit("nomina.export_vacations_pdf", emp["id"], {"empleado": emp["nombre"]})
+        else:
+            show_inactive = (q.get("show_inactive") or ["0"])[0] in ("1", "true")
+            emps = conn.execute("SELECT * FROM pay_employees ORDER BY nombre").fetchall()
+            rows = []
+            for e in emps:
+                if not show_inactive and e["estado"] == "inactivo":
+                    continue
+                b = vacation_balance(conn, ctx, e)
+                rows.append([e["nombre"] or "-", _fmt_days(b["accrued"]), _fmt_days(b["taken"]), _fmt_days(b["paid"]), _fmt_days(b.get("anticipado_pendiente") or 0), _fmt_days(b["balance"])])
+            columns = [("EMPLEADO", 2.4, "l"), ("CORRESP.", 1, "r"), ("TOMADOS", 1, "r"), ("PAGADOS", 1, "r"), ("ANTICIP.", 1, "r"), ("SALDO", 1, "r")]
+            subtitle = "14 días por año cumplido · Saldo = corresp. - tomados - pagados"
+            fname = "vacaciones.pdf"
+            h.audit("nomina.export_vacations_pdf", "all")
+        pdf = build_table_pdf(company, logo, "VACACIONES" if emp_id != "all" else "BALANCE DE VACACIONES", subtitle, columns, rows, None)
+        h.send_bytes(pdf, "application/pdf", fname)
+    finally:
+        conn.close()
+
+
+def get_vacations_csv(h, m, q):
+    if not h.require_auth():
+        return
+    emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
+    conn = h.db()
+    try:
+        ctx = _CTX[0]
+        policy = _vacation_policy(ctx, conn)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        emps = conn.execute("SELECT * FROM pay_employees ORDER BY nombre").fetchall()
+        if emp_id != "all":
+            emps = [e for e in emps if e["id"] == emp_id]
+            if not emps:
+                return h.json({"error": "empleado no encontrado"}, 404)
+
+        def _asig_txt(parts):
+            return ", ".join("%d\u00b0 a\u00f1o: %sd" % (a["year"], _fmt_days(a["days"])) for a in parts or [])
+
+        def _fila(tipo, emp, dias, periodo, monto, nota, a):
+            return [tipo, emp["nombre"] or "-", _fmt_days(dias), periodo, monto, nota or "",
+                    _asig_txt(a.get("asignaciones")), _fmt_days(a.get("anticipado") or 0),
+                    _asig_txt(a.get("anticipos_absorbidos")), _fmt_days(a.get("anticipado_pendiente") or 0),
+                    _fmt_days(a.get("sin_asignar") or 0)]
+
+        rows = []
+        for emp in emps:
+            taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio, id", (emp["id"],)).fetchall()
+            payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha, id", (emp["id"],)).fetchall()
+            alloc, _yb = _fifo_allocate(emp, taken_rows, payout_rows, holidays, policy)
+            for v in taken_rows:
+                dias = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
+                per = (_dmy(v["inicio"]) if v["inicio"] else "-") + ((" \u2192 " + _dmy(v["fin"])) if v["fin"] else "")
+                a = alloc.get(("vacation", v["id"]), {"asignaciones": [], "sin_asignar": dias, "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
+                rows.append(_fila("Disfrutadas", emp, dias, per, "", v["nota"] or "", a))
+            for p in payout_rows:
+                a = alloc.get(("payout", p["id"]), {"asignaciones": [], "sin_asignar": _round_half(p["dias"]), "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
+                rows.append(_fila("Pagados", emp, p["dias"], _dmy(p["fecha"]) if p["fecha"] else "-", _money(p["monto_cents"] / 100), p["nota"] or "", a))
+        h.audit("nomina.export_vacations_csv", emp_id)
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["Tipo", "Empleado", "Dias", "Fecha/Periodo", "Monto (RD$)", "Nota",
+                    "Asignado (devengado)", "Anticipado", "Absorbido por", "Anticipo pendiente", "Sin asignar"])
+        for r in rows:
+            w.writerow(r)
+        h.send_bytes(buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", "vacaciones.csv")
+    finally:
+        conn.close()
 
 def get_vacation_balances(h, m, q):
     if not h.require_auth():
@@ -1773,7 +2125,10 @@ def get_vacation_balances(h, m, q):
                 continue
             b = vacation_balance(conn, ctx, e)
             out.append({"empleado": public_employee(e, conn), "years": b["years"], "accrued": b["accrued"],
-                        "taken": b["taken"], "paid": b["paid"], "balance": b["balance"]})
+                        "taken": b["taken"], "paid": b["paid"], "balance": b["balance"],
+                        "anticipado_pendiente": b.get("anticipado_pendiente") or 0,
+                        "anticipado_absorbido": b.get("anticipado_absorbido") or 0,
+                        "policy": b.get("policy") or "strict"})
         h.json({"balances": out})
     finally:
         conn.close()
@@ -1790,16 +2145,31 @@ def get_vacation_detail(h, m, q):
             return h.json({"error": "empleado no encontrado"}, 404)
         holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
         b = vacation_balance(conn, ctx, emp)
+        taken_rows = conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio, id", (emp["id"],)).fetchall()
+        payout_rows = conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha, id", (emp["id"],)).fetchall()
+        alloc, _yb = _fifo_allocate(emp, taken_rows, payout_rows, holidays, _vacation_policy(ctx, conn))
         vacs = []
-        for v in conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio", (emp["id"],)).fetchall():
+        for v in taken_rows:
             item = public_vacation(v)
             item["dias_taken"] = vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"])
             item["status"] = vacation_status(v["inicio"], v["fin"], v["dias"])
+            _a = alloc.get(("vacation", v["id"]), {"asignaciones": [], "sin_asignar": item["dias_taken"], "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
+            item["asignaciones"] = _a["asignaciones"]
+            item["sin_asignar"] = _a["sin_asignar"]
+            item["anticipado"] = _a.get("anticipado", 0.0)
+            item["anticipos_absorbidos"] = _a.get("anticipos_absorbidos", [])
+            item["anticipado_pendiente"] = _a.get("anticipado_pendiente", 0.0)
             vacs.append(item)
         pays = []
-        for p in conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha", (emp["id"],)).fetchall():
+        for p in payout_rows:
             item = public_payout(p)
             item["status"] = vacation_status(p["fecha"], p["fecha"], p["dias"])
+            _a = alloc.get(("payout", p["id"]), {"asignaciones": [], "sin_asignar": _round_half(p["dias"]), "anticipado": 0.0, "anticipos_absorbidos": [], "anticipado_pendiente": 0.0})
+            item["asignaciones"] = _a["asignaciones"]
+            item["sin_asignar"] = _a["sin_asignar"]
+            item["anticipado"] = _a.get("anticipado", 0.0)
+            item["anticipos_absorbidos"] = _a.get("anticipos_absorbidos", [])
+            item["anticipado_pendiente"] = _a.get("anticipado_pendiente", 0.0)
             pays.append(item)
         h.json({"empleado": public_employee(emp, conn), "balance": b, "vacations": vacs, "payouts": pays})
     finally:
@@ -2017,6 +2387,7 @@ def get_volante_pdf(h, m, q):
                                     {"nombre": emp["nombre"], "puesto": _pue}, calc)
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.audit("nomina.export_volante", row["id"], {"empleado_id": emp["id"]})
         h.send_bytes(pdf, "application/pdf", _pdf_filename("volante", row, emp["nombre"]))
     finally:
         conn.close()
@@ -2078,6 +2449,7 @@ def get_detalle_pdf(h, m, q):
                                     det_rows, totals, s["rec_extra"])
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.audit("nomina.export_detalle", row["id"], {"empleado_id": emp["id"]})
         h.send_bytes(pdf, "application/pdf", _pdf_filename("detalle", row, emp["nombre"]))
     finally:
         conn.close()
@@ -2102,6 +2474,7 @@ def get_nomina_pdf(h, m, q):
             pdf = build_nomina_pdf(ctx.setting(conn, "company", ""), _logo_dataurl(conn), _period_label(row), rows, s["rec_extra"])
         except Exception:
             return h.json({"error": "no se pudo generar el PDF"}, 500)
+        h.audit("nomina.export_pdf", row["id"])
         h.send_bytes(pdf, "application/pdf", "nomina_%d%02d_Q%d.pdf" % (row["year"], row["month"], row["half"]))
     finally:
         conn.close()
@@ -2147,6 +2520,8 @@ ROUTES = [
     ("POST", r"^/api/modules/nomina/holidays$", post_holiday),
     ("DELETE", r"^/api/modules/nomina/holidays/([A-Za-z0-9_]+)$", delete_holiday),
     ("GET", r"^/api/modules/nomina/vacations/balance$", get_vacation_balances),
+    ("GET", r"^/api/modules/nomina/vacations/pdf$", get_vacations_pdf),
+    ("GET", r"^/api/modules/nomina/vacations/csv$", get_vacations_csv),
     ("GET", r"^/api/modules/nomina/vacations/employees/([A-Za-z0-9_]+)$", get_vacation_detail),
     ("POST", r"^/api/modules/nomina/vacations$", post_vacation),
     ("PATCH", r"^/api/modules/nomina/vacations/([A-Za-z0-9_]+)$", patch_vacation),
@@ -2493,6 +2868,35 @@ def tool_agregar_feriado(ctx, conn, user, args):
     return {"ok": True, "fecha": fecha, "nombre": nombre}
 
 
+def tool_vacaciones(ctx, conn, user, args):
+    """Saldos de vacaciones calculados (FIFO por año de servicio, como la app)."""
+    args = args or {}
+    def resumen(emp):
+        b = vacation_balance(conn, ctx, emp)
+        return {"empleado": emp["nombre"], "estado": emp["estado"],
+                "anios_cumplidos": b["years"], "corresponde": _fmt_days(b["accrued"]),
+                "tomados": _fmt_days(b["taken"]), "pagados": _fmt_days(b["paid"]),
+                "disponibles": _fmt_days(b["balance"]),
+                "por_anio": [{"anio": y["year"], "corresponde": _fmt_days(y["accrued"]),
+                              "tomados": _fmt_days(y["taken"]), "saldo": _fmt_days(y["balance"])} for y in b["year_balances"]]}
+    if args.get("empleado") or args.get("empleado_id") or args.get("nombre"):
+        emp, err = _find_emp_tool(conn, args)
+        if err:
+            return err
+        out = resumen(emp)
+        holidays = {r["fecha"] for r in conn.execute("SELECT fecha FROM pay_holidays").fetchall()}
+        out["vacaciones_recientes"] = [
+            {"desde": v["inicio"], "hasta": v["fin"] or None, "dias": _fmt_days(vacation_workdays(v["inicio"], v["fin"], holidays) if v["fin"] else _round_half(v["dias"]))}
+            for v in conn.execute("SELECT * FROM pay_vacations WHERE empleado_id=? ORDER BY inicio DESC LIMIT 5", (emp["id"],)).fetchall()]
+        out["pagos_recientes"] = [
+            {"fecha": p["fecha"], "dias": _fmt_days(p["dias"]), "monto": _fmt_money(ctx, conn, p["monto_cents"])}
+            for p in conn.execute("SELECT * FROM pay_vacation_payouts WHERE empleado_id=? ORDER BY fecha DESC LIMIT 5", (emp["id"],)).fetchall()]
+        return out
+    incluir = bool(args.get("incluir_inactivos"))
+    emps = conn.execute("SELECT * FROM pay_employees ORDER BY nombre").fetchall()
+    return {"empleados": [resumen(e) for e in emps if incluir or e["estado"] == "activo"]}
+
+
 TOOLS = [
     {"name": "nomina_resumen", "label": "Resumen de nómina", "description": "Empleados activos, quincenas pendientes y total de la última quincena. Sin parametros.",
      "parameters": {"type": "object", "properties": {}}, "handler": tool_resumen},
@@ -2561,6 +2965,12 @@ TOOLS = [
          "fecha": {"type": "string", "description": "AAAA-MM-DD"},
          "nombre": {"type": "string", "description": "nombre del feriado"}}, "required": ["fecha"]},
      "handler": tool_agregar_feriado},
+    {"name": "nomina_vacaciones", "label": "Vacaciones y saldo", "description": "Consulta los dias de vacaciones del ERP: saldo disponible por empleado (corresponde, tomados, pagados y disponibles, calculado por año de servicio con la misma logica de la app), con desglose por año y movimientos recientes. Sin parametros lista a los empleados activos; con empleado (nombre parcial) o empleado_id da el detalle de esa persona. Usala siempre que pregunten cuantos dias de vacaciones tiene alguien o quien tiene saldo pendiente; no calcules a mano.",
+     "parameters": {"type": "object", "properties": {
+         "empleado": {"type": "string", "description": "nombre del empleado (puede ser parcial)"},
+         "empleado_id": {"type": "string"},
+         "incluir_inactivos": {"type": "boolean", "description": "incluir empleados inactivos en el listado (por defecto solo activos)"}}},
+     "handler": tool_vacaciones},
     {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
      "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
      "parameters": {"type": "object", "properties": {
@@ -2597,4 +3007,4 @@ def search(ctx, conn, user, q):
 
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search, "schema_version": 1}

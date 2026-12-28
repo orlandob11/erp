@@ -6,7 +6,7 @@
     try {
       fetch("/api/track", {
         method: "POST",
-        headers: {"Content-Type": "application/json"},
+        headers: {"Content-Type": "application/json", "X-ERP-Request": "1"},
         body: JSON.stringify({kind: "cta", meta: "landing"}),
         keepalive: true
       }).catch(function () {});
