@@ -1,239 +1,171 @@
-# ERP — Arquitectura objetivo
+# Arquitectura del ERP
 
-> Estado: propuesta de arquitectura basada en una revisión parcial del repositorio.
-> Objetivo: convertir el ERP en un SaaS comercializable, multiempresa y modular.
-> Principio rector: evolución incremental; no reescribir módulos funcionales sin una razón verificable.
+- **Estado:** vigente (describe el sistema real sobre `main` @ `cffa174` y la arquitectura objetivo aprobada en este documento).
+- **Rama de trabajo del modelo de dominio:** `docs/core-domain-model`.
+- Este documento reemplaza la propuesta anterior (FastAPI/PostgreSQL como destino). La decisión de persistencia vigente es la contraria y queda cerrada en §2.
 
-## 1. Objetivos y principios
+## 1. Principios
 
-1. **Aislamiento entre empresas (tenants):** ningún usuario, consulta, archivo, tarea o integración debe cruzar datos entre tenants sin autorización explícita.
-2. **Seguridad por defecto:** denegar acceso cuando la identidad, membresía, suscripción o contexto del tenant no puedan validarse.
-3. **Monolito modular:** un solo despliegue inicialmente, con límites internos claros. No introducir microservicios hasta que exista una necesidad operacional demostrable.
-4. **Módulos versionados:** instalación, migración, activación y desactivación son operaciones distintas.
-5. **Migraciones repetibles:** todo cambio de esquema debe estar versionado, ser observable y poder probarse desde una instalación limpia y desde versiones anteriores.
-6. **API como contrato:** las interfaces entre frontend, backend y módulos deben ser explícitas y versionadas.
-7. **Privacidad:** los datos de nómina y demás información personal/financiera requieren permisos granulares, auditoría y protección de respaldos.
+1. **Monolito modular con un solo despliegue.** El núcleo y los módulos corren en un único proceso Python; no hay microservicios ni colas externas. Redis, S3 u otros servicios solo si una necesidad medida lo justifica.
+2. **Evolución incremental, sin reescrituras.** Cada capacidad nueva se integra al monolito; los módulos existentes (Gastos, Nómina, Impuestos) no se reescriben para encajar en el modelo.
+3. **Datos operativos aislados por tenant en SQLite independiente** (§2), con una BD central para el Core SaaS.
+4. **Los módulos son código confiable, no sandbox.** Se cargan con `importlib` en el proceso del núcleo; la frontera entre módulos es disciplina de contrato (tablas, rutas, permisos), no aislamiento de ejecución.
+5. **Suscripción fail-closed.** Sin membresía activa o sin suscripción vigente (+ gracia readonly acotada) no hay acceso al tenant, salvo el super-admin de plataforma.
+6. **Instalación ≠ activación.** Un módulo puede estar descubierto (código presente) y desactivado por empresa sin borrar sus datos (§6).
 
-## 2. Stack recomendado
+## 2. Decisión de persistencia (cerrada)
 
-| Capa | Objetivo recomendado | Transición |
-|---|---|---|
-| Lenguaje | Python | Mantener |
-| API/backend | FastAPI + Uvicorn | Extraer rutas progresivamente del servidor actual |
-| Persistencia | PostgreSQL | Mantener SQLite solo para pruebas/local temporal si conviene |
-| ORM | SQLAlchemy 2 | Introducir por dominios, no en un big bang |
-| Migraciones | Alembic | Migraciones centrales y por módulo con política común |
-| Frontend | TypeScript + Vite a mediano plazo | Conservar JavaScript actual mientras se estabiliza el backend |
-| UI | Componentes reutilizables; React solo si la complejidad lo justifica | No reescribir la interfaz por moda |
-| Cache/colas | Redis + workers cuando haya tareas asíncronas reales | No introducir hasta tener casos de uso |
-| Archivos | Object storage compatible con S3 | Abstraer primero el almacenamiento actual |
-| Despliegue | Docker, reverse proxy HTTPS, logs estructurados | Endurecer imagen y operación gradualmente |
+| Aspecto | Decisión vigente |
+|---|---|
+| Stack | Python 3 (stdlib: `http.server.ThreadingHTTPServer`, `sqlite3`) + JS vanilla en el navegador. Sin framework web ni ORM. |
+| BD del Core SaaS | **Central compartida** `erp.db` (SQLite): empresas, usuarios globales, membresías, sesiones, planes/suscripciones, auditoría global, preferencias de usuario. |
+| BD operativa | **Una SQLite independiente por tenant**: `tenants/<company_id>.db` con `settings`, `installed_modules`, `schema_versions`, datos IA del tenant y las tablas de cada módulo. |
+| PostgreSQL | **No es el destino inmediato.** Podría re-evaluarse solo con evidencia medida (contención de escritura sostenida, tamaño por tenant, necesidad multi-proceso real). Hasta entonces está descartado: contradiría el aislamiento físico actual y obligaría a reescribir toda la capa de persistencia. |
+| Aislamiento | **Físico por archivo**, no por columna: las tablas de módulo **no llevan `company_id`** (salvo las del core central). La empresa en contexto la fija la sesión (`_LOCAL.company_id`) y `tenant_db()` abre el archivo correspondiente. |
 
-**Decisión:** FastAPI + PostgreSQL + SQLAlchemy 2 + Alembic es el destino recomendado. No se recomienda mezclar Django y FastAPI en el núcleo ni migrar todas las capas simultáneamente.
+## 3. Arquitectura real hoy
 
-## 3. Vista lógica
-
-```text
-Navegador / PWA
-      |
-      | HTTPS
-      v
-Reverse proxy (Caddy / Traefik / Nginx)
-      |
-      v
-FastAPI — Monolito modular
-  |       |        |          |
-  |       |        |          +-- API versionada
-  |       |        +------------- Autenticación / autorización
-  |       +---------------------- Tenant context / suscripciones
-  +------------------------------ Registro de módulos
-      |
-      +-- Core: usuarios, empresas, membresías, roles, auditoría
-      +-- Gastos
-      +-- Nómina
-      +-- Próximos módulos
-      |
-      v
-PostgreSQL
-  |-- tablas core
-  |-- datos de módulos con tenant_id
-  +-- políticas RLS como defensa adicional
-
-Servicios externos:
-  - Object storage S3 compatible
-  - Email / notificaciones
-  - Redis y workers (cuando aplique)
-  - Proveedores de IA mediante gateway con controles de privacidad
+```mermaid
+flowchart LR
+    subgraph Cliente["Navegador (PWA + SPA shell)"]
+        SPA["Shell SPA: vistas cacheadas,\nCSS por vista, historial"]
+        KIT["Kit core: topbar/tabbar,\ncomponentes, chat IA, escáner QR"]
+    end
+    subgraph Server["server.py — proceso unico (ThreadingHTTPServer)"]
+        CORE["Nucleo: auth, empresas,\nsuscripciones, auditoria, IA"]
+        REG["Registro de modulos\n(discover al arrancar)"]
+        GM["Gastos"]
+        NM["Nomina"]
+        IM["Impuestos 606"]
+        CORE --> REG
+        REG --> GM & NM & IM
+    end
+    subgraph Datos["SQLite (WAL, FK on)"]
+        CDB[("erp.db\nCore SaaS")]
+        T1[("tenants/&lt;co&gt;.db\ntenant A")]
+        T2[("tenants/&lt;co&gt;.db\ntenant B")]
+    end
+    Cliente --> Server
+    CORE --> CDB
+    CORE --> T1 & T2
+    GM & NM & IM --> T1 & T2
 ```
 
-## 4. Multi-tenancy e identidad
+- **Un solo servicio Docker** (`docker-compose.yml`, repo montado en `/app`). Sin colas externas: ni siquiera hay Redis; las sesiones colaborativas (escaneo/share de Impuestos) viven en memoria del proceso — consecuencia aceptada y documentada en la auditoría técnica (A3).
+- **SPA shell del core:** navegación entre Home y módulos sin recarga completa, con vistas cacheadas (LRU), CSS por vista y host único para singletons (chat/toast/diálogos). Fuera de `/erp` (landing, login clásico) el SPA no se activa; la carga directa de un módulo (MPA) sigue funcionando.
+- **IA del núcleo:** proveedor/modelo/clave por tenant, chat persistido en la BD del tenant (`ai_chats`, `ai_pending`), herramientas registradas por los módulos con confirmación para las destructivas y gate de admin cuando aplica. Si la IA está desactivada en Cuenta, su interfaz desaparece (ver `docs/CODEX_DEVELOPMENT_RULES.md` en esta misma rama).
 
-### Modelo conceptual
+## 4. Core SaaS central (`erp.db`)
 
-- `users`: identidad global de una persona.
-- `tenants`: empresas/clientes.
-- `memberships`: relación usuario-empresa, estado y rol.
-- `roles` y `permissions`: permisos explícitos, con alcance por tenant.
-- `tenant_subscriptions`: plan, estado, periodo y límites contratados.
-- `audit_events`: actor, tenant, acción, recurso, resultado y fecha.
+Responsabilidades exclusivas del núcleo:
 
-Un mismo usuario puede pertenecer a varias empresas y seleccionar el contexto activo. La autorización debe validar la membresía y el permiso para **cada operación**, no confiar en el tenant enviado por el navegador.
+- **Usuarios globales** (`users`): identidad única por correo; la contraseña va hasheada (PBKDF2). El campo `username` es, en la práctica, el correo normalizado.
+- **Empresas** (`companies`) y **membresías** (`memberships`): la membresía (rol `admin|member`, activa) por empresa es la **fuente autoritativa** de autorización dentro de cada tenant. Existen aún columnas legadas `users.company_id/role` como fallback histórico (deuda M1 en la auditoría técnica).
+- **Sesiones**: token opaco en cookie `HttpOnly`, solo su hash SHA-256 en BD, con `company_id` de la sesión (empresa activa) y expiración deslizante de 30 días. Cambiar de empresa reescribe `sessions.company_id`.
+- **Planes y suscripciones** (`plans`, `subscriptions`): precio en centavos enteros; estados `trial/active/past_due/canceled/expired`; si una empresa no tiene suscripción utilizable queda **bloqueada** (fail-closed), con 7 días de gracia en solo-lectura tras el vencimiento. La "vigente" es la última fila por `rowid`.
+- **Auditoría global** (`audit_events`): acciones con actor, empresa, detalle JSON truncado; best-effort (nunca tumba la petición).
+- **Plataforma**: panel `/super/` (solo `is_super`), registro de empresas, analítica de landing (`events`, sin retención por ahora).
 
-Como transición, una restricción compuesta `(tenant_id, username)` puede resolver la colisión de nombres locales, pero el diseño final recomendado separa identidad global y membresías.
+Lo que **no** vive en la central (sorpresa frecuente, verificado): `settings`, `installed_modules` y `schema_versions` son tablas **de cada tenant**, no centrales.
 
-### Estrategia de base de datos
+## 5. Base de datos del tenant
 
-**Destino recomendado inicial:** PostgreSQL compartido con `tenant_id` en todas las tablas de negocio y Row-Level Security (RLS) como segunda barrera.
+Cada empresa opera sobre su propio archivo SQLite. Contenido:
 
-Controles obligatorios:
-- El contexto del tenant se establece de forma segura por transacción.
-- El rol de aplicación no tiene `BYPASSRLS` ni privilegios de propietario que evadan políticas.
-- Las políticas cubren lectura, inserción, actualización y borrado.
-- Las pruebas intentan deliberadamente leer y modificar registros de otro tenant.
-- Las operaciones administrativas cross-tenant usan un camino separado, limitado y auditado.
+- **Configuración del tenant**: tabla `settings` (clave/valor): `currency`, `company` (del core) y claves con scope de módulo (`f606_*` en Impuestos; claves de cálculo salarial en Nómina). Ver deuda M2/M3 en la auditoría: sin namespace único ni moneda única todavía; el modelo de dominio (parte 2) fija el dueño de cada clave.
+- **Registro local de módulos**: `installed_modules` (activado por defecto al descubrirse, flag por tenant) y `schema_versions` (scope `core` + scope por módulo).
+- **Datos de módulos**: tablas con prefijo inequívoco por módulo (§7).
+- **Datos de trabajo del núcleo en el tenant**: conversaciones/pendientes IA, logo de empresa en `uploads/<tenant>/`.
 
-Para clientes que requieran aislamiento contractual o regulatorio superior, evaluar base dedicada por tenant. No asumir que miles de bases independientes serán operacionalmente gratuitas: diseñar pooling, migraciones, backups y observabilidad antes de escalar esa modalidad.
+### 5.1 Modelo organizacional objetivo (diseño cerrado, implementación posterior)
 
-## 5. Suscripciones y autorización
+Jerarquía obligatoria para el dominio operativo — **sin crear una segunda entidad Company dentro del tenant**: la empresa del Core es la raíz y el archivo del tenant es su base operativa.
 
-La suscripción debe ser **fail-closed**. La ausencia de un registro de suscripción no puede conceder acceso por defecto.
-
-Estados y excepciones deben ser explícitos, por ejemplo:
-- `trialing`
-- `active`
-- `past_due`
-- `suspended`
-- `cancelled`
-- `expired`
-
-La política debe definir qué operaciones permite cada estado, periodo de gracia y acceso de solo lectura/exportación cuando corresponda. Las excepciones de soporte deben tener vencimiento, motivo y auditoría.
-
-Separar:
-1. autenticación: quién es el usuario;
-2. membresía: a qué tenant pertenece;
-3. autorización: qué puede hacer;
-4. entitlement: qué funcionalidades permite el plan;
-5. estado del módulo: si está instalado y activo en ese tenant.
-
-## 6. Arquitectura de módulos
-
-Cada módulo debe tener un manifiesto/contrato con:
-- `id`, nombre y versión semántica;
-- versión mínima del core;
-- dependencias y compatibilidades;
-- permisos y capacidades;
-- navegación y configuración;
-- rutas/API que registra;
-- migraciones;
-- tareas/eventos que consume o publica;
-- política de instalación, activación y desactivación.
-
-Estructura sugerida:
-
-```text
-modules/
-  gastos/
-    manifest.py
-    api/
-    domain/
-    application/
-    infrastructure/
-    migrations/
-    tests/
-  nomina/
-    manifest.py
-    api/
-    domain/
-    application/
-    infrastructure/
-    migrations/
-    tests/
+```mermaid
+erDiagram
+    COMPANY ||--|| TENANT_DB : "1 archivo SQLite"
+    COMPANY ||--o{ BRANCH : "tiene"
+    BRANCH ||--o{ WAREHOUSE : "contiene"
+    WAREHOUSE ||--o{ WAREHOUSE_LOCATION : "contiene"
+    USER ||--o{ USER_BRANCH_ACCESS : "acceso opcional"
+    USER ||--o{ USER_WAREHOUSE_ACCESS : "acceso opcional"
+    BRANCH ||--o{ USER_BRANCH_ACCESS : "limita"
+    WAREHOUSE ||--o{ USER_WAREHOUSE_ACCESS : "limita"
 ```
 
-`module.py` debe quedar como punto pequeño de registro/ensamblaje, no como contenedor de toda la lógica de negocio.
+Reglas:
 
-**Confianza del código:** los módulos Python cargados dinámicamente con `importlib` son código confiable ejecutado dentro del proceso; no constituyen un sandbox. No permitir que clientes carguen Python arbitrario. Los módulos instalables deben proceder de paquetes revisados y firmados/controlados por el proveedor.
+- Una empresa puede tener múltiples sucursales; una sucursal, múltiples almacenes; un almacén pertenece a una sola sucursal. `WarehouseLocation` (ubicación dentro del almacén) completa la jerarquía.
+- Toda fila operativa pertenece al tenant por aislamiento físico (§2); las relaciones entre entidades del tenant usan el `company_id` central solo como referencia lógica cuando se expone fuera (p. ej. auditoría), nunca como columna duplicativa en cada tabla de módulo.
+- Una empresa puede operar con una sucursal y un almacén (caso por defecto semilla); la multiplicidad no se exige a ningún cliente.
+- **No todos los usuarios tienen acceso a todo**: `user_branch_access` / `user_warehouse_access` acotan qué sucursales/almacenes puede operar cada usuario. Sin fila de acceso = sin acceso a esa sucursal/almacén (salvo admin/super del tenant, según se defina en las reglas de autorización); la comprobación es **siempre en backend**.
+- El inventario se controlará por producto, variante y almacén (§8 y modelo de dominio).
 
-## 7. Migraciones y ciclo de vida
+Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access` y `user_warehouse_access` **no existen aún**: son diseño objetivo de esta fase documental. No se crean hasta la fase de implementación aprobada.
 
-- Usar migraciones versionadas; no depender de `CREATE TABLE IF NOT EXISTS` dispersos como sistema de evolución.
-- Registrar versión aplicada por módulo y tenant.
-- Ejecutar migraciones con bloqueo para evitar dos procesos concurrentes.
-- No marcar un tenant como listo si una migración falla.
-- Conservar error, versión origen/destino y posibilidad de reintento seguro.
-- Preferir cambios compatibles en varias etapas: expandir, migrar datos, cambiar lecturas/escrituras y finalmente contraer.
-- Probar upgrade desde la versión anterior soportada y bootstrap desde cero.
+## 6. Módulos: descubrimiento y ciclo de vida
 
-Instalación ≠ activación. Desactivar un módulo no debe borrar datos. La desinstalación destructiva requiere un proceso separado, autorización explícita y respaldo.
+- **Descubrimiento**: al arrancar, el núcleo escanea `modules/*` (ignora `_`/`·`), exige `module.json` con `id` igual al nombre de carpeta y entrada/`app_dir` válidos, y carga `module.py` con `importlib`. Un módulo inválido se omite (con error visible en el listado de administración) sin tumbar el sistema.
+- **Activación estilo WordPress**: estar en disco ≠ estar activo. Cada tenant guarda su flag en `installed_modules`; desactivar un módulo (Cuenta → Módulos instalados) hace que su página y su API respondan 404 y desaparezca del Home, **conservando carpeta y datos**. Reactivar restaura el acceso sin tocar datos.
+- **Ausencia total** (carpeta borrada): el módulo no aparece en ningún lado (ni registro, ni rutas, ni herramientas IA). Pueden quedar filas huérfanas en `installed_modules`/`schema_versions` y tablas del tenant: inertes si el módulo vuelve (se reconecta con su versión registrada), pero una purga completa es un procedimiento explícito y aparte (copia de seguridad previa incluida).
+- **Contrato**: `register(ctx) -> {init_db, schema_version, migrations?, routes, dashboard?, search?, tools?}`. Las rutas reciben `h` (handler del núcleo: `db()` del tenant en sesión, `require_auth/admin`, `setting`, `audit`, `json/body/send_bytes`…). Detalle completo en `modules/_template/module.py` y en `docs/CODEX_DEVELOPMENT_RULES.md` (esta rama).
+- **Alcance del SPA**: el shell del core monta cada módulo como vista cacheada; los scripts de módulo se ejecutan como módulos ES aislados una sola vez, el CSS propio se activa/desactiva por vista, y el chat/toast/diálogos viven en un host único fuera de las vistas (persisten entre navegaciones).
 
-## 8. Seguridad
+## 7. Módulos actuales: propiedad y relaciones (estado real)
 
-### Autenticación y sesiones
-- Migrar gradualmente a Argon2id para nuevas contraseñas y rehash al iniciar sesión para hashes antiguos.
-- Tokens de sesión aleatorios y almacenados como hash.
-- Cookies `HttpOnly`, `Secure` en producción y `SameSite` apropiado.
-- Expiración, rotación, revocación y cierre global de sesiones.
-- Protección CSRF explícita para operaciones con cookies.
-- Rate limiting para login, recuperación y endpoints sensibles.
-- MFA para administradores y cuentas privilegiadas.
-- Recuperación de contraseña con tokens de un solo uso y expiración.
+| Módulo | Propietario funcional | Tablas (prefijo) | Permisos hoy | Esquema |
+|---|---|---|---|---|
+| **Gastos** | Gastos reembolsables: gasto → reporte → envío → pago | `exp_reports`, `exp_expenses`, `exp_photos`, `exp_payments` | Solo `require_auth` (deuda A1) | v1, sin `migrations` |
+| **Nómina** | Empleados, contratos, quincenas/pagos especiales, vacaciones | `pay_employees`, `pay_contracts`, `pay_special_payments`, `pay_periods`, `pay_entries`, `pay_deductions`, `pay_holidays`, `pay_vacations`, `pay_vacation_payouts` | Solo `require_auth` (deuda A1) | v1, sin `migrations` (ALTERs legados en `init_db`) |
+| **Impuestos (606)** | Compras DGII: reportes por periodo y facturas e-CF con datos 606 | `f606_reports`, `f606_invoices` | `require_admin` en ajustes/borrados/backup; resto `require_auth` | v3 con migraciones formales (patrón a seguir) |
 
-### Autorización y auditoría
-- Comprobar permisos en backend en cada endpoint y operación de servicio.
-- Evitar confiar en ocultar botones o controles del frontend.
-- Registrar cambios de roles, nómina, pagos, exportaciones, accesos administrativos y operaciones sensibles.
-- No registrar contraseñas, tokens ni datos bancarios completos en logs.
+- **Sin dependencias entre módulos**: ni FKs cruzados ni llamadas API entre sí. El pegamento es el núcleo: misma BD tenant, `settings`, sesión, logo, auditoría y registro en dashboard/buscador/IA.
+- **Copias conocidas a converger** (detalle en el modelo de dominio): proveedor como texto libre en Gastos (`vendor`) y como RNC emisor en Impuestos; empleado solo en Nómina; identidad fiscal de la empresa partida entre `companies`, `settings.company` y `f606_tax_id`.
 
-### Nómina y privacidad
-- Cifrado en tránsito y protección de volúmenes/backups en reposo.
-- Acceso por rol y por función; separar lectura, edición, aprobación y exportación.
-- Auditoría de consultas y exportaciones sensibles.
-- Política de retención y eliminación.
-- No enviar datos personales o de nómina a modelos externos sin base legal/consentimiento aplicable, controles por tenant, minimización/redacción y trazabilidad.
+## 8. Migraciones y versionado (real y reglas)
 
-## 9. Archivos, tareas y eventos
+- **Tenant**: cada módulo declara `schema_version` y `migrations {n: fn}`; el núcleo aplica, por tenant y en orden, los pasos `v > versión registrada` en `schema_versions(scope=<módulo>)`, con commit por paso. `init_db` corresponde al paso 1. Si un paso falla: rollback del paso, error visible y el tenant no se marca listo (se reintenta en la siguiente petición). Implicación: **un cambio de esquema sin subir versión ni migración numerada nunca llega a tenants existentes**.
+- **Central**: sin versionado formal equivalente; `CREATE TABLE IF NOT EXISTS` + ALTERs de compatibilidad idempotentes al arrancar. Deuda a cerrar con una política explícita (ver auditoría A2).
+- **Reglas obligatorias** (detalle en `CODEX_DEVELOPMENT_RULES.md`): migraciones siempre numeradas e incrementales, transaccionales donde SQLite lo permita, idempotentes cuando aplique, con copia previa para migraciones sensibles y pruebas desde BD vacía y desde la versión anterior en CI.
+- **Dinero**: enteros en **unidades menores** (`*_cents INTEGER`) en todas las tablas; la conversión recibe decimal vía `Decimal` con redondeo half-up en la frontera (patrón Impuestos) y los floats quedan solo para presentación (`cents/100`) o magnitudes no monetarias (horas/días). `float` está prohibido como almacenamiento de importes.
 
-- Introducir una interfaz de almacenamiento; no acoplar módulos a rutas locales.
-- Migrar documentos a object storage S3 compatible con claves no predecibles y permisos temporales.
-- Guardar metadatos y tenant propietario en PostgreSQL.
-- Si aparecen trabajos largos (PDF masivos, notificaciones, importaciones), usar cola y workers.
-- Para eventos que deban sobrevivir a fallos, usar patrón outbox transaccional.
-- No añadir Redis/colas antes de que existan trabajos que lo justifiquen.
+## 9. Seguridad y autorización (real hoy)
 
-## 10. Observabilidad y operación
+- **Autenticación**: correo + contraseña (PBKDF2-HMAC-SHA256, 600k iteraciones, rehash al login si la iteración guardada es menor); mínimo 8 caracteres. Sin MFA ni recuperación por token todavía (propuestos, no implementados).
+- **CSRF**: toda mutación exige al menos una señal infalsificable sin redirección cross-site: `Origin` coincidente con `Host`, o `Sec-Fetch-Site: same-origin/none`, o header propio `X-ERP-Request: 1` (que envía el kit). Si el `Origin` no coincide (proxy TLS), la decisión cae a las otras dos señales, nunca a "permitir".
+- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Brecha conocida**: dentro del tenant no hay permisos finos — cualquier miembro puede mutar/exportar en Gastos y Nómina (auditoría A1). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
+- **Adjuntos**: fotos de Gastos con sniff por magic-bytes (JPEG/PNG/WebP/GIF/PDF, máx. 8MB, 6 por gasto), servidas solo si constan en la BD del tenant que las pide; logo de empresa en `uploads/<tenant>/`. Los exports se generan en memoria y no se persisten.
+- **Documentos fiscales**: el 606 exporta el TXT oficial byte-compatible con la app original (suite dorada en CI); la inmutabilidad de documentos fiscales emitidos y su corrección vía documentos autorizados son reglas del modelo de dominio a implementar con Facturación (§ siguiente fase documental).
 
-- Logs estructurados con `request_id`, `tenant_id` (no datos personales), actor y módulo.
-- Métricas de latencia, errores, uso de DB, colas y estado de migraciones.
-- Health checks separados: liveness y readiness.
-- Backups automáticos cifrados y pruebas periódicas de restauración.
-- Secretos fuera de la imagen y del repositorio.
-- Contenedor ejecutado como usuario no root, dependencias fijadas y escaneo de vulnerabilidades.
-- HTTPS obligatorio en producción.
-- Entornos separados: desarrollo, staging y producción.
+## 10. Integración entre módulos y evolución
 
-## 11. Calidad y CI
+Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesión y registro de herramientas/buscador/dashboard. La evolución aprobada en esta fase documental es converger sobre un **dominio central dentro del tenant** (sucursales/almacenes, contactos, productos, inventario, ventas, compras, facturación, finanzas — ver `CORE_DOMAIN_MODEL.md`), con las reglas:
 
-La CI debe evolucionar para ejecutar:
-- formato, lint y análisis estático;
-- type checking gradual;
-- pruebas unitarias y de integración;
-- PostgreSQL real para pruebas de integración;
-- migraciones desde cero y desde versión anterior;
-- pruebas de aislamiento entre tenants;
-- pruebas de permisos, sesiones, CSRF y suscripciones;
-- pruebas de concurrencia e idempotencia;
-- escaneo de dependencias y secretos;
-- smoke tests de flujos completos de Gastos y Nómina.
+- Una sola entidad por concepto compartido (contacto ≠ tablas separadas de cliente/proveedor; empleado deja de ser privado de Nómina).
+- Los módulos existentes conservan sus tablas actuales dueñas (Gastos/Nómina/Impuestos no se reescriben); las integraciones futuras referencian las entidades centrales por FK al agregarlas, sin duplicarlas.
+- **Inventario como fuente de verdad por movimientos**: el historial (`StockMovement`) manda; los saldos son proyección; transferencias atómicas; reservas ≠ salidas físicas; ajustes con motivo/usuario/auditoría. (Diseño en el documento de dominio; **sin implementar tablas en esta fase**.)
+- Un pedido comercial no es una factura fiscal (§ facturación en el modelo de dominio), y la numeración fiscal respeta las reglas DGII aplicables (sin asumir secuencia independiente por sucursal).
 
-Una CI verde de sintaxis y smoke tests es una señal útil, pero no equivale a una auditoría de seguridad o de producción.
+## 11. Operación
 
-## 12. Decisiones que deben mantenerse abiertas
+- **Despliegue**: un servicio Docker (`docker-compose.yml`), sin estado fuera del volumen montado (BDs + `uploads/`). El servidor no hace backups por sí solo: existe `scripts/backup.py` (copia consistente de central + tenants + uploads, manifiesto sha256, cifrado opcional con passphrase, rotación) que debe programarse externamente (cron); restaurar exige detener el servicio.
+- **Calidad**: CI en GitHub Actions con 4 suites (`smoke`, `impuestos606`, `tenant_isolation`, `vacation_fifo`) + sintaxis Python/JS. Las suites corren sobre copias temporales del árbol, nunca sobre las BDs vivas.
+- **Observabilidad actual**: health endpoint, auditoría central (best-effort) y eventos de landing sin retención — crecerán sin purga hasta que se defina una política (auditoría M8).
 
-1. Shared-schema con RLS frente a DB-per-tenant para el primer grupo de clientes.
-2. Si React es necesario o TypeScript progresivo sobre el frontend actual basta.
-3. Proveedor de object storage y región de datos.
-4. Proveedor de email, pagos y facturación.
-5. Política de retención, residencia y cumplimiento aplicable a los clientes.
-6. Límites por plan: usuarios, almacenamiento, empresas, documentos y módulos.
+## 12. Decisiones cerradas y abiertas
 
-Estas decisiones deben cerrarse con datos de uso, requisitos contractuales y coste operativo, no por preferencia tecnológica aislada.
+**Cerradas**
+
+1. SQLite vigente: central compartida + una BD por tenant; **PostgreSQL no es el destino inmediato** (re-evaluar solo con evidencia de contención/escala medida).
+2. Monolito modular Python+JS vanilla; sin microservicios ni Redis sin necesidad demostrada.
+3. Company vive en el Core; el tenant no crea una segunda Company. Jerarquía `Company → Branch → Warehouse → WarehouseLocation` (§5.1) como modelo objetivo.
+4. Suscripción fail-closed con gracia readonly; instalación ≠ activación (toggle sin borrar datos).
+5. Dinero en enteros de unidades menores; historial de movimientos como fuente de verdad del inventario (cuando se implemente).
+6. Comercio electrónico como segunda etapa; **sin marketplace en esta fase**.
+
+**Abiertas** (se resuelven en el modelo de dominio / plan de migración de esta rama)
+
+1. Dueño único de la identidad fiscal de la empresa (hoy partida entre `companies`, `settings.company` y `f606_tax_id`) y de la moneda del tenant.
+2. Alcance de permisos finos por rol/acción y por sucursal/almacén, y su migración en Gastos/Nómina.
+3. Política de retención para `events`/`audit_events` y de backups programados.
+4. Momento y forma de adoptar el dominio central (contactos/productos) sin reescribir los módulos actuales.
