@@ -1,7 +1,7 @@
 # Modelo de dominio del Core
 
-- **Estado:** diseño aprobado para revisión — **sin implementar** (esta fase es documental; no se crean tablas de Productos/Inventario todavía).
-- **Rama:** `docs/core-domain-model` sobre `main` @ `cffa174`.
+- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **entidades aún sin implementar**: ningún módulo crea todavía las tablas de este modelo; llegan por etapas según `MIGRATION_PLAN.md`.
+- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174`.
 - **Contexto:** monolito modular Python + SQLite central del Core SaaS + SQLite independiente por tenant (ver `ARCHITECTURE.md` §2). Este documento define las entidades compartidas que los módulos presentes y futuros deben reutilizar en vez de duplicar.
 
 ## 1. Principios del modelo
@@ -232,8 +232,8 @@ Ninguna convergencia exige reescribir los módulos en esta fase: se documenta el
 - **Auditoría**: crear/editar/anular/emitir/pagar/ajustar son operaciones sensibles auditables con actor y motivo cuando aplique (§7 de la auditoría técnica marca los huecos actuales a cerrar).
 - **Estados**: cada documento con ciclo explícito y transiciones validadas en backend (nunca solo en la UI); borradores editables, emitidos inmutables (§6.1).
 
-## 11. Fuera de alcance en esta fase
+## 11. Fuera de alcance de la fase documental (ya cerrada)
 
-- Crear cualquier tabla de Productos/Inventario/Ventas/Compras/Finanzas o de la jerarquía de sucursales (solo diseño).
+- Crear cualquier tabla de Productos/Inventario/Ventas/Compras/Finanzas o de la jerarquía de sucursales (solo diseño; la implementación va por las etapas del plan de migración).
 - Marketplace y comercio electrónico (segunda etapa; el catálogo compartido los deja preparados).
 - Cambiar código, migraciones o datos de los módulos existentes.

@@ -1,7 +1,7 @@
 # Arquitectura del ERP
 
 - **Estado:** vigente (describe el sistema real sobre `main` @ `cffa174` y la arquitectura objetivo aprobada en este documento).
-- **Rama de trabajo del modelo de dominio:** `docs/core-domain-model`.
+- **Modelo de dominio:** aprobado y fusionado a `main` (`505f887`); ver `CORE_DOMAIN_MODEL.md`.
 - Este documento reemplaza la propuesta anterior (FastAPI/PostgreSQL como destino). La decisión de persistencia vigente es la contraria y queda cerrada en §2.
 
 ## 1. Principios
@@ -72,7 +72,7 @@ Lo que **no** vive en la central (sorpresa frecuente, verificado): `settings`, `
 
 Cada empresa opera sobre su propio archivo SQLite. Contenido:
 
-- **Configuración del tenant**: tabla `settings` (clave/valor): `currency`, `company` (del core) y claves con scope de módulo (`f606_*` en Impuestos; claves de cálculo salarial en Nómina). Ver deuda M2/M3 en la auditoría: sin namespace único ni moneda única todavía; el modelo de dominio (parte 2) fija el dueño de cada clave.
+- **Configuración del tenant**: tabla `settings` (clave/valor): `currency`, `company` (del core) y claves con scope de módulo (`f606_*` en Impuestos; claves de cálculo salarial en Nómina). La identidad fiscal de la empresa tiene fuente única en el `CompanyFiscalProfile` del tenant (modelo de dominio §2.1; absorbe `f606_tax_id`/`settings.company` en la Etapa 3 del plan); el namespace de las demás claves y la moneda única siguen como deuda M2/M3 de la auditoría hasta la Etapa 1.
 - **Registro local de módulos**: `installed_modules` (activado por defecto al descubrirse, flag por tenant) y `schema_versions` (scope `core` + scope por módulo).
 - **Datos de módulos**: tablas con prefijo inequívoco por módulo (§7).
 - **Datos de trabajo del núcleo en el tenant**: conversaciones/pendientes IA, logo de empresa en `uploads/<tenant>/`.
@@ -163,10 +163,12 @@ Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesi�
 4. Suscripción fail-closed con gracia readonly; instalación ≠ activación (toggle sin borrar datos).
 5. Dinero en enteros de unidades menores; historial de movimientos como fuente de verdad del inventario (cuando se implemente).
 6. Comercio electrónico como segunda etapa; **sin marketplace en esta fase**.
+7. **Identidad fiscal de la empresa con dueño único**: el `CompanyFiscalProfile` del tenant (separado de los contactos externos) absorbe el RNC y el nombre legal hoy repartidos entre `companies`, `settings.company` y `f606_tax_id` (modelo de dominio §2.1; adopción en la Etapa 3 del plan, sin reescribir históricos).
+8. **Adopción del dominio central por etapas** (fundación → contactos → catálogo → inventario → compras/ventas/finanzas) sin reescribir los módulos actuales; las referencias a usuarios del Core desde la BD del tenant se validan en aplicación (sin FKs entre archivos) y se comprueba acceso por sucursal/almacén siempre en backend.
 
-**Abiertas** (se resuelven en el modelo de dominio / plan de migración de esta rama)
+**Abiertas** (decisiones o políticas aún no fijadas; su implementación va por etapas del plan)
 
-1. Dueño único de la identidad fiscal de la empresa (hoy partida entre `companies`, `settings.company` y `f606_tax_id`) y de la moneda del tenant.
-2. Alcance de permisos finos por rol/acción y por sucursal/almacén, y su migración en Gastos/Nómina.
-3. Política de retención para `events`/`audit_events` y de backups programados.
-4. Momento y forma de adoptar el dominio central (contactos/productos) sin reescribir los módulos actuales.
+1. Moneda del tenant con fuente única (hoy conviven `settings.currency` libre y `plans.currency`).
+2. Alcance exacto de permisos finos por rol/acción y por sucursal/almacén, y su migración en Gastos/Nómina (Etapa 1).
+3. Política de retención para `events`/`audit_events` y programación de backups (la herramienta existe; falta la política operativa).
+4. Forma exacta de convergencia del empleado de Nómina a contacto rol empleado (Etapa 3 decide migración vs. referencia).

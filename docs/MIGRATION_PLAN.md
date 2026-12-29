@@ -1,8 +1,8 @@
 # Plan de migración y evolución
 
 - **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución desde el estado real sobre `main` @ `cffa174`.
-- **Rama de trabajo actual:** `docs/core-domain-model` (solo documentación).
-- **Puerta de aprobación:** no se implementan Productos ni Inventario hasta que el modelo de dominio (`CORE_DOMAIN_MODEL.md`) esté revisado y aprobado.
+- **Documentación del modelo:** fusionada a `main` (`505f887`, rama `docs/core-domain-model`). El trabajo futuro va en ramas por etapa desde `main`.
+- **Puerta de aprobación (superada):** el modelo de dominio ya fue revisado y aprobado; por eso Productos/Inventario pueden planificarse — pero solo en su orden de etapas (§7 Etapa 4, §8 Etapa 5), sin saltarse la fundación organizacional (Etapa 2) ni Contactos (Etapa 3).
 
 ## 1. Reglas que rigen todas las etapas
 
@@ -70,7 +70,7 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo.
 **Alcance:** `products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices` + administración básica (alta/edición, sin movimientos de stock).
 
 **Dependencias:** Etapas 2–3 (contexto de empresa y contactos listos; el catálogo no depende de sucursales, pero sus precios pueden acotarse por contexto cuando exista ventas).
-**Criterio de salida:** catálogo usable desde cero en un tenant nuevo y en uno actualizado; precios congelables en documentos futuros (todavía sin documentos que los consuman).
+**Criterio de salida:** catálogo usable desde cero en un tenant nuevo y en uno actualizado; precios congelables en documentos futuros (aún sin documentos que los consuman en esta etapa).
 
 ## 8. Etapa 5 — Inventario centralizado por almacén
 
