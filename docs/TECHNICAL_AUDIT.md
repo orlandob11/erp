@@ -1,6 +1,6 @@
 # Auditoría técnica — ERP (núcleo SaaS y módulos)
 
-- **Rama:** `docs/core-domain-model` (documentación; sin cambios de código)
+- **Rama de origen:** `docs/core-domain-model` (histórica; fusionada a `main` en `505f887` — este documento ya forma parte de `main` y describe el estado del código en la base auditada)
 - **Base auditada:** `main` @ `cffa174`
 - **Fecha:** 2026-12-29
 - **Método:** inspección estática del código (`server.py`, `app/`, `modules/gastos`, `modules/nomina`, `modules/impuestos`, `modules/_template`, `modules/_common`), lectura de la documentación previa (`README.md`, `docs/ARCHITECTURE.md`, `docs/MIGRATION_PLAN.md`, `docs/IMPUESTOS_606_PLAN.md`) y verificación de esquema en las BDs locales vivas (solo lectura). No se ejecutaron migraciones ni se modificaron datos; las suites existentes (`smoke`, `impuestos606`, `tenant_isolation`, `vacation_fifo`) se toman como evidencia de CI en verde al momento de la auditoría.
