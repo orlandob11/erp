@@ -731,6 +731,8 @@ def patch_expense(h, m, q):
 def delete_expense(h, m, q):
     if not h.require_auth():
         return
+    if not h.require_admin():
+        return
     conn = h.db()
     try:
         row = conn.execute("SELECT * FROM exp_expenses WHERE id=?", (m.group(1),)).fetchone()
@@ -824,6 +826,8 @@ def get_report(h, m, q):
 def get_report_export(h, m, q):
     if not h.require_auth():
         return
+    if not h.require_admin():
+        return
     conn = h.db()
     try:
         row = _report_row_or_404(h, conn, m.group(1))
@@ -845,6 +849,8 @@ def get_report_export(h, m, q):
 def get_report_pdf(h, m, q):
     if not h.require_auth():
         return
+    if not h.require_admin():
+        return
     conn = h.db()
     try:
         row = _report_row_or_404(h, conn, m.group(1))
@@ -864,6 +870,8 @@ def get_report_pdf(h, m, q):
 
 def get_report_zip(h, m, q):
     if not h.require_auth():
+        return
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -900,6 +908,8 @@ def get_report_zip(h, m, q):
 def post_report_status(h, m, q):
     if not h.require_auth():
         return
+    if not h.require_admin():
+        return
     data = h.body()
     if data is None:
         return h.json({"error": "datos invalidos"}, 400)
@@ -926,6 +936,8 @@ def post_report_status(h, m, q):
 def post_report_payment(h, m, q):
     user = h.require_auth()
     if not user:
+        return
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1034,6 +1046,8 @@ def patch_report(h, m, q):
 def delete_report(h, m, q):
     if not h.require_auth():
         return
+    if not h.require_admin():
+        return
     conn = h.db()
     try:
         row = _editable_report(h, conn, m.group(1))
@@ -1050,6 +1064,8 @@ def delete_report(h, m, q):
 
 def delete_payment(h, m, q):
     if not h.require_auth():
+        return
+    if not h.require_admin():
         return
     conn = h.db()
     try:

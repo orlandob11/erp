@@ -116,9 +116,9 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 
 | Módulo | Propietario funcional | Tablas (prefijo) | Permisos hoy | Esquema |
 |---|---|---|---|---|
-| **Gastos** | Gastos reembolsables: gasto → reporte → envío → pago | `exp_reports`, `exp_expenses`, `exp_photos`, `exp_payments` | Solo `require_auth` (deuda A1) | v1, sin `migrations` |
-| **Nómina** | Empleados, contratos, quincenas/pagos especiales, vacaciones | `pay_employees`, `pay_contracts`, `pay_special_payments`, `pay_periods`, `pay_entries`, `pay_deductions`, `pay_holidays`, `pay_vacations`, `pay_vacation_payouts` | Solo `require_auth` (deuda A1) | v1, sin `migrations` (ALTERs legados en `init_db`) |
-| **Impuestos (606)** | Compras DGII: reportes por periodo y facturas e-CF con datos 606 | `f606_reports`, `f606_invoices` | `require_admin` en ajustes/borrados/backup; resto `require_auth` | v3 con migraciones formales (patrón a seguir) |
+| **Gastos** | Gastos reembolsables: gasto → reporte → envío → pago | `exp_reports`, `exp_expenses`, `exp_photos`, `exp_payments` | `require_admin` en pagos/estado/borrados/exports sensibles; captura ordinaria `require_auth` (Etapa 1 PR A) | v1, sin `migrations` |
+| **Nómina** | Empleados, contratos, quincenas/pagos especiales, vacaciones | `pay_employees`, `pay_contracts`, `pay_special_payments`, `pay_periods`, `pay_entries`, `pay_deductions`, `pay_holidays`, `pay_vacations`, `pay_vacation_payouts` | `require_admin` en empleados/contratos/tasas/corridas/pagos especiales/deducciones/payouts/exports bancarios; captura operativa (horas, vacaciones) `require_auth` (Etapa 1 PR A) | v1, sin `migrations` (ALTERs legados en `init_db`) |
+| **Impuestos (606)** | Compras DGII: reportes por periodo y facturas e-CF con datos 606 | `f606_reports`, `f606_invoices` | `require_admin` en ajustes, cambio de periodo, imports, export, bulk-edit y borrados/backup; captura ordinaria `require_auth` | v3 con migraciones formales (patrón a seguir) |
 
 - **Sin dependencias entre módulos**: ni FKs cruzados ni llamadas API entre sí. El pegamento es el núcleo: misma BD tenant, `settings`, sesión, logo, auditoría y registro en dashboard/buscador/IA.
 - **Copias conocidas a converger** (detalle en el modelo de dominio): proveedor como texto libre en Gastos (`vendor`) y como RNC emisor en Impuestos; empleado solo en Nómina; identidad fiscal de la empresa partida entre `companies`, `settings.company` y `f606_tax_id`.
@@ -169,6 +169,6 @@ Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesi�
 **Abiertas** (decisiones o políticas aún no fijadas; su implementación va por etapas del plan)
 
 1. Moneda del tenant con fuente única (hoy conviven `settings.currency` libre y `plans.currency`).
-2. Alcance exacto de permisos finos por rol/acción y por sucursal/almacén, y su migración en Gastos/Nómina (Etapa 1).
+2. Alcance exacto de permisos finos por rol/acción dentro de cada módulo (Etapa 1 PR A ya aplica `require_admin` en las operaciones sensibles de Gastos/Nómina/Impuestos y las tools administrativas declaran `admin:true`) y su extensión por sucursal/almacén cuando exista el contexto (Etapa 2).
 3. Política de retención para `events`/`audit_events` y programación de backups (la herramienta existe; falta la política operativa).
 4. Forma exacta de convergencia del empleado de Nómina a contacto rol empleado (Etapa 3 decide migración vs. referencia).

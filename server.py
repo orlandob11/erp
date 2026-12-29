@@ -1268,6 +1268,10 @@ def _search_items(conn, user, q):
 
 
 def _exec_tool(tool, user, args):
+    # Defensa en profundidad: la marca admin de la tool se re-verifica aqui,
+    # en el unico punto de ejecucion, sin depender del llamante (chat/confirm).
+    if tool.get("admin") and not (user.get("role") == "admin" or user.get("is_super")):
+        return {"error": "solo administradores"}
     conn = tenant_db(user.get("company_id") or None)
     try:
         return tool["handler"](Ctx(), conn, user, args or {})
