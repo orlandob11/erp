@@ -53,7 +53,7 @@ flowchart LR
 
 - **Un solo servicio Docker** (`docker-compose.yml`, repo montado en `/app`). Sin colas externas: ni siquiera hay Redis; las sesiones colaborativas (escaneo/share de Impuestos) viven en memoria del proceso — consecuencia aceptada y documentada en la auditoría técnica (A3).
 - **SPA shell del core:** navegación entre Home y módulos sin recarga completa, con vistas cacheadas (LRU), CSS por vista y host único para singletons (chat/toast/diálogos). Fuera de `/erp` (landing, login clásico) el SPA no se activa; la carga directa de un módulo (MPA) sigue funcionando.
-- **IA del núcleo:** proveedor/modelo/clave por tenant, chat persistido en la BD del tenant (`ai_chats`, `ai_pending`), herramientas registradas por los módulos con confirmación para las destructivas y gate de admin cuando aplica. Si la IA está desactivada en Cuenta, su interfaz desaparece (ver `docs/CODEX_DEVELOPMENT_RULES.md` en esta misma rama).
+- **IA del núcleo:** proveedor/modelo/clave por tenant, chat persistido en la BD del tenant (`ai_chats`, `ai_pending`), herramientas registradas por los módulos con confirmación para las destructivas y gate de admin cuando aplica. Si la IA está desactivada en Cuenta, su interfaz desaparece (ver `docs/OPENCODE_DEVELOPMENT_RULES.md` en esta misma rama).
 
 ## 4. Core SaaS central (`erp.db`)
 
@@ -108,7 +108,7 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 - **Descubrimiento**: al arrancar, el núcleo escanea `modules/*` (ignora `_`/`·`), exige `module.json` con `id` igual al nombre de carpeta y entrada/`app_dir` válidos, y carga `module.py` con `importlib`. Un módulo inválido se omite (con error visible en el listado de administración) sin tumbar el sistema.
 - **Activación estilo WordPress**: estar en disco ≠ estar activo. Cada tenant guarda su flag en `installed_modules`; desactivar un módulo (Cuenta → Módulos instalados) hace que su página y su API respondan 404 y desaparezca del Home, **conservando carpeta y datos**. Reactivar restaura el acceso sin tocar datos.
 - **Ausencia total** (carpeta borrada): el módulo no aparece en ningún lado (ni registro, ni rutas, ni herramientas IA). Pueden quedar filas huérfanas en `installed_modules`/`schema_versions` y tablas del tenant: inertes si el módulo vuelve (se reconecta con su versión registrada), pero una purga completa es un procedimiento explícito y aparte (copia de seguridad previa incluida).
-- **Contrato**: `register(ctx) -> {init_db, schema_version, migrations?, routes, dashboard?, search?, tools?}`. Las rutas reciben `h` (handler del núcleo: `db()` del tenant en sesión, `require_auth/admin`, `setting`, `audit`, `json/body/send_bytes`…). Detalle completo en `modules/_template/module.py` y en `docs/CODEX_DEVELOPMENT_RULES.md` (esta rama).
+- **Contrato**: `register(ctx) -> {init_db, schema_version, migrations?, routes, dashboard?, search?, tools?}`. Las rutas reciben `h` (handler del núcleo: `db()` del tenant en sesión, `require_auth/admin`, `setting`, `audit`, `json/body/send_bytes`…). Detalle completo en `modules/_template/module.py` y en `docs/OPENCODE_DEVELOPMENT_RULES.md` (esta rama).
 - **Alcance del SPA**: el shell del core monta cada módulo como vista cacheada; los scripts de módulo se ejecutan como módulos ES aislados una sola vez, el CSS propio se activa/desactiva por vista, y el chat/toast/diálogos viven en un host único fuera de las vistas (persisten entre navegaciones).
 
 ## 7. Módulos actuales: propiedad y relaciones (estado real)
@@ -126,7 +126,7 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 
 - **Tenant**: cada módulo declara `schema_version` y `migrations {n: fn}`; el núcleo aplica, por tenant y en orden, los pasos `v > versión registrada` en `schema_versions(scope=<módulo>)`, con commit por paso. `init_db` corresponde al paso 1. Si un paso falla: rollback del paso, error visible y el tenant no se marca listo (se reintenta en la siguiente petición). Implicación: **un cambio de esquema sin subir versión ni migración numerada nunca llega a tenants existentes**.
 - **Central**: sin versionado formal equivalente; `CREATE TABLE IF NOT EXISTS` + ALTERs de compatibilidad idempotentes al arrancar. Deuda a cerrar con una política explícita (ver auditoría A2).
-- **Reglas obligatorias** (detalle en `CODEX_DEVELOPMENT_RULES.md`): migraciones siempre numeradas e incrementales, transaccionales donde SQLite lo permita, idempotentes cuando aplique, con copia previa para migraciones sensibles y pruebas desde BD vacía y desde la versión anterior en CI.
+- **Reglas obligatorias** (detalle en `OPENCODE_DEVELOPMENT_RULES.md`): migraciones siempre numeradas e incrementales, transaccionales donde SQLite lo permita, idempotentes cuando aplique, con copia previa para migraciones sensibles y pruebas desde BD vacía y desde la versión anterior en CI.
 - **Dinero**: enteros en **unidades menores** (`*_cents INTEGER`) en todas las tablas; la conversión recibe decimal vía `Decimal` con redondeo half-up en la frontera (patrón Impuestos) y los floats quedan solo para presentación (`cents/100`) o magnitudes no monetarias (horas/días). `float` está prohibido como almacenamiento de importes.
 
 ## 9. Seguridad y autorización (real hoy)
