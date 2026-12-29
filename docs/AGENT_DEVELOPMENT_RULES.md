@@ -1,0 +1,90 @@
+# Reglas de desarrollo para agentes (Codex / OpenCode)
+
+Normas obligatorias para cualquier desarrollo en este repositorio realizado con agentes de programación —**Codex, OpenCode** u otros— o por personas siguiendo el mismo contrato. En conflicto con costumbres previas, prevalece este documento junto con `ARCHITECTURE.md` y `CORE_DOMAIN_MODEL.md`.
+
+## 1. Alcance y flujo de trabajo
+
+- **Nunca se trabaja directo sobre `main`.** Toda tarea va en su propia rama desde `main` (p. ej. `feat/<tema>`, `fix/<tema>`, `docs/<tema>`), con commits pequeños y verificables.
+- **Alcance cerrado por tarea:** se implementa exactamente lo pedido. Nada de reescribir módulos funcionales, refactors oportunistas ni "mejoras" fuera del objetivo sin pedirlo antes.
+- **Fases documentales separadas de implementación.** Si el modelo de dominio no está aprobado, no se crean tablas de Productos/Inventario ni funcionalidades equivalentes.
+- Módulos = código confiable del servidor (se cargan con `importlib` en el proceso del núcleo): instalar un módulo es confiar en su código, como un plugin de WordPress.
+
+## 2. Contrato de módulos (obligatorio para módulos nuevos)
+
+Referencia viva: `modules/_template/` (plantilla) + esta sección. Descripciones que contradigan al template vigente están obsoletas.
+
+- **Manifiesto** `module.json`: `id` (slug, igual al nombre de carpeta), `name`, `version`, `description`, `entry` (`module.py`), `app_dir` (`app`), `icon` (**obligatorio**, archivo presente), `order`, `shortcuts[]` opcionales.
+- **`register(ctx)` devuelve:** `{init_db, schema_version, migrations?, routes, dashboard?, search?, tools?}`.
+  - `routes`: lista `(método, regex, fn)` con path completo `/api/modules/<id>/...`; cada `fn(h, match, query)` recibe el handler `h` del núcleo.
+  - `dashboard(conn, ctx)`: aporte al Home (insignia + sublabel); debe ser barato (conteos indexados, sin escaneos pesados).
+  - `search(ctx, conn, user, q)`: resultados con URL **dentro de la página del módulo** (el núcleo valida el prefijo).
+  - `tools`: `{name: ^[a-z0-9_]+$, label, description, parameters, handler(ctx, conn, user, args), admin?, destructive?}`. Las destructivas exigen confirmación del chat (las arma el núcleo); las `admin` exigen rol admin/super.
+- **`ctx` solo entrega** `setting/set_setting`, `now`, `tenant_id(conn)`, `logo_bytes/logo_dataurl`. El resto viene por `h`: `h.db()` (tenant en sesión), `h.require_auth()`, `h.require_admin()`, `h.require_super()`, `h.json()`, `h.body()`, `h.send_bytes()`, `h.serve_photo()`, `h.audit(...)`, `h.setting/set_setting`. **Patrón real** (documentado porque las rutas no reciben `ctx`): capturar el ctx de registro en un global del módulo (`_CTX`) para usarlo en handlers/dashboard/tools.
+- **Frontend del módulo:** cargar el kit del core (topbar/tabbar/kit/spa), no copias locales; scripts propios en `app/` con `?v=` versionado y bump al modificarlos. Compartir por el kit: diálogos/sheets/toast, `api()`, escáner QR (`ERP.scanQR` + feedback del core), chat IA (sin reimplementarlo), carga/skeleton.
+
+## 3. Persistencia
+
+- **SQLite por tenant, sin excepciones de dominio:** las tablas del módulo viven en la BD del tenant de la empresa en sesión (`h.db()`); nunca en la central. Sin columna `tenant_id` en tablas del tenant (el aislamiento es el archivo).
+- **Prefijos inequívocos** por módulo en tablas e índices (p. ej. `exp_*`, `pay_*`, `f606_*`); claves foráneas con `ON DELETE` explícito; índices para FKs y campos de búsqueda/filtro frecuentes.
+- **Dinero: enteros en unidades menores** (`*_cents INTEGER`). Entrada decimal → conversión con `Decimal` half-up en la frontera. **Prohibido** almacenar importes en `float`/`REAL` (los `REAL` son solo para horas/días/magnitudes no monetarias). La API puede exponer el derivado `cents/100` para presentación, pero la persistencia es entera.
+- **Identificadores y fechas:** ids de texto con prefijo (`<prefijo>_<hex>`), timestamps ISO-8601 UTC en texto, siguiendo el estilo existente del módulo anfitrión.
+- **Settings del tenant:** claves del módulo **con prefijo** (`<modulo>_<clave>`); las del core se leen con `h.setting` y solo se escriben desde Cuenta. Nada de claves sin namespace nuevo.
+- **Archivos:** en `uploads/<tenant_id>/` servidos por el módulo con chequeo de pertenencia en la BD del tenant (sniff por magic-bytes, límites de tamaño/cantidad explícitos); nunca rutas construidas con entrada del usuario sin validar.
+- **Entidades compartidas, una sola vez** (dominio central, ver `CORE_DOMAIN_MODEL.md`): contactos (una tabla con roles, nunca `clientes`/`proveedores` separadas), productos/variantes/listas de precio, sucursales/almacenes/ubicaciones, cuentas, periodos. Un módulo **no** crea su versión local de estas entidades; las referencia (FK al agregarlas) o registra su convergencia en el plan.
+
+## 4. Migraciones de esquema
+
+- Todo cambio de esquema en un módulo existente va como **paso numerado nuevo**: subir `schema_version` y agregar `{n: fn}` a `migrations`. `init_db` (paso 1) no se edita para "arreglar" tenants existentes: los `CREATE IF NOT EXISTS` no llegan a quien ya tiene la tabla.
+- Cada paso: transaccional, idempotente cuando aplique (p. ej. `PRAGMA table_info` ante `ADD COLUMN`), sin destruir datos; migraciones destructivas solo tras confirmar que ninguna versión activa depende de la estructura anterior (ver plan §11).
+- **Pruebas obligatorias por migración:** instalar desde BD vacía **y** actualizar desde la versión anterior inmediata, en CI.
+- La BD central sigue hoy la política de `CREATE IF NOT EXISTS` + ALTERs de compatibilidad al arrancar; cualquier cambio nuevo ahí debe ser idempotente y no asumir BD vacía.
+- Copia de seguridad previa verificada antes de migraciones sensibles en tenants reales (`scripts/backup.py`).
+
+## 5. Autorización y seguridad
+
+- **El backend manda.** Toda ruta verifica en servidor: sesión (`require_auth` mínimo), **admin** en operaciones sensibles (tasas, pagos, borrados, exports con datos bancarios/fiscales, ajustes, backups) y, desde la Etapa 2 del plan, **acceso a la sucursal/almacén** del recurso (`user_branch_access`/`user_warehouse_access`). Ocultar botones en la UI **no** es autorización.
+- **Referencias cross-DB a usuarios:** los usuarios viven en la central y las tablas del tenant no pueden tener FK hacia allá. Toda referencia a un usuario del Core desde el tenant (`user_branch_access`, `user_warehouse_access`, `created_by`…) se valida **en aplicación**: al escribir se comprueba membresía activa en la central; al autorizar se revalida contra la membresía vigente (la fila del tenant sola nunca concede); al perder la membresía se revocan accesos y sesiones en cascada; una fila huérfana deniega siempre y se limpia auditada (detalle en `CORE_DOMAIN_MODEL.md` §2).
+- **Roles**: la membresía activa por empresa es la fuente de rol/activo; `is_super` solo gobierna plataforma (`/super/`, planes, empresas). Sin membresía activa no hay sesión de tenant (fail-closed).
+- **CSRF heredado, no reinventar:** el núcleo ya exige señal de origen en toda mutación (`_mutation_ok`); los módulos no agregan chequeos paralelos ni los debilitan. El frontend usa siempre el `api()` del kit (header propio + credenciales).
+- **Auditoría obligatoria** (`h.audit`) en: crear/editar/borrar registros sensibles, pagos, cambios de estado, exportaciones, importaciones, ajustes y cualquier operación sobre dinero o documentos fiscales — con actor, recurso y detalle útil (nunca contraseñas, tokens ni contenido sensible en el detalle).
+- **Secretos** fuera del código y de los logs (variables de entorno / settings del tenant); las claves IA jamás viajan al navegador (solo máscaras).
+- **Suscripción:** respetar el bloqueo fail-closed y la gracia readonly del núcleo; no agregar atajos que muten en readonly salvo las exenciones ya definidas por el core.
+
+## 6. Dinero, documentos e inventario (reglas de dominio)
+
+- **Documentos emitidos inmutables:** factura/asiento/movimiento ya aplicado no se edita ni se borra; se corrige con documento nuevo (nota de crédito, contramovimiento, asiento de ajuste) referenciando al original.
+- **Pedido ≠ factura; recepción ≠ pago.** Tres hechos separados con sus líneas y estados (§§6–7 del modelo de dominio).
+- **Inventario = movimientos:** prohibido ajustar saldos directamente desde pantallas o endpoints; toda variación entra como `StockMovement` (con motivo/usuario en ajustes) y el saldo se reconstruye desde el historial. Transferencias atómicas (salida+entrada en una transacción). Reservas no son salidas físicas.
+- **Precios congelados en líneas** al emitir/confirmar el documento; cambiar listas de precio nunca reescribe documentos.
+- **Secuencias fiscales** asignadas transaccionalmente, sin reutilizar números; la configuración respeta la norma DGII vigente (sin asumir secuencia por sucursal).
+- **`Payment` ≠ hecho financiero:** el documento de pago (cobro a cliente o pago a proveedor) representa la operación comercial y sus asignaciones (`PaymentAllocation` / `VendorPaymentAllocation`, que definen el saldo por cobrar/pagar por documento); el hecho económico único en caja/banco es su `FinancialTransaction` enlazada **1:1**, generada en la misma transacción. Prohibido registrar ambos como movimientos independientes o recapturar un hecho ya registrado por otro módulo.
+- **Transferencias entre cuentas propias:** siempre vía `AccountTransfer` atómica con sus dos patas enlazadas (salida de origen y entrada a destino por el mismo monto); prohibido mover saldos entre cuentas con un solo movimiento o con dos registros manuales sin el documento que los relacione.
+
+## 7. Frontend / SPA
+
+- Reusar el kit del core (topbar, tabbar, sheets/dialogs/toast, skeleton/loader, chat, escáner) antes de crear componentes locales; lo que sea de un solo módulo vive en su `app/`, lo compartido sube al kit.
+- **Estado por vista:** en SPA las vistas cacheadas duplican ids; todo lookup debe acotarse a la vista activa (patrón `$` del kit y `ERP.activeViewEl`) y los listeners globales no deben asumir un único DOM de módulo (nada de `document.querySelectorAll` sin acotar para paneles/tabs/estados por módulo).
+- **Carga:** contenido real oculto tras skeleton hasta que llega la data; el FAB `+` nace oculto y aparece solo cuando el módulo asigna su acción (`ERP.setFab`); nada de información en vivo precargada en hubs/enlaces (las tarjetas son enlaces, no dashboards encubiertos).
+- Al tocar assets versionados, **subir el `?v=`** en los `index.html` afectados (y `CACHE_NAME` del SW si cambia el shell).
+
+## 8. Pruebas requeridas (antes de merge)
+
+1. **Suites existentes en verde** (CI): `tests/smoke.py`, `tests/impuestos606.py`, `tests/tenant_isolation.py`, `tests/vacation_fifo.py` + sintaxis Python/JS. Local: correr al menos las afectadas por el cambio.
+2. **Permisos**: 401 sin sesión, 403 sin rol/acceso (incl. pruebas negativas por sucursal/almacén cuando apliquen).
+3. **Migraciones**: desde BD vacía y desde la versión anterior (ver §4).
+4. **Aislamiento**: ningún dato de un tenant visible desde otro (patrón de `tenant_isolation.py`); los adjuntos se sirven solo si pertenecen a la BD del tenant.
+5. **Regresión cruzada:** revisar el impacto en Gastos, Nómina e Impuestos aunque el cambio sea de otro módulo (comparten kit, settings y núcleo).
+
+## 9. Prohibido
+
+- Modificar `main` directo, reescribir un sistema/archivo completo "de paso", o iniciar Productos/Inventario antes de la aprobación del modelo de dominio.
+- Introducir PostgreSQL, Redis, microservicios, un ORM o un framework nuevo sin pasar la puerta de decisión del plan de migración (§10) con evidencia medida.
+- Duplicar entidades compartidas (contactos, productos, sucursales, almacenes, cuentas, periodos) dentro de un módulo.
+- Guardar dinero en `float`, editar migraciones ya aplicadas, o despachar un cambio de esquema sin subir versión.
+- Autorizar solo en la interfaz, exponer secretos al navegador, o registrar datos sensibles en logs/auditoría.
+- Dejar código muerto "por si acaso" (utilidades paralelas, módulos fantasma): o se adopta y se prueba, o se elimina en el mismo cambio.
+
+## 10. Documentación en el mismo PR
+
+- `ARCHITECTURE.md` si cambia estructura/contrato; `CORE_DOMAIN_MODEL.md` si cambian entidades/reglas; `MIGRATION_PLAN.md` si cambia el orden de etapas; este documento si cambian las reglas.
+- `README.md` cuando cambie la operación (URLs, variables, comandos, módulos visibles en el Home).

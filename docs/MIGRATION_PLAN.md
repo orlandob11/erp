@@ -1,236 +1,146 @@
-# ERP — Plan de migración incremental
+# Plan de migración y evolución
 
-> Estado: plan propuesto. No representa cambios ya aplicados.
-> Base revisada: rama `main`, commit `cea0d45378a92f65d54b0c6b5e4e395116f57171`.
-> Regla: cada fase termina con pruebas, revisión y una decisión explícita de continuar o detenerse.
+- **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución desde el estado real sobre `main` @ `cffa174`.
+- **Rama de trabajo actual:** `docs/core-domain-model` (solo documentación).
+- **Puerta de aprobación:** no se implementan Productos ni Inventario hasta que el modelo de dominio (`CORE_DOMAIN_MODEL.md`) esté revisado y aprobado.
 
-## 1. Objetivo
+## 1. Reglas que rigen todas las etapas
 
-Evolucionar el ERP actual hacia un SaaS multiempresa seguro y mantenible sin interrumpir el uso real de ADVIBOARD ni perder datos o funcionalidades de Gastos y Nómina.
+1. Sin reescrituras: cada etapa es aditiva e incremental sobre el monolito actual; los módulos existentes no se reconstruyen.
+2. Migraciones numeradas por módulo (`schema_version` + `migrations`), transaccionales, compatibles con instalaciones existentes y **probadas desde BD vacía y desde la versión anterior** en CI.
+3. Nada destructivo en la misma etapa que introduce el reemplazo: primero dualidad/compatibilidad, después (etapa posterior, con evidencia) limpieza.
+4. Sin secretos ni datos personales en logs; operaciones sensibles auditadas.
+5. PostgreSQL/Redis/microservicios: **descartados hasta nueva evidencia** (§10). Este plan no los contiene como pasos.
 
-## 2. Reglas de ejecución
+## 2. Dónde estamos (línea base verificada)
 
-- Trabajar en ramas cortas; `main` siempre desplegable.
-- No hacer una reescritura completa.
-- Antes de cambiar un módulo, documentar sus flujos y contratos actuales.
-- Cada migración debe tener respaldo, verificación y plan de reversión.
-- Mantener compatibilidad temporal cuando el frontend y backend se migren por etapas.
-- No introducir dependencias de infraestructura sin una necesidad concreta.
-- No migrar datos reales hasta validar el procedimiento en una copia restaurada.
+Hecho y en producción: monolito modular con descubrimiento dinámico; multitenancy por BD de tenant con aislamiento físico; membresías con identidad global por correo y cambio de empresa; suscripción fail-closed con gracia readonly; CSRF por señales, sesiones hasheadas, throttle de login; SPA shell con vistas cacheadas; 606 con migraciones formales (v3) y exportación byte-compatible; cola offline y colaboración en vivo del 606; CI con 4 suites en verde.
 
-## 3. Fase 0 — Auditoría técnica completa y línea base
+Deuda priorizada (detalle y evidencia en `TECHNICAL_AUDIT.md`): autorización binaria en Gastos/Nómina (A1), versionado desigual (A2), sesiones SSE solo en memoria (A3), contención SQLite sin medir (A4), backups manuales (A5), identidad fiscal partida en tres sitios y `settings` sin namespace (M2/M3), duplicación de utilidades y `_common` muerto (M4/M5), auditoría parcial (M6), tablas legadas `f606_*` huérfanas en la central (M7).
 
-**Objetivo:** convertir los hallazgos iniciales en una lista reproducible y priorizada.
+La foto por fases del plan anterior queda así: sus Fases 0–3 están **sustancialmente ejecutadas** en otra forma (la que describe `ARCHITECTURE.md`); sus Fases 4–7 (PostgreSQL/Alembic, migración de módulos a nuevo stack, TypeScript/Vite) **se descartan** por la decisión vigente de persistencia.
 
-Tareas:
-- Inventariar rutas HTTP, handlers, servicios, tablas, índices y archivos.
-- Trazar login, sesión, selección de empresa, permisos, suscripción y carga de módulos.
-- Identificar todos los puntos de entrada a consultas SQL y operaciones de archivos.
-- Mapear tablas por tenant y comprobar las claves foráneas/índices.
-- Revisar `server.py`, módulos completos, importación de datos, Docker, workflows y pruebas.
-- Crear diagramas de secuencia para login, acceso a tenant, Gastos y Nómina.
-- Registrar riesgos con evidencia (archivo, función, impacto, probabilidad y prueba).
+## 3. Etapa 0 — Documentación y contrato (esta rama)
 
-Entregables:
-- Inventario de endpoints y tablas.
-- Matriz de autorización por rol/módulo.
-- Mapa de dependencias.
-- Registro de hallazgos P0/P1/P2/P3.
+**Alcance:** auditoría técnica, arquitectura vigente, modelo de dominio, este plan, reglas para OpenCode y README alineado. Sin cambios de código ni de BDs.
 
-**Criterio de salida:** no quedan rutas o tablas críticas sin propietario funcional y tenant definido.
+**Criterio de salida:** documentos revisados y fusionados a `main`; ninguna funcionalidad nueva iniciada.
 
-## 4. Fase 1 — Cerrar riesgos críticos sin cambiar el stack
+## 4. Etapa 1 — Endurecimiento sin dominio nuevo
 
-**Prioridad máxima.**
+Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo.
 
-### 1. Suscripciones fail-closed
-- Eliminar el comportamiento que permite acceso cuando no existe suscripción.
-- Definir estados y política de gracia explícitos.
-- Añadir prueba para tenant sin suscripción, vencido, suspendido y activo.
-- Asegurar que los tenants de desarrollo/prueba tengan un estado explícito, no un bypass accidental.
+1. **Autorización por rol/acción en módulos existentes:** `require_admin` (o permisos por acción nuevos) en tasas de Nómina, marcado de pagos, borrados y exportaciones con datos sensibles; tools IA destructivas de Nómina/Gastos con flag `admin` donde corresponda. Pruebas de permisos 401/403 en CI por rol.
+2. **Versionado de esquema parejo:** Gastos y Nómina suben a migraciones numeradas (mover los ALTERs legados de Nómina a pasos explícitos); política escrita para la central. Pruebas: instalar desde BD vacía y actualizar desde la versión anterior a la nueva, en tenants de prueba.
+3. **Settings con dueño y namespace:** claves de Nómina pasan a `nomina_*`; las del core (`currency`, `company`) exigen admin para escribirse; fuente única de identidad fiscal de la empresa (el `f606_tax_id` se absorbe al `CompanyFiscalProfile` del tenant en la Etapa 3 — entidad propia, no un contacto —, con lectura de compatibilidad mientras tanto).
+4. **`_common` decidido:** o se adopta cableándolo de verdad (sys.path del cargador + semántica alineada) para utilidades compartidas, o se elimina. Nada de código muerto referenciando módulos inexistentes.
+5. **Plantilla `_template` actualizada** al contrato real completo (migraciones, tools, search, icono) para que todo módulo nuevo nazca bien.
+6. **Auditoría completa en operaciones sensibles** (CRUD de empleados/contratos, gastos, tasas): las acciones hoy sin auditar quedan registradas.
+7. **Operación mínima:** backup programado (cron) del script existente con alerta por fallo; política de retención para `events`/`audit_events`; limpieza de las tablas `f606_*` huérfanas de la central **tras verificar** que ningún código las lee/escribe (hoy eso ya es así).
 
-### 2. Inicialización y migraciones
-- Corregir el registro de tenant listo: solo se marca listo si todas las inicializaciones necesarias terminaron correctamente.
-- No silenciar fallos de esquema.
-- Añadir reintento controlado y logs accionables.
-- Evitar carreras de inicialización concurrente.
-- Introducir tabla de versiones de esquema/módulo como transición hacia Alembic.
+**Riesgos:** cambios de permisos rompen flujos si se aplican sin pruebas por rol; mitigación: desplegar primero en modo "registrar intentado" no — mejor: pruebas de regresión por rol en CI y comunicación por tenant afectado en el changelog interno.
+**Compatibilidad:** sin cambios de esquema destructivos; los permisos nuevos pueden denegar acciones antes permitidas a miembros (registrar en notas de despliegue).
 
-### 3. Aislamiento entre tenants
-- Probar accesos por ID de registros ajenos en todos los módulos.
-- Revisar filtros tenant en listados, detalle, edición, borrado, exportación y adjuntos.
-- Revisar endpoints administrativos y tareas en segundo plano.
+**Criterio de salida:** suites existentes + nuevas de permisos/migraciones en verde; ningún tenant con esquema a medio aplicar tras reinicio.
 
-### 4. Sesiones y CSRF
-- Probar expiración, revocación y sesiones de usuarios desactivados.
-- Reforzar CSRF y validación de origen.
-- Forzar cookies seguras en producción.
-- Añadir rate limiting en login y recuperación.
+## 5. Etapa 2 — Fundación organizacional (sucursales y almacenes)
 
-**Criterio de salida:** todas las pruebas de acceso no autorizado fallan de forma segura; las rutas críticas no dependen del comportamiento fail-open.
+**Alcance:** tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`, `user_warehouse_access` (migración aditiva por tenant, numerada).
 
-## 5. Fase 2 — Identidad, membresías y permisos
+- Siembra: una sucursal y un almacén por defecto por tenant existente; las tablas operativas actuales **no** reciben FK retroactivas en esta etapa.
+- Acceso: se siembra acceso total a la sucursal/almacén semilla para los usuarios activos existentes (compatibilidad sin lockout); a partir de ahí, sin fila de acceso = sin acceso, verificado en backend en las APIs nuevas que nazcan con alcance.
+- UI mínima: administración de sucursales/almacenes en Cuenta (solo admin) y selector de contexto donde aplique.
 
-Tareas:
-- Diseñar entidades `users`, `tenants`, `memberships`, `roles`, `permissions`.
-- Definir usuario global y membresía específica por empresa.
-- Permitir que un usuario pertenezca a varias empresas.
-- Diseñar selector de tenant y contexto de sesión.
-- Migrar cuentas existentes conservando hashes de contraseña cuando sea seguro.
-- Resolver colisiones de `username` sin bloquear cuentas válidas.
-- Introducir autorización centralizada reutilizable por los módulos.
+**Dependencias:** Etapa 1 (autorización) — sin ella, el control por sucursal sería cosmético.
+**Riesgos:** lockout masivo si la siembra falla → la siembra y el acceso van en la misma transacción y con prueba de actualización desde tenant real anonimizado/clon en CI.
+**Criterio de salida:** tenant actualizado conserva acceso a todo lo suyo; usuario sin acceso a una sucursal no la ve ni la opera vía API (prueba negativa en CI).
 
-Pruebas:
-- Usuario en una empresa no puede acceder a otra.
-- Usuario en dos empresas cambia de contexto y solo ve los datos de la activa.
-- Suspender membresía revoca acceso sin borrar identidad.
-- Cambio de rol surte efecto en backend inmediatamente.
+## 6. Etapa 3 — Contactos y perfil fiscal único
 
-**Criterio de salida:** la autorización no depende de un `username` global ni de comprobaciones aisladas en cada módulo.
+**Alcance:** `contacts`, `contact_roles`, `contact_addresses`, `contact_persons`, `contact_tax_profiles`.
 
-## 6. Fase 3 — Modularizar el backend actual
+- Siembra de contactos desde valores distintos existentes (vendedores de Gastos, emisores/compradores del 606) **sin reescribir históricos**: los documentos viejos conservan su texto/snapshot.
+- La empresa estrena su `CompanyFiscalProfile` (RNC, régimen; separado de los contactos externos, §2.1 del modelo); Impuestos pasa a leerlo de ahí con fallback a `f606_tax_id` durante una versión (dual-read documentado), y Gastos resuelve vendedores contra contactos cuando el usuario los seleccione (autocompletado actual se mantiene).
+- Empleados de Nómina: se documenta la convergencia (contacto rol empleado) pero **no se migran** en esta etapa salvo que el módulo lo adopte explícitamente.
 
-Tareas:
-- Definir contratos de módulo y manifiestos.
-- Extraer autenticación, tenants, suscripciones, auditoría y registro de módulos del servidor monolítico.
-- Crear capas `api`, `application`, `domain` e `infrastructure`.
-- Reducir `server.py` a bootstrap, middleware y montaje de routers durante la transición.
-- Separar las reglas de negocio de las funciones HTTP.
-- Añadir pruebas de contrato por módulo.
+**Criterio de salida:** un mismo proveedor existe una sola vez y es resoluble desde Gastos e Impuestos; el histórico impreso/exportado no cambia ni un byte.
 
-No hacer:
-- No ejecutar código de módulos subidos por clientes.
-- No desactivar ni borrar datos al desactivar un módulo.
-- No mover toda la lógica en un único PR.
+## 7. Etapa 4 — Catálogo de productos (sin inventario)
 
-**Criterio de salida:** el core puede arrancar, registrar y montar módulos con contratos definidos; Gastos y Nómina conservan sus flujos.
+**Alcance:** `products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices` + administración básica (alta/edición, sin movimientos de stock).
 
-## 7. Fase 4 — PostgreSQL y capa de persistencia
+**Dependencias:** Etapas 2–3 (contexto de empresa y contactos listos; el catálogo no depende de sucursales, pero sus precios pueden acotarse por contexto cuando exista ventas).
+**Criterio de salida:** catálogo usable desde cero en un tenant nuevo y en uno actualizado; precios congelables en documentos futuros (todavía sin documentos que los consuman).
 
-Tareas:
-- Diseñar el esquema PostgreSQL y estrategia de `tenant_id`.
-- Adoptar SQLAlchemy 2 de forma gradual, empezando por un dominio pequeño.
-- Adoptar Alembic para migraciones.
-- Definir transacciones y límites de unidad de trabajo.
-- Implementar RLS como defensa adicional y validar el contexto por transacción.
-- Configurar roles PostgreSQL sin privilegios de bypass.
-- Crear herramientas de exportación/importación SQLite → PostgreSQL con conteos y checksums.
+## 8. Etapa 5 — Inventario centralizado por almacén
 
-Orden sugerido:
-1. ambiente de desarrollo/staging PostgreSQL;
-2. core y un dominio piloto;
-3. módulo Gastos;
-4. Nómina después de validar integridad y controles.
+**Alcance:** `stock_movements`, `stock_balances`, `stock_reservations`, `stock_counts`, `stock_transfers`.
 
-Pruebas obligatorias:
-- Migración desde DB vacía.
-- Migración desde copia representativa de versión anterior.
-- Conteos por tabla y tenant.
-- Checksums o verificaciones de campos críticos.
-- Relaciones huérfanas y restricciones.
-- Pruebas cross-tenant con RLS.
-- Backup y restore completo.
+- Entradas/salidas/ajustes solo vía movimientos; saldos como proyección transaccional; transferencias atómicas entre almacenes (con control de acceso por almacén de la Etapa 2).
+- Lotes/series: columnas preparadas, exigencia solo cuando el producto/almacén los activa.
+- Pruebas específicas: reconstrucción de saldos desde movimientos = saldos guardados; concurrencia de transferencias opuestas sin negativos inconsistentes; reservas no alteran existencia física.
 
-**Criterio de salida:** datos de prueba migran sin pérdida; las pruebas de aislamiento pasan; existe restore probado.
+**Riesgos:** el mayor del plan (es el corazón transaccional nuevo). Mitigación: función única de aplicación de movimientos, tests de propiedad (property-based sobre secuencias aleatorias de movimientos) y despliegue por tenant piloto antes que general.
+**Criterio de salida:** el piloto opera entradas/salidas/transferencias reales con cuadre de saldos verificado en dos cortes.
 
-## 8. Fase 5 — Migrar Gastos como piloto
+## 9. Etapas 6–8 — Compras, Ventas/Facturación, Finanzas
 
-Tareas:
-- Documentar los casos actuales: crear, editar, listar, aprobar, adjuntar, exportar y reportes.
-- Separar reglas de negocio, validaciones, persistencia y endpoints.
-- Migrar tablas y consultas al nuevo repositorio de datos.
-- Mantener temporalmente el contrato frontend existente.
-- Comparar resultados del sistema viejo y nuevo sobre un conjunto de datos de prueba.
+Orden sugerido e dependencias (cada una con su propio plan de etapa antes de implementar):
 
-**Criterio de salida:** paridad funcional demostrada y sin diferencias no explicadas en importes, estados o reportes.
+1. **Compras** (órdenes, recepciones que alimentan inventario, facturas de proveedor, pagos): depende de Contactos (Etapa 3), Catálogo (4) e Inventario (5). La recepción separada del pago se prueba de punta a punta.
+2. **Ventas + Facturación fiscal** (cotizaciones, pedidos, reservas, facturas, notas de crédito, secuencias DGII, pagos/asignaciones): depende de todo lo anterior. La inmutabilidad fiscal y la no-edición de emitidos son criterios de salida duros, con pruebas de concurrencia de secuencias (sin duplicados ni reutilización).
+3. **Finanzas y contabilidad** (cuentas de caja/banco, métodos de pago, transacciones, plan de cuentas, asientos, periodos fiscales): los hechos de Gastos/Nómina/Compras/Ventas se enlazan como origen — **sin recapturarlos**. Cierre de periodo con asientos bloqueados salvo reapertura auditada.
 
-## 9. Fase 6 — Migrar Nómina
+**Comercio electrónico** queda como segunda etapa posterior (catálogo/precios ya preparados); **marketplace, explícitamente fuera** de este plan.
 
-Nómina tiene sensibilidad elevada y debe migrarse después del piloto.
+## 10. Puerta de decisión: PostgreSQL (y otros servicios)
 
-Tareas:
-- Inventariar empleados, contratos, conceptos, deducciones, novedades, corridas, pagos y reportes.
-- Clasificar datos por sensibilidad y definir permisos granulares.
-- Revisar cálculos con casos de referencia aprobados por el negocio.
-- Implementar auditoría de cambios, aprobaciones y exportaciones.
-- Validar integridad de históricos y reportes PDF.
-- Proteger backups y documentos.
-- Revisar el uso de IA: minimización, redacción y autorización antes de transmitir información a terceros.
+PostgreSQL, Redis y microservicios **no** forman parte de este plan. Se re-evaluarían solo si se mide al menos una de estas condiciones con datos de producción:
 
-**Criterio de salida:** conciliación de cálculos y reportes aprobada; auditoría y controles de acceso validados con casos reales anonimizados.
+- `database is locked` sostenido pese a WAL/`busy_timeout` y ajustes de escritura (evidencia: logs/tiempos por endpoint),
+- un tenant cuyo volumen haga inviables los respaldos/copias por archivo o los listados actuales tras optimización normal (índices/consultas),
+- una necesidad real y demostrada de múltiples procesos/instancias simultáneas (hoy el diseño asume proceso único: sesiones SSE en memoria, locks de inicialización).
 
-## 10. Fase 7 — Frontend y experiencia SaaS
+Si se cruza, la migración se aborda como proyecto propio con doble escritura/ventana y no como paso silencioso de una etapa.
 
-- Mantener la interfaz actual durante la estabilización del backend.
-- Añadir TypeScript y Vite gradualmente.
-- Centralizar cliente HTTP, manejo de sesión, errores y tenant activo.
-- Crear componentes reutilizables para navegación, formularios, tablas y estados.
-- Evaluar React solo cuando la complejidad de la interfaz y el coste de mantenimiento lo justifiquen.
-- No duplicar lógica de autorización en frontend; el backend sigue siendo la autoridad.
+## 11. Estrategia de despliegue y reversión
 
-## 11. Fase 8 — Operación comercial y producción
+Para cada etapa:
 
-Antes de incorporar clientes externos:
-- separación de desarrollo, staging y producción;
-- HTTPS obligatorio y secretos fuera del repositorio;
-- contenedores no-root y dependencias fijadas;
-- logs estructurados y métricas;
-- backups cifrados y pruebas de restauración;
-- alertas de errores, capacidad y fallos de migración;
-- límites y cuotas por plan;
-- flujo de alta/baja de tenant y soporte;
-- términos, privacidad, retención y exportación/eliminación de datos;
-- pruebas de carga con concurrencia representativa;
-- proceso de incidentes y recuperación.
+1. respaldo verificado (script existente, restauración probada al menos una vez por etapa);
+2. despliegue a staging (copia del árbol + BDs anonimizadas o clonadas);
+3. ejecutar migraciones y pruebas automáticas (incl. actualización desde la versión anterior);
+4. validar flujos manuales críticos (incl. prueba negativa de permisos/aislamiento);
+5. desplegar con ventana y observabilidad (revisar errores y tiempos);
+6. comparar errores y métricas pre/post;
+7. mantener procedimiento de rollback (código anterior + BD restaurada) o forward-fix documentado antes de desplegar.
 
-## 12. Matriz de prioridad
+Las migraciones destructivas se posponen hasta confirmar que ninguna versión activa depende de la estructura anterior; el orden de cada migración y su reversa/forward-fix quedan escritos en el PR de la etapa.
+
+## 12. Definition of Done para cada PR
+
+- [ ] Alcance pequeño y objetivo verificable, en rama desde `main`.
+- [ ] Pruebas nuevas para el comportamiento cambiado (incl. permisos y tenant cuando aplique; actualización de esquema desde BD vacía **y** desde la versión anterior cuando haya migración).
+- [ ] Migraciones reversibles o estrategia de forward-fix documentada.
+- [ ] Sin secretos ni datos personales en logs; operaciones sensibles auditadas.
+- [ ] Documentación actualizada (este plan, `ARCHITECTURE.md`, modelo de dominio si toca entidades).
+- [ ] CI verde (las 4 suites).
+- [ ] Revisión de impacto en Gastos, Nómina e Impuestos.
+- [ ] Plan de despliegue y reversión si afecta producción.
+- [ ] Sin duplicar entidades compartidas (contactos, productos, sucursales, almacenes) en el módulo nuevo.
+
+## 13. Matriz de prioridad vigente
 
 | Prioridad | Trabajo | Motivo |
 |---|---|---|
-| P0 | Suscripción fail-closed | Evitar acceso no autorizado por estado ausente |
-| P0 | Inicialización/migraciones fiables | Evitar tenants con esquema incompleto |
-| P0 | Pruebas de aislamiento | Riesgo de fuga de datos |
-| P1 | Identidad y membresías | Base correcta para multiempresa |
-| P1 | CSRF, sesiones, MFA y auditoría | Endurecimiento SaaS |
-| P1 | Contrato de módulos | Escalabilidad del producto |
-| P1 | PostgreSQL + Alembic | Persistencia y evolución robustas |
-| P2 | Piloto Gastos | Validar arquitectura con riesgo acotado |
-| P2 | Migración Nómina | Migrar con controles reforzados |
-| P2 | TypeScript/Vite | Mantenibilidad frontend |
-| P3 | Redis/workers | Solo cuando haya carga asíncrona |
-| P3 | Microservicios | No recomendados hasta tener necesidad real |
-
-## 13. Estrategia de despliegue y reversión
-
-Para cada fase:
-1. respaldo verificado;
-2. despliegue a staging;
-3. ejecutar migraciones y pruebas automáticas;
-4. validar flujos manuales críticos;
-5. desplegar con ventana y observabilidad;
-6. comparar errores y métricas;
-7. mantener procedimiento de rollback o forward-fix documentado.
-
-Las migraciones destructivas deben posponerse hasta confirmar que ninguna versión activa depende de la estructura anterior.
-
-## 14. Definition of Done para cada PR
-
-- [ ] Alcance pequeño y objetivo verificable.
-- [ ] Pruebas nuevas para el comportamiento cambiado.
-- [ ] Pruebas de permisos y tenant cuando aplique.
-- [ ] Migraciones reversibles o estrategia de forward-fix documentada.
-- [ ] Sin secretos ni datos personales en logs.
-- [ ] Documentación actualizada.
-- [ ] CI verde.
-- [ ] Revisión de impacto en Gastos y Nómina.
-- [ ] Plan de despliegue y reversión si afecta producción.
-
-## 15. Primeros cinco PR sugeridos
-
-1. **Tests de seguridad multi-tenant:** convertir los riesgos identificados en pruebas que reproduzcan el fallo.
-2. **Fail-closed de suscripciones:** corregir el acceso por suscripción ausente y cubrir estados.
-3. **Inicialización segura:** no marcar tenant listo si falla cualquier inicialización.
-4. **Diseño de identidad/membresías:** migración compatible y pruebas de usuarios multiempresa.
-5. **Contrato de módulos:** manifiesto, versión, dependencias, permisos y lifecycle.
-
-No empezar por PostgreSQL ni por React: primero cerrar las condiciones de seguridad e integridad que pueden contaminar cualquier arquitectura futura.
+| P0 | Autorización por rol/acción en módulos existentes | Deuda de seguridad inmediata (A1) |
+| P0 | Versionado de esquema parejo (Gastos/Nómina + política central) | Evitar deriva silenciosa (A2) |
+| P0 | Backups programados y retención | Pérdida de datos / crecimiento sin control (A5/M8) |
+| P1 | Namespace y dueño de `settings`; identidad fiscal única | Base para el dominio central (M2/M3) |
+| P1 | Plantilla `_template` y decisión sobre `_common` | Todo módulo nuevo nace bien (M5/M9) |
+| P2 | Fundación organizacional (sucursales/almacenes/accesos) | Prerrequisito de inventario por sede |
+| P2 | Contactos y perfil fiscal | Eliminar duplicación cliente/proveedor |
+| P3 | Catálogo de productos | Prerrequisito de compras/ventas |
+| P3 | Inventario por almacén | Corazón transaccional nuevo |
+| P4 | Compras → Ventas/Facturación → Finanzas | Flujos completos sobre lo anterior |
+| Futuro condicionado | PostgreSQL / Redis / multi-proceso | Solo con evidencia medida (§10) |
