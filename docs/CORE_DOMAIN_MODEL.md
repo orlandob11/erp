@@ -172,7 +172,8 @@ flowchart LR
 | `PurchaseOrder` / `PurchaseOrderLine` | Pedido al proveedor (contacto con rol proveedor), cantidades y precios pactados. |
 | `GoodsReceipt` / `GoodsReceiptLine` | **Recepción física**: entra al inventario (movimientos) al recibirse, parcial o totalmente; no implica pago. |
 | `SupplierBill` / `SupplierBillLine` | Factura del proveedor (registro contable/fiscal de la compra): se concilia contra recepciones (3-way match: orden ↔ recepción ↔ factura). |
-| `VendorPayment` | Documento operativo del pago al proveedor: espejo de `Payment` en compras (saldar facturas de proveedor vía asignaciones). Genera **un** `FinancialTransaction` de egreso (1:1) como hecho económico; la recepción de mercancía no se marca "pagada" por recibirla, ni la factura se salda por recibirla. |
+| `VendorPayment` | Documento operativo del pago al proveedor: espejo de `Payment` en compras. Genera **un** `FinancialTransaction` de egreso (1:1) como hecho económico (§8); la recepción de mercancía no se marca "pagada" por recibirla, ni la factura se salda por recibirla.
+| `VendorPaymentAllocation` | Equivalente a `PaymentAllocation` en compras: enlaza cada `VendorPayment` con la(s) factura(s) de proveedor saldadas y el monto aplicado a cada una (Σ asignaciones ≤ monto del pago). Es lo que define el **saldo por pagar** de cada factura de proveedor (total − Σ asignaciones vivas): un pago puede repartirse entre varias facturas y una factura puede recibir pagos parciales de varios `VendorPayment`, sin tocar jamás la recepción ni el hecho financiero (que es único por pago). |
 
 La separación recepción/pago es obligatoria: tres momentos distintos (pedir, recibir, pagar) con sus propias líneas y estados.
 
@@ -182,6 +183,8 @@ La separación recepción/pago es obligatoria: tres momentos distintos (pedir, r
 erDiagram
     CASH_ACCOUNT ||--o{ FINANCIAL_TRANSACTION : movimientos
     BANK_ACCOUNT ||--o{ FINANCIAL_TRANSACTION : movimientos
+    ACCOUNT_TRANSFER ||--|| FINANCIAL_TRANSACTION : "pata salida (origen)"
+    ACCOUNT_TRANSFER ||--|| FINANCIAL_TRANSACTION : "pata entrada (destino)"
     FINANCIAL_TRANSACTION }o--o{ JOURNAL_ENTRY : "origen/contraparte de"
     JOURNAL_ENTRY ||--|{ JOURNAL_ENTRY_LINE : "partidas (suma cero)"
     FISCAL_PERIOD ||--o{ JOURNAL_ENTRY : "cierra el periodo"
@@ -193,6 +196,7 @@ erDiagram
 | `CashAccount` / `BankAccount` | Cuentas de efectivo y banco de la empresa (pertenencia a sucursal según configuración; saldos como proyección de movimientos, igual que inventario). |
 | `PaymentMethod` | Catálogo (efectivo, transferencia, tarjeta, cheque…): alimenta pagos y reportes. |
 | `FinancialTransaction` | **El hecho económico único** en términos de caja/banco/cuenta (entrada/salida, monto en centavos, cuenta, método, fecha): nace de exactamente un origen — un `Payment`/`VendorPayment` (vía su documento, nunca además un registro manual gemelo), un gasto/pago operativo, una nómina pagada, una transferencia entre cuentas propias o un registro directo justificado. Es la **única** fuente de saldos de `CashAccount`/`BankAccount`; `Payment` y `VendorPayment` **no** mueven saldos por sí mismos, solo a través de su transacción enlazada. |
+| `AccountTransfer` | Traslado entre **cuentas propias** (caja ↔ banco o banco ↔ banco): documento operativo que relaciona **exactamente dos** `FinancialTransaction` —la **salida** de la cuenta origen y la **entrada** a la cuenta destino— por el mismo monto. Ambas patas y el traslado se crean en **una sola operación atómica** (o las tres filas o ninguna); ninguna pata puede borrarse solas (corrección = contratransferencia enlazada con motivo). Sin esta entidad, una transferencia manual crearía hechos huérfanos sin trazabilidad mutua y los saldos de ambas cuentas cuadrarían solo por casualidad. |
 | `Account` | Plan de cuentas contable (código, nombre, naturaleza). |
 | `JournalEntry` / `JournalEntryLine` | Asiento de partida doble derivado de los hechos financieros/documentos: líneas deben sumar cero; el asiento referencia a su documento origen. |
 | `FiscalPeriod` | Periodo contable con estados (abierto/cerrado): cerrarlo impide asientos/fechas dentro de él salvo reapertura auditada (o asiento de ajuste en el periodo siguiente, según política que se fije al implementar). |
@@ -200,7 +204,8 @@ erDiagram
 Relaciones obligatorias y anti-duplicación:
 
 - `Payment` **1:1** `FinancialTransaction` (tipo cobro); `VendorPayment` **1:1** `FinancialTransaction` (tipo egreso). La generación es parte de la misma operación transaccional que registra el pago: o se crean ambos o ninguno; jamás un pago sin su hecho ni un hecho "cobro de factura" sin su pago.
-- `PaymentAllocation` / asignaciones de proveedor enlazan el documento de pago con la(s) factura(s)/pedido(s) saldadas, con el monto aplicado por documento (Σ asignaciones ≤ monto del pago) — es lo que define el saldo de cada factura, no el total del hecho financiero.
+- `PaymentAllocation` (ventas) y `VendorPaymentAllocation` (compras) enlazan cada documento de pago con la(s) factura(s)/pedido(s) saldados, con el monto aplicado por documento (Σ asignaciones ≤ monto del pago) — es lo que define el saldo por cobrar y por pagar respectivamente, no el total del hecho financiero.
+- `AccountTransfer` genera sus **dos** patas `FinancialTransaction` en una sola transacción (salida de origen + entrada a destino, mismo monto); nunca se registra una sola pata como "transferencia" ni se mueven saldos sin el documento que las enlaza.
 - Todo documento con impacto monetario enlaza explícitamente con su(s) `FinancialTransaction`(es) (factura a crédito ≠ cobro: la factura nace sin hecho de caja hasta que hay `Payment`); éstas se enlazan con su asiento cuando la contabilidad esté activa para el tenant; los saldos de caja/banco se reconstruyen desde los hechos, igual que el inventario desde movimientos.
 - **Sin registros financieros duplicados**: si Gastos ya registró un pago (`exp_payments`), Finanzas lo **referencia** como hecho de egreso con su origen — no lo recaptura como una segunda salida.
 

@@ -57,7 +57,8 @@ Referencia viva: `modules/_template/` (plantilla) + esta sección. Descripciones
 - **Inventario = movimientos:** prohibido ajustar saldos directamente desde pantallas o endpoints; toda variación entra como `StockMovement` (con motivo/usuario en ajustes) y el saldo se reconstruye desde el historial. Transferencias atómicas (salida+entrada en una transacción). Reservas no son salidas físicas.
 - **Precios congelados en líneas** al emitir/confirmar el documento; cambiar listas de precio nunca reescribe documentos.
 - **Secuencias fiscales** asignadas transaccionalmente, sin reutilizar números; la configuración respeta la norma DGII vigente (sin asumir secuencia por sucursal).
-- **`Payment` ≠ hecho financiero:** el documento de pago (cobro a cliente o pago a proveedor) representa la operación comercial y sus asignaciones; el hecho económico único en caja/banco es su `FinancialTransaction` enlazada **1:1**, generada en la misma transacción. Prohibido registrar ambos como movimientos independientes o recapturar un hecho ya registrado por otro módulo.
+- **`Payment` ≠ hecho financiero:** el documento de pago (cobro a cliente o pago a proveedor) representa la operación comercial y sus asignaciones (`PaymentAllocation` / `VendorPaymentAllocation`, que definen el saldo por cobrar/pagar por documento); el hecho económico único en caja/banco es su `FinancialTransaction` enlazada **1:1**, generada en la misma transacción. Prohibido registrar ambos como movimientos independientes o recapturar un hecho ya registrado por otro módulo.
+- **Transferencias entre cuentas propias:** siempre vía `AccountTransfer` atómica con sus dos patas enlazadas (salida de origen y entrada a destino por el mismo monto); prohibido mover saldos entre cuentas con un solo movimiento o con dos registros manuales sin el documento que los relacione.
 
 ## 7. Frontend / SPA
 
