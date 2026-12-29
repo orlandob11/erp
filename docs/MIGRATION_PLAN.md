@@ -32,7 +32,7 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo.
 
 1. **Autorización por rol/acción en módulos existentes:** `require_admin` (o permisos por acción nuevos) en tasas de Nómina, marcado de pagos, borrados y exportaciones con datos sensibles; tools IA destructivas de Nómina/Gastos con flag `admin` donde corresponda. Pruebas de permisos 401/403 en CI por rol.
 2. **Versionado de esquema parejo:** Gastos y Nómina suben a migraciones numeradas (mover los ALTERs legados de Nómina a pasos explícitos); política escrita para la central. Pruebas: instalar desde BD vacía y actualizar desde la versión anterior a la nueva, en tenants de prueba.
-3. **Settings con dueño y namespace:** claves de Nómina pasan a `nomina_*`; las del core (`currency`, `company`) exigen admin para escribirse; fuente única de identidad fiscal de la empresa (el `f606_tax_id` se absorbe al perfil fiscal de la empresa en la Etapa 3, con lectura de compatibilidad mientras tanto).
+3. **Settings con dueño y namespace:** claves de Nómina pasan a `nomina_*`; las del core (`currency`, `company`) exigen admin para escribirse; fuente única de identidad fiscal de la empresa (el `f606_tax_id` se absorbe al `CompanyFiscalProfile` del tenant en la Etapa 3 — entidad propia, no un contacto —, con lectura de compatibilidad mientras tanto).
 4. **`_common` decidido:** o se adopta cableándolo de verdad (sys.path del cargador + semántica alineada) para utilidades compartidas, o se elimina. Nada de código muerto referenciando módulos inexistentes.
 5. **Plantilla `_template` actualizada** al contrato real completo (migraciones, tools, search, icono) para que todo módulo nuevo nazca bien.
 6. **Auditoría completa en operaciones sensibles** (CRUD de empleados/contratos, gastos, tasas): las acciones hoy sin auditar quedan registradas.
@@ -60,7 +60,7 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo.
 **Alcance:** `contacts`, `contact_roles`, `contact_addresses`, `contact_persons`, `contact_tax_profiles`.
 
 - Siembra de contactos desde valores distintos existentes (vendedores de Gastos, emisores/compradores del 606) **sin reescribir históricos**: los documentos viejos conservan su texto/snapshot.
-- La empresa absorbe su perfil fiscal único (RNC, régimen) como contacto/propio perfil; Impuestos pasa a leerlo de ahí con fallback a `f606_tax_id` durante una versión (dual-read documentado), y Gastos resuelve vendedores contra contactos cuando el usuario los seleccione (autocompletado actual se mantiene).
+- La empresa estrena su `CompanyFiscalProfile` (RNC, régimen; separado de los contactos externos, §2.1 del modelo); Impuestos pasa a leerlo de ahí con fallback a `f606_tax_id` durante una versión (dual-read documentado), y Gastos resuelve vendedores contra contactos cuando el usuario los seleccione (autocompletado actual se mantiene).
 - Empleados de Nómina: se documenta la convergencia (contacto rol empleado) pero **no se migran** en esta etapa salvo que el módulo lo adopte explícitamente.
 
 **Criterio de salida:** un mismo proveedor existe una sola vez y es resoluble desde Gastos e Impuestos; el histórico impreso/exportado no cambia ni un byte.

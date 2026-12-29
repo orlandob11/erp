@@ -1,6 +1,6 @@
-# Reglas de desarrollo (OpenCode)
+# Reglas de desarrollo para agentes (Codex / OpenCode)
 
-Normas obligatorias para cualquier desarrollo en este repositorio con OpenCode (u otro agente/IDE). En conflicto con costumbres previas, prevalece este documento junto con `ARCHITECTURE.md` y `CORE_DOMAIN_MODEL.md`.
+Normas obligatorias para cualquier desarrollo en este repositorio realizado con agentes de programación —**Codex, OpenCode** u otros— o por personas siguiendo el mismo contrato. En conflicto con costumbres previas, prevalece este documento junto con `ARCHITECTURE.md` y `CORE_DOMAIN_MODEL.md`.
 
 ## 1. Alcance y flujo de trabajo
 
@@ -43,6 +43,7 @@ Referencia viva: `modules/_template/` (plantilla) + esta sección. Descripciones
 ## 5. Autorización y seguridad
 
 - **El backend manda.** Toda ruta verifica en servidor: sesión (`require_auth` mínimo), **admin** en operaciones sensibles (tasas, pagos, borrados, exports con datos bancarios/fiscales, ajustes, backups) y, desde la Etapa 2 del plan, **acceso a la sucursal/almacén** del recurso (`user_branch_access`/`user_warehouse_access`). Ocultar botones en la UI **no** es autorización.
+- **Referencias cross-DB a usuarios:** los usuarios viven en la central y las tablas del tenant no pueden tener FK hacia allá. Toda referencia a un usuario del Core desde el tenant (`user_branch_access`, `user_warehouse_access`, `created_by`…) se valida **en aplicación**: al escribir se comprueba membresía activa en la central; al autorizar se revalida contra la membresía vigente (la fila del tenant sola nunca concede); al perder la membresía se revocan accesos y sesiones en cascada; una fila huérfana deniega siempre y se limpia auditada (detalle en `CORE_DOMAIN_MODEL.md` §2).
 - **Roles**: la membresía activa por empresa es la fuente de rol/activo; `is_super` solo gobierna plataforma (`/super/`, planes, empresas). Sin membresía activa no hay sesión de tenant (fail-closed).
 - **CSRF heredado, no reinventar:** el núcleo ya exige señal de origen en toda mutación (`_mutation_ok`); los módulos no agregan chequeos paralelos ni los debilitan. El frontend usa siempre el `api()` del kit (header propio + credenciales).
 - **Auditoría obligatoria** (`h.audit`) en: crear/editar/borrar registros sensibles, pagos, cambios de estado, exportaciones, importaciones, ajustes y cualquier operación sobre dinero o documentos fiscales — con actor, recurso y detalle útil (nunca contraseñas, tokens ni contenido sensible en el detalle).
@@ -56,6 +57,7 @@ Referencia viva: `modules/_template/` (plantilla) + esta sección. Descripciones
 - **Inventario = movimientos:** prohibido ajustar saldos directamente desde pantallas o endpoints; toda variación entra como `StockMovement` (con motivo/usuario en ajustes) y el saldo se reconstruye desde el historial. Transferencias atómicas (salida+entrada en una transacción). Reservas no son salidas físicas.
 - **Precios congelados en líneas** al emitir/confirmar el documento; cambiar listas de precio nunca reescribe documentos.
 - **Secuencias fiscales** asignadas transaccionalmente, sin reutilizar números; la configuración respeta la norma DGII vigente (sin asumir secuencia por sucursal).
+- **`Payment` ≠ hecho financiero:** el documento de pago (cobro a cliente o pago a proveedor) representa la operación comercial y sus asignaciones; el hecho económico único en caja/banco es su `FinancialTransaction` enlazada **1:1**, generada en la misma transacción. Prohibido registrar ambos como movimientos independientes o recapturar un hecho ya registrado por otro módulo.
 
 ## 7. Frontend / SPA
 

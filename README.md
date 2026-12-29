@@ -46,7 +46,7 @@ erp/
    `h.db`, `h.setting`, `h.send_bytes`). Las tablas son del módulo (prefijo
    propio, montos en centavos enteros) y viven en la BD de cada empresa
    (ver «Multitenencia»). Contrato completo: `modules/_template/` y
-   `docs/OPENCODE_DEVELOPMENT_RULES.md`.
+   `docs/AGENT_DEVELOPMENT_RULES.md`.
 3. **Frontend:** la página del módulo (`app/`) se sirve en
    `/erp/modules/<id>/` con la **misma sesión** del núcleo (misma cookie).
    Arriba a la izquierda lleva el botón **Inicio** que vuelve al Home.
@@ -255,5 +255,5 @@ usuario que ejecutó la acción.
 - `docs/CORE_DOMAIN_MODEL.md` — modelo de dominio central (organización, contactos, productos, inventario, ventas, fiscal, compras, finanzas). Diseño; aún sin implementar.
 - `docs/MIGRATION_PLAN.md` — etapas de evolución, riesgos y criterios de salida.
 - `docs/TECHNICAL_AUDIT.md` — auditoría técnica (hallazgos, severidad y recomendaciones).
-- `docs/OPENCODE_DEVELOPMENT_RULES.md` — reglas obligatorias de desarrollo (contrato de módulos, persistencia, autorización, pruebas).
+- `docs/AGENT_DEVELOPMENT_RULES.md` — reglas obligatorias de desarrollo (contrato de módulos, persistencia, autorización, pruebas).
 - `docs/IMPUESTOS_606_PLAN.md` — plan histórico del submódulo 606 (ya implementado; conservar como registro).

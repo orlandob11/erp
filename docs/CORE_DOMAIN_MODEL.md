@@ -39,6 +39,16 @@ erDiagram
 | `user_branch_access` | [DISEÑO] | Qué sucursales puede operar un usuario. **Sin fila = sin acceso** a esa sucursal (excepción: admin/super de empresa, según regla §9). |
 | `user_warehouse_access` | [DISEÑO] | Qué almacenes puede operar un usuario; se evalúa junto a la sucursal contenedora. El inventario de un almacén sin acceso no es visible ni operable, ni siquiera en listados. |
 
+#### Referencias a usuarios del Core desde la BD del tenant (cross-DB)
+
+Los usuarios viven en la **BD central** (`users` + `memberships`); `user_branch_access` y `user_warehouse_access` viven en la **BD del tenant**. SQLite **no puede** declarar FKs entre archivos de BD distintas, así que la integridad referencial es **de aplicación, verificada en backend**:
+
+- **Al escribir** una fila de acceso, el backend comprueba primero en la central que el usuario existe, está activo y tiene **membresía activa en esta empresa**; si no, la operación se rechaza (no se inserta nada "por si acaso").
+- **Al autorizar** (cada petición), la pertenencia se revalidada contra la membresía vigente resuelta por la sesión del Core: una fila en el tenant **nunca basta por sí sola** para conceder acceso (defensa ante filas huérfanas).
+- **Revocación en cascada (aplicación):** al desactivar/eliminar una membresía o desactivar al usuario globalmente, la misma operación del Core borra sus filas en `user_branch_access`/`user_warehouse_access` de **ese** tenant (y las sesiones ya se revocan como hoy). Cambiar de empresa no toca las filas: siguen inertes hasta perder membresía.
+- **Reconciliación:** cualquier fila cuyo usuario ya no tenga membresía activa se trata como **denegada** siempre, y puede limpiarse en una pasada de mantenimiento auditada (nunca al revés: una fila huérfana jamás otorga acceso).
+- La misma regla aplica a referencias históricas tipo `created_by` (texto con el `users.id` central): se resuelven contra la central al mostrar; si el usuario ya no existe, se muestra un fallback ("Usuario eliminado") sin romper el documento.
+
 Relaciones con lo existente: hoy **no hay** sucursales ni almacenes (todo es del tenant completo) y los módulos no filtran por sede. Al implementar (§ plan de migración), las entidades operativas nuevas nacen ya con `branch_id`/`warehouse_id` según aplique; las existentes (gastos, nómina, 606) no se migran retroactivamente salvo decisión explícita por módulo.
 
 ## 3. Contactos (clientes y proveedores son la misma entidad)
@@ -57,7 +67,13 @@ erDiagram
 | `ContactRole` | Rol del contacto: `cliente`, `proveedor`, `empleado`, `otro` (relación N:M vía esta tabla). Un mismo contacto **puede ser cliente y proveedor a la vez**; prohibido modelar tablas separadas de clientes y proveedores para la misma persona/empresa. |
 | `ContactAddress` | Direcciones (facturación, entrega, física) con tipo y banderas de uso. |
 | `ContactPerson` | Persona de contacto dentro de una empresa-contacto (nombre, cargo, teléfono, correo). |
-| `ContactTaxProfile` | Perfil fiscal RD: tipo de contribuyente, RNC/cédula validado (9/11 dígitos), régimen (consumidor final / crédito fiscal…). Es la fuente de los datos que hoy Impuestos guarda como texto en cada factura. |
+| `ContactTaxProfile` | Perfil fiscal RD **de contactos externos** (clientes/proveedores): tipo de contribuyente, RNC/cédula validado (9/11 dígitos), régimen (consumidor final / crédito fiscal…). Es la fuente de los datos que hoy Impuestos guarda como texto en cada factura. **Nunca** representa a la propia empresa (ver §2.1). |
+
+### 2.1 Perfil fiscal de la propia empresa (separado de los contactos)
+
+| Entidad | Estado | Responsabilidad y reglas |
+|---|---|---|
+| `CompanyFiscalProfile` | [DISEÑO] | **Una sola fila por tenant** con la identidad fiscal de la propia empresa: razón/nombre legal, RNC, régimen tributario y datos fiscales de emisión. Vive en la BD del tenant (configuración de la empresa), **no** como un `Contact` más: la empresa que usa el ERP no es un contacto externo que le compra o le vende. De aquí salen el RNC emisor/comprador por defecto y los datos del emisor en documentos fiscales. Absorbe el `settings.company` y el `f606_tax_id` actuales (fuente única, ver §9); la fila orgánica central (`companies`: nombre visible, slug, activo) no desaparece: es el registro SaaS, no el perfil fiscal operativo. |
 
 Reglas:
 
@@ -134,7 +150,7 @@ flowchart LR
 | `Invoice` / `InvoiceLine` | **Documento fiscal emitido** (conversión del pedido o venta directa): snapshot de contacto, líneas con impuestos DGII, numeración de `FiscalDocumentSequence`. Inmutable tras emitir (§6.1). |
 | `CreditNote` | Corrección autorizada de una factura (anulación total/parcial o rebaja): referencia a la factura original y genera el movimiento inverso de inventario si hubo salida. |
 | `FiscalDocumentSequence` | Secuencias por tipo de documento fiscal según reglas DGII vigentes. **No se asume numeración independiente por sucursal**: la secuencia sigue lo que exija la norma fiscal aplicable (configurable por tipo, con unicidad garantizada por BD y control de concurrencia). |
-| `Payment` / `PaymentAllocation` | El pago es un hecho de caja/banco; su **asignación** dice qué facturas/pedidos salda. Un pago puede repartirse entre varios documentos y uno puede recibir varios pagos — sin duplicar el hecho financiero. |
+| `Payment` / `PaymentAllocation` | **`Payment` es el documento operativo del cobro** (quién pagó, cuánto, método, cuenta destino, fecha y a qué documento(s) se aplica vía `PaymentAllocation`). **No es un segundo hecho financiero**: al registrarse genera **exactamente un** `FinancialTransaction` (§8) que es el hecho económico de caja/banco; el saldo de cuentas se deriva de esos hechos, nunca de los `Payment`. Un pago puede repartirse entre varios documentos y uno puede recibir varios pagos. |
 
 ### 6.1 Inmutabilidad fiscal
 
@@ -156,7 +172,7 @@ flowchart LR
 | `PurchaseOrder` / `PurchaseOrderLine` | Pedido al proveedor (contacto con rol proveedor), cantidades y precios pactados. |
 | `GoodsReceipt` / `GoodsReceiptLine` | **Recepción física**: entra al inventario (movimientos) al recibirse, parcial o totalmente; no implica pago. |
 | `SupplierBill` / `SupplierBillLine` | Factura del proveedor (registro contable/fiscal de la compra): se concilia contra recepciones (3-way match: orden ↔ recepción ↔ factura). |
-| `VendorPayment` | Pago al proveedor: hecho financiero separado; la recepción de mercancía no se marca "pagada" por recibirla, ni la factura se salda por recibirla. |
+| `VendorPayment` | Documento operativo del pago al proveedor: espejo de `Payment` en compras (saldar facturas de proveedor vía asignaciones). Genera **un** `FinancialTransaction` de egreso (1:1) como hecho económico; la recepción de mercancía no se marca "pagada" por recibirla, ni la factura se salda por recibirla. |
 
 La separación recepción/pago es obligatoria: tres momentos distintos (pedir, recibir, pagar) con sus propias líneas y estados.
 
@@ -176,23 +192,28 @@ erDiagram
 |---|---|
 | `CashAccount` / `BankAccount` | Cuentas de efectivo y banco de la empresa (pertenencia a sucursal según configuración; saldos como proyección de movimientos, igual que inventario). |
 | `PaymentMethod` | Catálogo (efectivo, transferencia, tarjeta, cheque…): alimenta pagos y reportes. |
-| `FinancialTransaction` | Hecho económico único (cobro, pago, gasto operativo, transferencia entre cuentas…): nace de un documento (factura, pago a proveedor, gasto) **o** se registra directo; nunca se duplica el mismo hecho en dos subsistemas. |
+| `FinancialTransaction` | **El hecho económico único** en términos de caja/banco/cuenta (entrada/salida, monto en centavos, cuenta, método, fecha): nace de exactamente un origen — un `Payment`/`VendorPayment` (vía su documento, nunca además un registro manual gemelo), un gasto/pago operativo, una nómina pagada, una transferencia entre cuentas propias o un registro directo justificado. Es la **única** fuente de saldos de `CashAccount`/`BankAccount`; `Payment` y `VendorPayment` **no** mueven saldos por sí mismos, solo a través de su transacción enlazada. |
 | `Account` | Plan de cuentas contable (código, nombre, naturaleza). |
 | `JournalEntry` / `JournalEntryLine` | Asiento de partida doble derivado de los hechos financieros/documentos: líneas deben sumar cero; el asiento referencia a su documento origen. |
 | `FiscalPeriod` | Periodo contable con estados (abierto/cerrado): cerrarlo impide asientos/fechas dentro de él salvo reapertura auditada (o asiento de ajuste en el periodo siguiente, según política que se fije al implementar). |
 
-Relaciones obligatorias: todo cobro/pago/documento enlaza explícitamente con su(s) `FinancialTransaction`(es) y éstas con su asiento cuando la contabilidad esté activa para el tenant; los saldos de caja/banco se reconstruyen desde movimientos, igual que el inventario. **Sin registros financieros duplicados**: si Gastos ya registró un hecho (p. ej. un pago), Finanzas lo referencia — no lo recaptura.
+Relaciones obligatorias y anti-duplicación:
+
+- `Payment` **1:1** `FinancialTransaction` (tipo cobro); `VendorPayment` **1:1** `FinancialTransaction` (tipo egreso). La generación es parte de la misma operación transaccional que registra el pago: o se crean ambos o ninguno; jamás un pago sin su hecho ni un hecho "cobro de factura" sin su pago.
+- `PaymentAllocation` / asignaciones de proveedor enlazan el documento de pago con la(s) factura(s)/pedido(s) saldadas, con el monto aplicado por documento (Σ asignaciones ≤ monto del pago) — es lo que define el saldo de cada factura, no el total del hecho financiero.
+- Todo documento con impacto monetario enlaza explícitamente con su(s) `FinancialTransaction`(es) (factura a crédito ≠ cobro: la factura nace sin hecho de caja hasta que hay `Payment`); éstas se enlazan con su asiento cuando la contabilidad esté activa para el tenant; los saldos de caja/banco se reconstruyen desde los hechos, igual que el inventario desde movimientos.
+- **Sin registros financieros duplicados**: si Gastos ya registró un pago (`exp_payments`), Finanzas lo **referencia** como hecho de egreso con su origen — no lo recaptura como una segunda salida.
 
 ## 9. Integración con lo existente (convergencia, sin reescritura)
 
 | Pieza actual | Convergencia prevista |
 |---|---|
 | Gastos `vendor` (texto) | `Contact` con rol proveedor (importación de valores distintos como contactos semilla, sin tocar el histórico) |
-| Gastos `exp_payments`/reportes pagados | Hechos que al activar Finanzas se enlazan como `FinancialTransaction` de egreso referenciando el reporte; el ciclo draft→submitted→paid se conserva |
+| Gastos `exp_payments`/reportes pagados | Cada pago registrado generará/enlazará su único `FinancialTransaction` de egreso (origen: pago de reporte de gastos) sin recapturar el hecho; el ciclo draft→submitted→paid se conserva |
 | Nómina `pay_employees` | `Contact` rol empleado + datos laborales que permanecen en Nómina (contratos, salario, cuenta bancaria se mudan al modelo de cuenta del empleado cuando exista) |
 | Nómina `pay_holidays` | Servicio/calendario laboral central del tenant (mismo contenido, dueño único) |
 | Impuestos `rnc_emisor/rnc_comprador` (texto) | `ContactTaxProfile` por documento; el **snapshot fiscal** ya vive en cada factura 606 y no cambia |
-| Impuestos `f606_tax_id` + `settings.company/currency` | Perfil fiscal de la **empresa** (única fuente): absorbe el RNC que hoy vive solo en el módulo 606 |
+| Impuestos `f606_tax_id` + `settings.company/currency` | **`CompanyFiscalProfile`** del tenant (única fuente, §2.1): absorbe el RNC que hoy vive solo en el módulo 606 y el nombre legal; **no** pasa a ser un contacto. `currency` sigue siendo configuración de presentación por tenant hasta fijar la fuente única de moneda |
 | Settings de cálculo de Nómina (`dias_mes`, recargos…) | Claves propias del módulo con prefijo `nomina_*`, sin tocar funcionamiento |
 
 Ninguna convergencia exige reescribir los módulos en esta fase: se documenta el destino y el plan de migración ordena la adopción por etapas con compatibilidad hacia atrás.
