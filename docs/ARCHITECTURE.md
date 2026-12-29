@@ -53,7 +53,7 @@ flowchart LR
 
 - **Un solo servicio Docker** (`docker-compose.yml`, repo montado en `/app`). Sin colas externas: ni siquiera hay Redis; las sesiones colaborativas (escaneo/share de Impuestos) viven en memoria del proceso — consecuencia aceptada y documentada en la auditoría técnica (A3).
 - **SPA shell del core:** navegación entre Home y módulos sin recarga completa, con vistas cacheadas (LRU), CSS por vista y host único para singletons (chat/toast/diálogos). Fuera de `/erp` (landing, login clásico) el SPA no se activa; la carga directa de un módulo (MPA) sigue funcionando.
-- **IA del núcleo:** proveedor/modelo/clave por tenant, chat persistido en la BD del tenant (`ai_chats`, `ai_pending`), herramientas registradas por los módulos con confirmación para las destructivas y gate de admin cuando aplica. Si la IA está desactivada en Cuenta, su interfaz desaparece (ver `docs/AGENT_DEVELOPMENT_RULES.md` en esta misma rama).
+- **IA del núcleo:** proveedor/modelo/clave por tenant, chat persistido en la BD del tenant (`ai_chats`, `ai_pending`), herramientas registradas por los módulos con confirmación para las destructivas y gate de admin cuando aplica. Si la IA está desactivada en Cuenta, su interfaz desaparece (ver `docs/AGENT_DEVELOPMENT_RULES.md`).
 
 ## 4. Core SaaS central (`erp.db`)
 
