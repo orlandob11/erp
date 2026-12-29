@@ -20,9 +20,9 @@ Deuda priorizada (detalle y evidencia en `TECHNICAL_AUDIT.md`): autorización bi
 
 La foto por fases del plan anterior queda así: sus Fases 0–3 están **sustancialmente ejecutadas** en otra forma (la que describe `ARCHITECTURE.md`); sus Fases 4–7 (PostgreSQL/Alembic, migración de módulos a nuevo stack, TypeScript/Vite) **se descartan** por la decisión vigente de persistencia.
 
-## 3. Etapa 0 — Documentación y contrato (esta rama)
+## 3. Etapa 0 — Documentación y contrato (completada)
 
-**Alcance:** auditoría técnica, arquitectura vigente, modelo de dominio, este plan, reglas para OpenCode y README alineado. Sin cambios de código ni de BDs.
+**Alcance (ejecutado en la rama `docs/core-domain-model`, fusionada a `main` en `505f887`):** auditoría técnica, arquitectura vigente, modelo de dominio, este plan, reglas para agentes y README alineado. Sin cambios de código ni de BDs.
 
 **Criterio de salida:** documentos revisados y fusionados a `main`; ninguna funcionalidad nueva iniciada.
 
