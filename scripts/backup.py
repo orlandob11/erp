@@ -630,6 +630,13 @@ def do_restore(path, target, passphrase, allow_legacy=False, allow_plain=False,
 # ---------------------------------------------------------------------------
 
 def send_alert(kind, message, fields=None):
+    """Envia una alerta por los canales configurados (webhook y/o SMTP).
+
+    Devuelve {"configured": bool, "ok": bool}: `configured` es False cuando
+    no hay NINGUN canal en el entorno (eso nunca debe presentarse como
+    notificaciones operativas); `ok` es True solo si hay canal configurado
+    y TODOS los canales configurados aceptaron el envio. El llamante debe
+    comprobar este resultado (ver cmd_scheduled)."""
     payload = {"kind": kind, "message": message, "fields": fields or {},
                "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "host": os.uname().nodename if hasattr(os, "uname") else ""}
@@ -644,9 +651,11 @@ def send_alert(kind, message, fields=None):
         except Exception as e:
             ok = False
             print("ERP: ALERTA webhook fallo (%s): %s" % (kind, e), file=sys.stderr, flush=True)
+    configured = bool(url)
     host = (os.environ.get("ERP_BACKUP_SMTP_HOST") or "").strip()
     to = (os.environ.get("ERP_BACKUP_SMTP_TO") or "").strip()
     if host and to:
+        configured = True
         try:
             import smtplib
             port = int(os.environ.get("ERP_BACKUP_SMTP_PORT") or "25")
@@ -658,7 +667,7 @@ def send_alert(kind, message, fields=None):
         except Exception as e:
             ok = False
             print("ERP: ALERTA smtp fallo (%s): %s" % (kind, e), file=sys.stderr, flush=True)
-    return ok
+    return {"configured": configured, "ok": bool(configured and ok)}
 
 
 # ---------------------------------------------------------------------------
@@ -733,16 +742,40 @@ def cmd_retention(args):
 
 
 def cmd_scheduled(args):
+    """Modo cron. Codigos de salida: 0 backup y notificaciones OK; 1 fallo
+    de backup; 3 ejecucion concurrente omitida; 4 backup correcto pero las
+    notificaciones fallaron o no hay ningun canal configurado (jamas se
+    presenta como exito silencioso). El resultado final se imprime como
+    JSON con backup_success y notification_success distinguidos."""
     import fcntl
     dest = os.path.abspath(args.dir)
     os.makedirs(dest, exist_ok=True)
+    notify = {"configured": None, "ok": True}
+
+    def _note(res):
+        notify["configured"] = bool(res.get("configured")) if notify["configured"] is None else notify["configured"]
+        if not res.get("ok"):
+            notify["ok"] = False
+        return res
+
+    def _result(backup_success, extra=None):
+        configured = bool(notify["configured"])
+        notif_ok = bool(configured and notify["ok"])
+        status = "sent" if notif_ok else ("failed" if configured else "not_configured")
+        out = {"backup_success": bool(backup_success), "notification_success": notif_ok,
+               "notifications": status}
+        if extra:
+            out.update(extra)
+        return out
+
     lock_path = os.path.join(dest, ".erp-backup.lock")
     lock_fh = open(lock_path, "a+")
     try:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        send_alert("locked", "Ya hay una ejecucion de backup en curso; esta se omite", {"dir": dest})
+        _note(send_alert("locked", "Ya hay una ejecucion de backup en curso; esta se omite", {"dir": dest}))
         print("ERP: backup programado omitido: otra ejecucion en curso", file=sys.stderr, flush=True)
+        print(json.dumps(_result(False, {"result": "locked"}), ensure_ascii=False))
         return 3
     started = time.time()
     print("ERP: backup programado inicio (%s)" % time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), flush=True)
@@ -755,10 +788,10 @@ def cmd_scheduled(args):
             newest = max(existing, key=os.path.getmtime)
             age_h = (time.time() - os.path.getmtime(newest)) / 3600.0
             if age_h > max_age_h:
-                send_alert("missed", "No se habia generado respaldo en las ultimas %.0f horas" % max_age_h,
-                           {"newest": os.path.basename(newest), "age_hours": round(age_h, 1)})
+                _note(send_alert("missed", "No se habia generado respaldo en las ultimas %.0f horas" % max_age_h,
+                                 {"newest": os.path.basename(newest), "age_hours": round(age_h, 1)}))
         else:
-            send_alert("missed", "No existe ningun respaldo previo en el directorio destino", {"dir": dest})
+            _note(send_alert("missed", "No existe ningun respaldo previo en el directorio destino", {"dir": dest}))
         res = do_backup(dest, keep=args.keep, keep_days=args.keep_days, encrypt=True)
         # Verificacion real del archivo generado (no basta con que no explote).
         pw = passphrase_required()
@@ -772,13 +805,25 @@ def cmd_scheduled(args):
         retention = _run_retention() if not args.no_retention else {}
         fields = {"file": os.path.basename(res["path"]), "bytes": os.path.getsize(res["path"]),
                   "duration_s": duration, "rotated": res["rotated"], "retention": retention}
-        send_alert("success", "Backup programado verificado y creado", fields)
+        _note(send_alert("success", "Backup programado verificado y creado", fields))
+        out = _result(True, dict(fields, result="ok"))
+        print(json.dumps(out, ensure_ascii=False))
+        if not out["notification_success"]:
+            if out["notifications"] == "not_configured":
+                print("ERP: ERROR backup OK pero SIN canal de alertas configurado: las notificaciones NO estan operativas "
+                      "(configura ERP_BACKUP_WEBHOOK_URL y/o ERP_BACKUP_SMTP_*)", file=sys.stderr, flush=True)
+            else:
+                print("ERP: ERROR backup OK pero la notificacion FALLO: revisa el canal de alertas (webhook/SMTP)",
+                      file=sys.stderr, flush=True)
+            return 4
         print("ERP: backup programado OK %s (%s bytes, %.1fs)" % (res["path"], fields["bytes"], duration), flush=True)
         return 0
     except Exception as e:
         duration = round(time.time() - started, 1)
-        send_alert("failure", "Fallo el backup programado", {"error": str(e)[:300], "duration_s": duration})
+        _note(send_alert("failure", "Fallo el backup programado", {"error": str(e)[:300], "duration_s": duration}))
         print("ERP: ERROR backup programado fallo tras %.1fs: %s" % (duration, e), file=sys.stderr, flush=True)
+        print(json.dumps(_result(False, {"result": "failure", "error": str(e)[:300],
+                                         "duration_s": duration}), ensure_ascii=False))
         return 1
     finally:
         try:

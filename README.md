@@ -292,7 +292,11 @@ ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py restore /ruta/backups/erp-
   (`ERP_BACKUP_WEBHOOK_URL`, POST JSON) y/o SMTP
   (`ERP_BACKUP_SMTP_HOST/PORT/FROM/TO`) ante éxito, fallo, ausencia de
   ejecuciones dentro de `ERP_BACKUP_MAX_AGE_HOURS` (defecto 36 h) o
-  ejecuciones concurrentes (lock propio, sale con código 3). Ejemplos en
+  ejecuciones concurrentes (lock propio, sale con código 3). El resultado
+  final distingue `backup_success` de `notification_success` (JSON) y sale
+  con código **4** si el backup fue bien pero la notificación falló — o si
+  no hay **ningún** canal configurado, que jamás se presenta como
+  notificaciones operativas. Ejemplos en
   `deploy/` (crontab vía `docker compose exec` y timer systemd).
 - **Retención de eventos:** `events` 90 días y `audit_events` 365 días
   (configurables: `ERP_EVENTS_RETENTION_DAYS`, `ERP_AUDIT_RETENTION_DAYS`;

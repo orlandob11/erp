@@ -497,6 +497,56 @@ def main():
         check("rotacion: conserva los 2 mas recientes y nunca el ultimo",
               p.returncode == 0 and len(remaining) == 2, (p.returncode, remaining))
 
+        # Notificaciones: webhook caido / HTTP 500 / sin canal -> exit 4
+        # aunque el backup se haya generado bien (nunca exito silencioso).
+        import socket as _sock
+        _ts = _sock.socket(); _ts.bind(("127.0.0.1", 0)); _closed = _ts.getsockname()[1]; _ts.close()
+        ndir = os.path.join(tmp, "notif-refused"); os.makedirs(ndir)
+        p = run_backup_cli(work, ["scheduled", "--dir", ndir],
+                           {"ERP_BACKUP_WEBHOOK_URL": "http://127.0.0.1:%d/hook" % _closed,
+                            "ERP_BACKUP_SMTP_HOST": None, "ERP_BACKUP_SMTP_TO": None})
+        _r = last_json(p.stdout) or {}
+        check("scheduled: webhook caido -> exit 4, backup ok / notificacion fallida",
+              p.returncode == 4 and _r.get("backup_success") is True
+              and _r.get("notification_success") is False and _r.get("notifications") == "failed",
+              (p.returncode, _r))
+        check("scheduled: con webhook caido el backup igualmente se genero",
+              len([f for f in os.listdir(ndir) if f.endswith(".tar.gz.aesgcm")]) >= 1)
+
+        class Hook500(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(n)
+                self.send_response(500); self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        srv500 = ThreadingHTTPServer(("127.0.0.1", 0), Hook500)
+        threading.Thread(target=srv500.serve_forever, daemon=True).start()
+        try:
+            ndir2 = os.path.join(tmp, "notif-500"); os.makedirs(ndir2)
+            p = run_backup_cli(work, ["scheduled", "--dir", ndir2],
+                               {"ERP_BACKUP_WEBHOOK_URL": "http://127.0.0.1:%d/hook" % srv500.server_address[1],
+                                "ERP_BACKUP_SMTP_HOST": None, "ERP_BACKUP_SMTP_TO": None})
+            _r = last_json(p.stdout) or {}
+            check("scheduled: webhook HTTP 500 -> exit 4 con backup_success",
+                  p.returncode == 4 and _r.get("backup_success") is True
+                  and _r.get("notification_success") is False and _r.get("notifications") == "failed",
+                  (p.returncode, _r))
+        finally:
+            srv500.shutdown()
+
+        ndir3 = os.path.join(tmp, "notif-none"); os.makedirs(ndir3)
+        p = run_backup_cli(work, ["scheduled", "--dir", ndir3],
+                           {"ERP_BACKUP_WEBHOOK_URL": None, "ERP_BACKUP_SMTP_HOST": None, "ERP_BACKUP_SMTP_TO": None})
+        _r = last_json(p.stdout) or {}
+        check("scheduled: sin canal configurado NO se presenta como operativo (exit 4)",
+              p.returncode == 4 and _r.get("backup_success") is True
+              and _r.get("notification_success") is False and _r.get("notifications") == "not_configured"
+              and "NO estan operativas" in p.stderr,
+              (p.returncode, _r, p.stderr[-200:]))
+
         # ---------- Impuestos 606: HMAC fail-closed ----------
         s, j = req(admin, "GET", "/api/modules/impuestos/606/backup")
         check("606: sin secreto configurado la exportacion falla explicita", s == 500, (s, str(j)[:160]))
