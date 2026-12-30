@@ -1136,8 +1136,6 @@ def get_employees(h, m, q):
 
 
 def post_employee(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1165,8 +1163,6 @@ def post_employee(h, m, q):
 
 
 def patch_employee(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1197,8 +1193,6 @@ def patch_employee(h, m, q):
 
 
 def delete_employee(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1250,8 +1244,6 @@ def get_contracts(h, m, q):
 
 
 def post_contract(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1277,8 +1269,6 @@ def post_contract(h, m, q):
 
 
 def patch_contract(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1303,8 +1293,6 @@ def patch_contract(h, m, q):
 
 
 def delete_contract(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1378,8 +1366,6 @@ def get_special_preview(h, m, q):
 
 
 def post_special(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1420,8 +1406,6 @@ def post_special(h, m, q):
 def post_regalia_all(h, m, q):
     """Regalia de Navidad para todos los activos: promedio del año segun
     contratos, prorrateado si trabajó menos del año. Omite a quien ya la tenga ese año."""
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body() or {}
@@ -1460,8 +1444,6 @@ def post_regalia_all(h, m, q):
 
 
 def patch_special(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1491,8 +1473,6 @@ def patch_special(h, m, q):
 
 
 def delete_special(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1517,8 +1497,6 @@ def get_periods(h, m, q):
 
 
 def post_period(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1595,8 +1573,6 @@ def get_period(h, m, q):
 
 
 def patch_period(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1629,8 +1605,6 @@ def patch_period(h, m, q):
 
 
 def delete_period(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1747,8 +1721,6 @@ def delete_entry(h, m, q):
 
 
 def post_deduction(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1776,8 +1748,6 @@ def post_deduction(h, m, q):
 
 
 def delete_deduction(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1805,8 +1775,6 @@ def get_settings_route(h, m, q):
 
 
 def post_settings_route(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1838,8 +1806,6 @@ def get_holidays(h, m, q):
 
 
 def post_holiday(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -1859,8 +1825,6 @@ def post_holiday(h, m, q):
 
 
 def delete_holiday(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1873,8 +1837,6 @@ def delete_holiday(h, m, q):
 
 
 def get_period_csv(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1906,8 +1868,6 @@ def get_period_csv(h, m, q):
 
 
 def get_period_bhd(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1938,8 +1898,6 @@ def _special_rows(conn, row):
 
 
 def get_special_csv(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1966,8 +1924,6 @@ def get_special_csv(h, m, q):
 
 
 def get_special_bhd(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1991,8 +1947,6 @@ def get_special_bhd(h, m, q):
 
 
 def get_special_pdf(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -2015,8 +1969,6 @@ def get_special_pdf(h, m, q):
 
 
 def get_special_volante(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     pago_id = clean_str((q.get("pago_id") or [""])[0], 40)
@@ -2067,8 +2019,6 @@ def _vac_record_rows(conn, emp_id=None):
 
 
 def get_vacations_pdf(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
@@ -2111,8 +2061,6 @@ def get_vacations_pdf(h, m, q):
 
 
 def get_vacations_csv(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
@@ -2306,8 +2254,6 @@ def delete_vacation(h, m, q):
 
 
 def post_payout(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -2340,8 +2286,6 @@ def post_payout(h, m, q):
 
 
 def patch_payout(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -2374,8 +2318,6 @@ def patch_payout(h, m, q):
 
 
 def delete_payout(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -2421,8 +2363,6 @@ def _pdf_filename(prefix, row, emp_nombre=None):
 
 
 def get_volante_pdf(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     emp_id = (q.get("empleado_id") or [""])[0]
@@ -2454,8 +2394,6 @@ def get_volante_pdf(h, m, q):
 
 
 def get_detalle_pdf(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     emp_id = (q.get("empleado_id") or [""])[0]
@@ -2518,8 +2456,6 @@ def get_detalle_pdf(h, m, q):
 
 
 def get_nomina_pdf(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()

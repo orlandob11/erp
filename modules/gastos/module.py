@@ -729,8 +729,6 @@ def patch_expense(h, m, q):
 
 
 def delete_expense(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -824,8 +822,6 @@ def get_report(h, m, q):
 
 
 def get_report_export(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -847,8 +843,6 @@ def get_report_export(h, m, q):
 
 
 def get_report_pdf(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -869,8 +863,6 @@ def get_report_pdf(h, m, q):
 
 
 def get_report_zip(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -906,8 +898,6 @@ def get_report_zip(h, m, q):
 
 
 def post_report_status(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     data = h.body()
@@ -934,10 +924,8 @@ def post_report_status(h, m, q):
 
 
 def post_report_payment(h, m, q):
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
-        return
-    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1044,8 +1032,6 @@ def patch_report(h, m, q):
 
 
 def delete_report(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()
@@ -1063,8 +1049,6 @@ def delete_report(h, m, q):
 
 
 def delete_payment(h, m, q):
-    if not h.require_auth():
-        return
     if not h.require_admin():
         return
     conn = h.db()

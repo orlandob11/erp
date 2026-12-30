@@ -43,7 +43,7 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo.
 
 **Criterio de salida:** suites existentes + nuevas de permisos/migraciones en verde; ningún tenant con esquema a medio aplicar tras reinicio.
 
-**Avance:** PR A (autorización) implementado en `hardening/rbac-modules` — matriz `tests/rbac_matrix.py` cubre 401/403/admin/otra-empresa por endpoint protegido y el gate central de tools; pendiente de revisión/fusión antes de los PR B–D.
+**Avance:** PR A (autorización) implementado en `hardening/rbac-modules` — matriz `tests/rbac_matrix.py` cubre las 103 rutas de los tres módulos (401 anónimo, 403 member en sensibles, captura ordinaria permitida, admin OK, otra empresa sin acceso) y el gate central de tools, con una sola llamada de autorización por handler admin; pendiente de revisión/fusión antes de los PR B–D.
 
 ## 5. Etapa 2 — Fundación organizacional (sucursales y almacenes)
 
