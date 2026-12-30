@@ -194,6 +194,11 @@ def _create_tenant_schema(conn):
         args_json TEXT NOT NULL DEFAULT '{}', expires_at REAL NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_chats (
         user_id TEXT PRIMARY KEY, messages_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS audit_outbox (
+        id TEXT PRIMARY KEY, company_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '{}', ip TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '')""")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_conversations (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
         title TEXT NOT NULL DEFAULT '', messages_json TEXT NOT NULL DEFAULT '[]',
@@ -236,6 +241,11 @@ def _init_tenant(conn, cid):
         _create_tenant_schema(conn)
         _record_schema_version(conn, "core", 1)
         conn.commit()
+    if _schema_version(conn, "core") < 2:
+        # v2: audit_outbox (CREATE IF NOT EXISTS en _create_tenant_schema).
+        _create_tenant_schema(conn)
+        _record_schema_version(conn, "core", 2)
+        conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
         conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
@@ -263,6 +273,12 @@ def _init_tenant(conn, cid):
             _record_schema_version(conn, m["id"], v)
             conn.commit()
             cur = v
+    # Entrega de auditoria pendiente (outbox): reintenta lo que no llego a la
+    # central; si la central sigue fallando queda registrado, nunca perdido.
+    try:
+        _flush_audit_outbox(conn, cid)
+    except Exception as e:
+        print("ERP: flush de audit_outbox fallo en tenant %s: %s" % (cid, e), flush=True)
 
 
 def tenant_db(cid=None):
@@ -339,6 +355,75 @@ def _audit(conn, user, action, resource="", detail=None, ip="", company_id=None)
                  (new_id("au_"), company_id if company_id is not None else (u.get("company_id") or ""),
                   u.get("id") or "", u.get("username") or "", action, clean_str(resource, 120),
                   json.dumps(detail or {}, ensure_ascii=False)[:500], clean_str(ip, 45), now_iso()))
+
+
+def _audit_enqueue(conn, user, action, resource="", detail=None, company_id=None, ip=""):
+    """Persiste el evento en el outbox del TENANT (txn propia, commit inmediato)
+    y devuelve su id. Es el punto durable del patron outbox: a partir de aqui
+    el evento no se pierde aunque la entrega a la central falle."""
+    u = user or {}
+    oid = new_id("au_ob_")
+    conn.execute("INSERT INTO audit_outbox (id,company_id,user_id,actor,action,resource,detail,ip,created_at) "
+                 "VALUES (?,?,?,?,?,?,?,?,?)",
+                 (oid, company_id if company_id is not None else (u.get("company_id") or ""),
+                  u.get("id") or "", u.get("username") or "", clean_str(action, 200),
+                  clean_str(resource, 120), json.dumps(detail or {}, ensure_ascii=False)[:500],
+                  clean_str(ip, 45), now_iso()))
+    conn.commit()
+    return oid
+
+
+def _flush_audit_outbox(conn, company_id=None, limit=100):
+    """Entrega filas pendientes del outbox a audit_events en la central.
+    Idempotente: el id del outbox es la PK del evento central, asi que una
+    reentrega tras un fallo parcial no duplica (conflicto = ya entregado).
+    Si la central falla, las filas quedan con attempts/last_error para el
+    siguiente intento y se deja log ruidoso; nunca se descartan en silencio.
+    Devuelve cuantas filas se entregaron en esta pasada."""
+    q = "SELECT * FROM audit_outbox"
+    params = []
+    if company_id:
+        q += " WHERE company_id=?"
+        params.append(company_id)
+    q += " ORDER BY created_at, id LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(q, params).fetchall()
+    if not rows:
+        return 0
+    ids = [r["id"] for r in rows]
+    central = sqlite3.connect(DB_PATH, timeout=2)
+    central.row_factory = sqlite3.Row
+    try:
+        central.execute("PRAGMA busy_timeout=2000")
+        for r in rows:
+            try:
+                central.execute("INSERT INTO audit_events (id,company_id,user_id,actor,action,resource,detail,ip,created_at) "
+                                "VALUES (?,?,?,?,?,?,?,?,?)",
+                                (r["id"], r["company_id"], r["user_id"], r["actor"], r["action"],
+                                 r["resource"], r["detail"], r["ip"], r["created_at"]))
+            except sqlite3.IntegrityError:
+                pass  # ya entregado en un intento anterior: se limpia igual
+        central.commit()
+    except Exception as e:
+        try:
+            central.rollback()
+        except Exception:
+            pass
+        central.close()
+        for oid in ids:
+            try:
+                conn.execute("UPDATE audit_outbox SET attempts=attempts+1, last_error=? WHERE id=?",
+                             (clean_str(str(e), 300), oid))
+            except Exception:
+                pass
+        conn.commit()
+        print("ERP: entrega de auditoria a la central PENDIENTE (%d evento(s), tenant=%s): %s"
+              % (len(ids), company_id or "", e), flush=True)
+        return 0
+    central.close()
+    conn.executemany("DELETE FROM audit_outbox WHERE id=?", [(i,) for i in ids])
+    conn.commit()
+    return len(ids)
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -1275,21 +1360,19 @@ def _exec_tool(tool, user, args):
     conn = tenant_db(user.get("company_id") or None)
     try:
         result = tool["handler"](Ctx(), conn, user, args or {})
+        if isinstance(result, dict) and "error" not in result:
+            # Toda ejecucion de tool queda auditada aqui (los handlers de modulo
+            # no tienen `h`): outbox durable en el tenant + entrega a la central,
+            # con la misma disciplina que Handler.audit (solo nombre y claves de
+            # args, sin valores sensibles; fallo visible, nunca silencioso).
+            try:
+                _audit_enqueue(conn, user, "tool.execute", tool.get("name") or "",
+                               {"keys": sorted((args or {}).keys()), "destructive": bool(tool.get("destructive"))})
+                _flush_audit_outbox(conn, user.get("company_id") or None)
+            except Exception as e:
+                print("ERP: ERROR no se pudo registrar auditoria de tool (%s): %s" % (tool.get("name") or "", e), flush=True)
     finally:
         conn.close()
-    if isinstance(result, dict) and "error" not in result:
-        # Toda ejecucion de tool queda auditada aqui (los handlers de modulo
-        # no tienen `h`): solo nombre y claves de args, sin valores sensibles.
-        try:
-            _cdb = get_db()
-            try:
-                _audit(_cdb, user, "tool.execute", tool.get("name") or "",
-                       {"keys": sorted((args or {}).keys()), "destructive": bool(tool.get("destructive"))})
-                _cdb.commit()
-            finally:
-                _cdb.close()
-        except Exception:
-            pass
     return result
 
 
@@ -1519,20 +1602,45 @@ class Handler(BaseHTTPRequestHandler):
         return self.require_admin()
 
     def audit(self, action, resource="", detail=None, company_id=None):
-        """Audita una accion sensible sin tumbar nunca la peticion."""
+        """Audita una accion sensible sin tumbar nunca la peticion.
+
+        El evento se persiste primero en el outbox del tenant (durable) y
+        luego se intenta entregar a la central. Si la entrega falla, la fila
+        queda pendiente con attempts/last_error y se reintenta en el proximo
+        flush: el evento no desaparece en silencio. Si ni siquiera el outbox
+        se puede escribir se deja log ERROR (visible en el log del servidor).
+        Las operaciones ya hicieron commit de negocio antes de llamar aqui,
+        asi que jamas se revierte el negocio por un fallo de auditoria."""
         try:
             user = self.session_user()
             if not user:
                 return
+            ip = self.client_address[0] if self.client_address else ""
+            cid = company_id or user.get("company_id") or None
+            try:
+                tconn = tenant_db(cid)
+            except Exception:
+                tconn = None
+            if tconn is not None:
+                try:
+                    _audit_enqueue(tconn, user, action, resource, detail,
+                                   company_id=company_id, ip=ip)
+                    _flush_audit_outbox(tconn, cid)
+                    return
+                except Exception:
+                    pass  # cae al registro directo abajo; nada se pierde aun
+                finally:
+                    tconn.close()
+            # Sin tenant disponible (p. ej. login/setup): registro directo en
+            # la central, como antes de existir el outbox.
             conn = get_db()
             try:
-                _audit(conn, user, action, resource, detail,
-                       ip=self.client_address[0] if self.client_address else "", company_id=company_id)
+                _audit(conn, user, action, resource, detail, ip=ip, company_id=company_id)
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
-            pass
+        except Exception as e:
+            print("ERP: ERROR no se pudo registrar auditoria (%s %s): %s" % (action, resource, e), flush=True)
 
     def _new_session(self, user_id, company_id=""):
         token = secrets.token_hex(32)

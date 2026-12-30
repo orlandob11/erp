@@ -279,6 +279,36 @@ def main():
         for a in expected:
             check("audit registrado: " + a, a in acts, "presentes: %s" % sorted(acts)[:30])
 
+        # ---------- outbox: fallo deliberado de la central ----------
+        # Renombrar audit_events hace fallar TODA entrega del servidor HTTP;
+        # el negocio debe responder igual y el evento quedar durable en el
+        # outbox del tenant (intentado, con error registrado), nunca perdido.
+        _c = sqlite3.connect(os.path.join(work, "erp.db"))
+        _c.execute("ALTER TABLE audit_events RENAME TO audit_events_hidden")
+        _c.commit(); _c.close()
+        s, j = req(admin, "POST", "/api/modules/nomina/holidays", {"fecha": "2026-12-27", "nombre": "OutboxHol"})
+        check("outbox: el negocio responde 200 con la central rota", s in (200, 201), (s, j))
+        _t = sqlite3.connect(tenant_db_path)
+        _pend = _t.execute("SELECT action, attempts, last_error FROM audit_outbox "
+                           "WHERE action='nomina.holiday_create'").fetchall()
+        check("outbox: evento pendiente en el tenant con error registrado",
+              len(_pend) >= 1 and _pend[0][1] >= 1 and _pend[0][2] != "", _pend[:2])
+        _t.close()
+        _c = sqlite3.connect(os.path.join(work, "erp.db"))
+        _c.execute("ALTER TABLE audit_events_hidden RENAME TO audit_events")
+        _c.commit(); _c.close()
+        s, j = req(admin, "POST", "/api/modules/nomina/holidays", {"fecha": "2026-12-28", "nombre": "OutboxHol2"})
+        check("outbox: accion posterior dispara flush tras sanar", s in (200, 201), (s, j))
+        _t = sqlite3.connect(tenant_db_path)
+        _left = _t.execute("SELECT COUNT(*) FROM audit_outbox").fetchone()[0]
+        _t.close()
+        check("outbox: pendientes entregados y limpiados", _left == 0, _left)
+        _c = sqlite3.connect(os.path.join(work, "erp.db"))
+        _n27 = _c.execute("SELECT COUNT(*) FROM audit_events WHERE action='nomina.holiday_create' "
+                          "AND detail LIKE '%2026-12-27%'").fetchone()[0]
+        _c.close()
+        check("outbox: el evento que fallo llego a la central al sanar", _n27 == 1, _n27)
+
         # ---------- auditoria de tools IA via _exec_tool ----------
         def load_mod(relname, path):
             spec = importlib.util.spec_from_file_location(relname, os.path.join(work, path))
@@ -305,6 +335,26 @@ def main():
         _n1 = _c.execute("SELECT COUNT(*) FROM audit_events WHERE action='tool.execute'").fetchone()[0]
         _c.close()
         check("tool admin bloqueada a member no deja tool.execute", isinstance(r, dict) and "error" in r and _n1 == _n0, (r, _n0, _n1))
+
+        # Outbox de tools: con la central rota el evento no se pierde.
+        _c = sqlite3.connect(os.path.join(work, "erp.db"))
+        _c.execute("ALTER TABLE audit_events RENAME TO audit_events_hidden")
+        _c.commit(); _c.close()
+        r = srv._exec_tool(resumen, member_user, {})
+        _tout = sqlite3.connect(srv.tenant_path(co1))
+        _tpend = _tout.execute("SELECT COUNT(*) FROM audit_outbox WHERE action='tool.execute'").fetchone()[0]
+        _tout.close()
+        check("outbox tool: ejecucion con central rota queda pendiente durable",
+              isinstance(r, dict) and "error" not in r and _tpend >= 1, (str(r)[:120], _tpend))
+        _c = sqlite3.connect(os.path.join(work, "erp.db"))
+        _c.execute("ALTER TABLE audit_events_hidden RENAME TO audit_events")
+        _c.commit(); _c.close()
+        _tout = sqlite3.connect(srv.tenant_path(co1))
+        _tout.row_factory = sqlite3.Row
+        _delivered = srv._flush_audit_outbox(_tout, co1)
+        _left = _tout.execute("SELECT COUNT(*) FROM audit_outbox").fetchone()[0]
+        _tout.close()
+        check("outbox tool: flush entrega lo pendiente al sanar", _delivered >= 1 and _left == 0, (_delivered, _left))
 
         # ---------- shared code y plantilla ----------
         check("_common eliminado del arbol", not os.path.exists(os.path.join(work, "modules", "_common")))
