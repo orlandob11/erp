@@ -149,6 +149,14 @@ def downgrade_to_v1(conn):
     conn.execute("""INSERT INTO pay_special_payments
         (id,empleado_id,tipo,concepto,monto_cents,fecha,created_at,updated_at)
         VALUES ('sp_old','emp_old','bonificacion','Bono viejo',100000,'2026-12-20',?,?)""", (ts, ts))
+    # Registros dependientes del periodo (pay_periods se reconstruye en v2):
+    # deben sobrevivir a la reconstruccion con sus relaciones intactas.
+    conn.execute("""INSERT INTO pay_entries
+        (id,period_id,empleado_id,fecha,extra35,extra100,noct,aus_horas,aus_pagadas,nota,created_at,updated_at)
+        VALUES ('ent_old','per_old','emp_old','2026-12-10',2.5,1.0,0.5,0,0,'jornada v1',?,?)""", (ts, ts))
+    conn.execute("""INSERT INTO pay_deductions
+        (id,period_id,empleado_id,monto_cents,nota,created_at)
+        VALUES ('ded_old','per_old','emp_old',75000,'Descuento v1',?)""", (ts,))
     conn.commit()
 
 
@@ -208,6 +216,18 @@ def main():
     check("upgrade: empleado conservado", row is not None and row["nombre"] == "Viejo Migra")
     check("upgrade: idx_exp_report restaurado", has_index(conn, "idx_exp_report"))
     check("upgrade: sin tabla legacy residual", not has_table(conn, "pay_periods_legacy_tipo"))
+    _e = conn.execute("SELECT period_id,empleado_id,fecha,extra35 FROM pay_entries WHERE id='ent_old'").fetchone()
+    check("upgrade: entry conservado con valores",
+          _e is not None and _e["period_id"] == "per_old" and _e["empleado_id"] == "emp_old"
+          and _e["fecha"] == "2026-12-10" and float(_e["extra35"]) == 2.5, dict(_e) if _e else None)
+    _d = conn.execute("SELECT period_id,empleado_id,monto_cents FROM pay_deductions WHERE id='ded_old'").fetchone()
+    check("upgrade: deduction conservado con valores",
+          _d is not None and _d["period_id"] == "per_old" and _d["monto_cents"] == 75000, dict(_d) if _d else None)
+    _j = conn.execute("""SELECT COUNT(*) c FROM pay_entries e
+        JOIN pay_periods pe ON pe.id=e.period_id JOIN pay_employees em ON em.id=e.empleado_id""").fetchone()
+    check("upgrade: relaciones entry->periodo/empleado resolubles", _j["c"] == 1, _j["c"])
+    _fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+    check("upgrade: PRAGMA foreign_key_check sin errores", _fk == [], _fk[:3])
     conn.close()
 
     # ---------- 4. reanudacion tras rebuild interrumpido ----------
@@ -219,6 +239,7 @@ def main():
     conn.execute("ALTER TABLE pay_periods RENAME TO pay_periods_new_tmp")
     conn.execute(OLD_PERIODS_DDL.format(name="pay_periods_legacy_tipo"))
     conn.execute("INSERT INTO pay_periods_legacy_tipo VALUES ('per_mid',2027,1,1,1,'2027-01-16','2027-01-01T00:00:00')")
+    conn.execute("INSERT INTO pay_periods_legacy_tipo VALUES ('per_old',2026,12,1,0,'','2026-12-01T00:00:00')")
     conn.execute("DROP TABLE pay_periods_new_tmp")
     conn.execute("PRAGMA legacy_alter_table=OFF")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -234,6 +255,10 @@ def main():
     check("reanudado: fila legacy conservada con su pagada",
           row is not None and row["tipo"] == "nomina" and row["pagada"] == 1, dict(row) if row else None)
     check("reanudado: legacy eliminada", not has_table(conn, "pay_periods_legacy_tipo"))
+    _e = conn.execute("SELECT period_id FROM pay_entries WHERE id='ent_old'").fetchone()
+    check("reanudado: entry del periodo reconstruido conservado", _e is not None and _e["period_id"] == "per_old")
+    _fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+    check("reanudado: PRAGMA foreign_key_check sin errores", _fk == [], _fk[:3])
     conn.close()
 
     # ---------- 5. boot HTTP real ----------
