@@ -7,6 +7,8 @@ RUN addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
+RUN pip install --no-cache-dir cryptography==45.0.7
+
 WORKDIR /app
 USER appuser
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=ERP backup (cifrado, verificado, con retencion)
+After=network.target
+
+[Service]
+Type=oneshot
+# Ajusta WorkingDirectory y la ruta de python a tu despliegue.
+WorkingDirectory=/opt/erp
+EnvironmentFile=-/opt/erp/.env.backup
+ExecStart=/usr/bin/python3 scripts/backup.py scheduled --keep 7
+# Sin sandbox agresivo a proposito: el script lee las BDs del repo y escribe
+# en su propio directorio de backups (ERP_BACKUP_DIR).

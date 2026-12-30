@@ -1,0 +1,8 @@
+# Cron del host (despliegue Docker actual). El secreto vive solo en el
+# entorno del cron/host (fuera del repo); el lock del propio script evita
+# ejecuciones simultaneas y `scheduled` verifica el archivo generado.
+#
+# 02:30 diario. `--env` pasa la variable al contenedor sin guardarla en disco:
+30 2 * * *  cd /srv/docker/erp && docker compose exec -T --env ERP_BACKUP_PASSPHRASE --env ERP_BACKUP_WEBHOOK_URL app python scripts/backup.py scheduled >> /var/log/erp-backup.log 2>&1
+#
+# Alternativa sin Docker (systemd): deploy/erp-backup.service + .timer.

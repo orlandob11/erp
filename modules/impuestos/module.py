@@ -2282,20 +2282,19 @@ def post_share_close(h, m, q):
 # ---------------------------------------------------------------------------
 
 def _backup_secret(h, conn):
-    """Secreto HMAC del servidor: variable de entorno o, por defecto, un
-    secreto generado en los settings de este tenant (nunca viaja en el backup)."""
+    """Secreto HMAC del servidor: variable de entorno o el valor YA configurado
+    en los settings de este tenant (nunca viaja en el backup). Fail-closed:
+    nunca se genera un secreto nuevo aqui (un secreto recien creado haria
+    inutilizable cualquier restauracion firmada) y cualquier error al leerlo
+    devuelve b"" para que el llamante RECHACE la operacion, jamas acepte."""
     env = os.environ.get("ERP_BACKUP_HMAC_KEY") or os.environ.get("ERP_SECRET_KEY")
     if env:
         return str(env).encode("utf-8")
     try:
         v = h.setting(conn, "impuestos_backup.hmac_secret", "")
-        if not v:
-            v = secrets.token_hex(32)
-            h.set_setting(conn, "impuestos_backup.hmac_secret", v)
-            conn.commit()
-        return str(v).encode("utf-8")
     except Exception:
         return b""
+    return str(v or "").encode("utf-8")
 
 
 def _backup_hmac(secret, storage_obj):
@@ -2346,9 +2345,12 @@ def get_backup(h, m, q):
                                 "allowedNcfPrefixes": cfg["allowed_ncf_prefixes"],
                                 "retencionPct": cfg["retencion_pct"]}}
     meta_out = {"version": 1, "exportedAt": now_iso(), "app": "ERP Impuestos 606", "integrity": "hmac-sha256"}
-    _sig = _backup_hmac(_backup_secret(h, conn), storage_obj)
-    if _sig:
-        meta_out["hmac"] = _sig
+    _secret = _backup_secret(h, conn)
+    if not _secret:
+        h.audit("impuestos.backup_export_rejected", "", {"reason": "sin_secreto"})
+        return h.json({"error": "secreto HMAC del respaldo no configurado en el servidor (ERP_BACKUP_HMAC_KEY): no se exporta un respaldo sin firma"}, 500)
+    _sig = _backup_hmac(_secret, storage_obj)
+    meta_out["hmac"] = _sig
     body = {"meta": meta_out, "storage": {"dgii-reportes": storage_obj}}
     raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
     h.audit("impuestos.backup_export", "", {"reports": len(out_reports)})
@@ -2374,17 +2376,32 @@ def post_backup_import(h, m, q):
         return h.json({"error": "respaldo invalido: demasiados reportes (maximo 500)"}, 400)
     conn = h.db()
     cfg = get_cfg(h, conn)
-    # Integridad: si el respaldo trae firma HMAC se verifica contra el secreto
-    # del servidor ANTES de escribir; sin firma es un respaldo legado y se
-    # restaura como no verificado (queda registrado en auditoria/respuesta).
+    # Integridad fail-closed (Etapa 1 PR D3): con firma se verifica ANTES de
+    # escribir y sin secreto configurado se RECHAZA (nunca se acepta por no
+    # poder verificar). Sin firma es un respaldo legacy/no verificado: solo
+    # entra con confirmacion explicita de un administrador (confirm_legacy)
+    # y queda registrado como legacy en la auditoria.
     _meta_in = data.get("meta") if isinstance(data.get("meta"), dict) else {}
     _provided_sig = clean_str(_meta_in.get("hmac") or "", 128)
-    _secret = _backup_secret(h, conn)
+    try:
+        _secret = _backup_secret(h, conn)
+    except Exception:
+        _secret = b""
     verified = False
-    if _provided_sig and _secret:
+    legacy = False
+    if _provided_sig:
+        if not _secret:
+            h.audit("impuestos.backup_import_rejected", "", {"reason": "sin_secreto_con_firma"})
+            return h.json({"error": "el respaldo trae firma pero el servidor no tiene secreto HMAC configurado: no se aplico ningun cambio"}, 400)
         if not hmac.compare_digest(_backup_hmac(_secret, snap), _provided_sig):
+            h.audit("impuestos.backup_import_rejected", "", {"reason": "firma_invalida"})
             return h.json({"error": "firma de integridad del respaldo invalida: no se aplico ningun cambio"}, 400)
         verified = True
+    else:
+        if not data.get("confirm_legacy"):
+            h.audit("impuestos.backup_import_rejected", "", {"reason": "legacy_sin_confirmacion"})
+            return h.json({"error": "respaldo legacy sin firma: requiere confirmacion explicita (confirm_legacy) de un administrador"}, 400)
+        legacy = True
     # --- Validacion/preparacion completa (no escribe nada todavia) ---
     prepared = []
     total_records = 0
@@ -2463,8 +2480,8 @@ def post_backup_import(h, m, q):
     except Exception:
         conn.rollback()
         return h.json({"error": "respaldo invalido: no se aplico ningun cambio"}, 400)
-    h.audit("impuestos.backup_import", "", {"reports": imported_r, "records": imported_i, "skipped": skipped, "verified": verified})
-    h.json({"ok": True, "reports": imported_r, "records": imported_i, "skipped": skipped, "verified": verified})
+    h.audit("impuestos.backup_import", "", {"reports": imported_r, "records": imported_i, "skipped": skipped, "verified": verified, "legacy": legacy})
+    h.json({"ok": True, "reports": imported_r, "records": imported_i, "skipped": skipped, "verified": verified, "legacy": legacy})
 
 
 # ---------------------------------------------------------------------------

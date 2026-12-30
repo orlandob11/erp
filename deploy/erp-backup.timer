@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup diario del ERP
+
+[Timer]
+OnCalendar=daily
+# Aleatoriedad para no concentrar todos los despliegues a la misma hora.
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -442,7 +442,7 @@ def main():
     work = os.path.join(tmp, "erp")
     shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(
         ".git", "erp.db*", "tenants", "uploads", "__pycache__", "*.pyc", "backups"))
-    env = dict(os.environ, PORT=str(PORT))
+    env = dict(os.environ, PORT=str(PORT), ERP_BACKUP_HMAC_KEY="test-hmac-secret-606")
     proc = subprocess.Popen([sys.executable, "server.py"], cwd=work, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -555,7 +555,7 @@ def main():
                                         "fecha": TODAY, "monto_total": 118, "itbis": 18})
         check("regla E: escaneo E-11 rechazado", s == 400 and "electr" in j.get("error", ""), (s, j))
         # Historico E-11 (via restore legado): editable si el e-NCF no cambia; si cambia a otro E-11, no
-        _leg = {"storage": {"dgii-reportes": {"reports": [
+        _leg = {"confirm_legacy": True, "storage": {"dgii-reportes": {"reports": [
             {"id": "r_leg1", "period": "202001", "name": "202001", "createdAt": "2020-02-01T00:00:00",
              "records": [{"id": "f_leg1", "encf": "E3100000999", "rncEmisor": "101234567", "rncComprador": TAX,
                           "fechaEmision": "15/01/2020", "montoTotal": 1180, "itbis": 180, "subtotal": 1000,
@@ -753,7 +753,7 @@ def main():
 
         # Respaldo: semilla historica (E41 con RNC propio y fecha fuera de las
         # reglas actuales) debe restaurarse tal cual, sin revalidar captura.
-        hist_payload = {"storage": {"dgii-reportes": {"reports": [
+        hist_payload = {"confirm_legacy": True, "storage": {"dgii-reportes": {"reports": [
             {"id": "r_hist1", "period": "202001", "name": "202001", "createdAt": "2020-02-01T00:00:00",
              "records": [{"id": "f_hist1", "encf": "E410000000777", "rncEmisor": TAX, "rncComprador": TAX,
                           "fechaEmision": "15/01/2020", "montoTotal": 1180, "itbis": 180, "subtotal": 1000,
@@ -809,7 +809,8 @@ def main():
         check("restore4: el restore no sobrescribe lo existente", s == 200 and j.get("records") == 0 and _chk.get("monto_total") == 9999, (s, _chk))
         # Conflicto de periodo: mismo id de reporte, otro periodo -> 400 sin tocar nada
         _bad = json.loads(json.dumps(backup))
-        del _bad["meta"]  # sin firma (legado): debe disparar el conflicto de periodo, no HMAC
+        del _bad["meta"]  # sin firma (legado confirmado): debe disparar el conflicto de periodo, no HMAC
+        _bad["confirm_legacy"] = True
         for _r in _bad["storage"]["dgii-reportes"]["reports"]:
             if _r.get("id") == rid:
                 _r["period"] = "202001"
@@ -819,7 +820,8 @@ def main():
         check("restore5: datos intactos tras el conflicto", len(_after3.get("records") or []) == _n0, (s, len(_after3.get("records") or [])))
         # Conflicto de id de factura: mismo id con otro e-NCF -> 400
         _bad2 = json.loads(json.dumps(backup))
-        del _bad2["meta"]  # sin firma (legado): debe disparar el conflicto de id
+        del _bad2["meta"]  # sin firma (legado confirmado): debe disparar el conflicto de id
+        _bad2["confirm_legacy"] = True
         for _r in _bad2["storage"]["dgii-reportes"]["reports"]:
             if _r.get("id") == "r_hist1" and _r.get("records"):
                 _r["records"][0]["encf"] = "E410000000778"
