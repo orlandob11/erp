@@ -63,6 +63,15 @@ def init_db(conn):
     conn.commit()
 
 
+def migrate_v2(conn):
+    """v1 -> v2: paso formal de migraciones (patron Impuestos). Sin cambios de
+    columnas: asegura los indices de exp_expenses en BDs v1 que pudieran no
+    tenerlos (p. ej. creadas por el init_db original sin indices). Idempotente."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exp_expenses'").fetchone():
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_date ON exp_expenses(date)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_report ON exp_expenses(report_id)")
+
+
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
@@ -1172,4 +1181,5 @@ def search(ctx, conn, user, q):
 
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search, "schema_version": 1}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search,
+            "schema_version": 2, "migrations": {2: migrate_v2}}

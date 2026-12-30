@@ -21,6 +21,8 @@ jobs:
         run: python tests/smoke.py
       - name: Matriz RBAC (Etapa 1 PR A)
         run: python tests/rbac_matrix.py
+      - name: Migraciones de esquema (Etapa 1 PR B)
+        run: python tests/schema_migrations.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants

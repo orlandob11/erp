@@ -51,37 +51,13 @@ def init_db(conn):
         period_id TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL DEFAULT 'bonificacion', concepto TEXT NOT NULL DEFAULT '',
         monto_cents INTEGER NOT NULL DEFAULT 0, fecha TEXT NOT NULL DEFAULT '',
         nota TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-    _sp_cols = {r[1] for r in conn.execute("PRAGMA table_info(pay_special_payments)")}
-    if "period_id" not in _sp_cols:
-        conn.execute("ALTER TABLE pay_special_payments ADD COLUMN period_id TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_emp ON pay_special_payments(empleado_id, fecha)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_period ON pay_special_payments(period_id)")
-    _per_cols = [r[1] for r in conn.execute("PRAGMA table_info(pay_periods)")]
-    if _per_cols and "tipo" not in _per_cols:
-        # Migracion: corridas de pago con tipo (nomina por defecto, regalia, bonificacion...).
-        # Se recrea la tabla sin el UNIQUE viejo y se repone como indice parcial solo-nomina.
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=OFF")
-        conn.execute("PRAGMA legacy_alter_table=ON")
-        try:
-            conn.execute("ALTER TABLE pay_periods RENAME TO pay_periods_legacy_tipo")
-            conn.execute("""CREATE TABLE pay_periods (
-                id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
-                pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
-                tipo TEXT NOT NULL DEFAULT 'nomina', titulo TEXT NOT NULL DEFAULT '',
-                fecha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
-            conn.execute("""INSERT INTO pay_periods (id,year,month,half,pagada,fecha_pago,tipo,titulo,fecha,created_at)
-                SELECT id,year,month,half,pagada,fecha_pago,'nomina','','',created_at FROM pay_periods_legacy_tipo""")
-            conn.execute("DROP TABLE pay_periods_legacy_tipo")
-        finally:
-            conn.execute("PRAGMA legacy_alter_table=OFF")
-            conn.execute("PRAGMA foreign_keys=ON")
-    elif not _per_cols:
-        conn.execute("""CREATE TABLE IF NOT EXISTS pay_periods (
-            id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
-            pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
-            tipo TEXT NOT NULL DEFAULT 'nomina', titulo TEXT NOT NULL DEFAULT '',
-            fecha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS pay_periods (
+        id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
+        pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
+        tipo TEXT NOT NULL DEFAULT 'nomina', titulo TEXT NOT NULL DEFAULT '',
+        fecha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_periods_nomina ON pay_periods(year,month,half) WHERE tipo='nomina'")
     conn.execute("""CREATE TABLE IF NOT EXISTS pay_entries (
         id TEXT PRIMARY KEY, period_id TEXT NOT NULL REFERENCES pay_periods(id) ON DELETE CASCADE,
@@ -108,6 +84,53 @@ def init_db(conn):
         monto_cents INTEGER NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     conn.commit()
+
+
+def _pay_periods_rebuild(conn, source):
+    """Recrea pay_periods con la forma vigente copiando desde la tabla legacy
+    indicada ('pay_periods' forma v1 o 'pay_periods_legacy_tipo' si un intento
+    anterior interrumpido ya la renombro). Reanudable: si el proceso muere a
+    mitad, la siguiente corrida encuentra la tabla legacy y completa la copia
+    sin perder filas. Nombres de tabla fijos internos, nunca entrada externa."""
+    conn.commit()  # PRAGMA foreign_keys es no-op dentro de una transaccion
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        if source == "pay_periods":
+            conn.execute("ALTER TABLE pay_periods RENAME TO pay_periods_legacy_tipo")
+            source = "pay_periods_legacy_tipo"
+        conn.execute("""CREATE TABLE pay_periods (
+            id TEXT PRIMARY KEY, year INTEGER NOT NULL, month INTEGER NOT NULL, half INTEGER NOT NULL,
+            pagada INTEGER NOT NULL DEFAULT 0, fecha_pago TEXT NOT NULL DEFAULT '',
+            tipo TEXT NOT NULL DEFAULT 'nomina', titulo TEXT NOT NULL DEFAULT '',
+            fecha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+        conn.execute("INSERT INTO pay_periods (id,year,month,half,pagada,fecha_pago,tipo,titulo,fecha,created_at) "
+                     "SELECT id,year,month,half,pagada,fecha_pago,'nomina','','',created_at FROM " + source)
+        conn.execute("DROP TABLE " + source)
+    finally:
+        conn.execute("PRAGMA legacy_alter_table=OFF")
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def migrate_v2(conn):
+    """v1 -> v2: formaliza los dos arreglos que vivian embebidos en init_db
+    (nunca corrian en tenants ya registrados en v1). Idempotente: en una BD
+    creada por el init_db vigente no cambia nada; en una BD v1 vieja agrega
+    pay_special_payments.period_id y reconstruye pay_periods con tipo."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pay_special_payments'").fetchone():
+        _sp_cols = {r[1] for r in conn.execute("PRAGMA table_info(pay_special_payments)")}
+        if "period_id" not in _sp_cols:
+            conn.execute("ALTER TABLE pay_special_payments ADD COLUMN period_id TEXT NOT NULL DEFAULT ''")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_emp ON pay_special_payments(empleado_id, fecha)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pay_special_period ON pay_special_payments(period_id)")
+    _per_cols = [r[1] for r in conn.execute("PRAGMA table_info(pay_periods)")]
+    _legacy_cols = [r[1] for r in conn.execute("PRAGMA table_info(pay_periods_legacy_tipo)")]
+    if _per_cols and "tipo" not in _per_cols:
+        _pay_periods_rebuild(conn, "pay_periods")
+    elif not _per_cols and _legacy_cols:
+        _pay_periods_rebuild(conn, "pay_periods_legacy_tipo")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pay_periods'").fetchone():
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_periods_nomina ON pay_periods(year,month,half) WHERE tipo='nomina'")
 
 
 def now_iso():
@@ -3007,4 +3030,5 @@ def search(ctx, conn, user, q):
 
 def register(ctx):
     _CTX[0] = ctx
-    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search, "schema_version": 1}
+    return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search,
+            "schema_version": 2, "migrations": {2: migrate_v2}}
