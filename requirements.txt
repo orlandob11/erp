@@ -1,0 +1,3 @@
+# Dependencias de runtime fijadas (solo stdlib + cryptography para backups).
+# cryptography: AES-256-GCM/PBKDF2 de scripts/backup.py (nunca cripto propio).
+cryptography==45.0.7

@@ -150,6 +150,8 @@ def _create_core_schema(conn):
         actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '',
         detail TEXT NOT NULL DEFAULT '{}', ip TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_company_created ON audit_events(company_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at)")
     conn.execute("""CREATE TABLE IF NOT EXISTS login_attempts (
         key TEXT NOT NULL, ts REAL NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS user_prefs (
@@ -424,6 +426,50 @@ def _flush_audit_outbox(conn, company_id=None, limit=100):
     conn.executemany("DELETE FROM audit_outbox WHERE id=?", [(i,) for i in ids])
     conn.commit()
     return len(ids)
+
+
+def _retention_days(env_name, default, minimum):
+    """Dias de retencion desde entorno, con guarda anti-accidente: un valor
+    invalido o por debajo del minimo se ignora (queda el defecto) y se avisa
+    en el log; jamas se borra todo por un cero accidental."""
+    raw = (os.environ.get(env_name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        print("ERP: %s=%r invalido; retencion usa el defecto (%dd)" % (env_name, raw, default), flush=True)
+        return default
+    if v < minimum:
+        print("ERP: %s=%d bajo el minimo (%d); retencion usa el defecto (%dd)" % (env_name, v, minimum, default), flush=True)
+        return default
+    return v
+
+
+def _apply_retention(conn):
+    """Politica de retencion de la central (Etapa 1 PR D5): events 90 dias,
+    audit_events 365 dias (ambos configurables por entorno). Borrado por
+    lotes de 1000 con commit por lote; idempotente y reanudable. Solo toca
+    events/audit_events: el audit_outbox de los tenants jamas se purga aqui
+    (pertenece a las BDs tenant y guarda eventos por entregar)."""
+    plan = (("events", _retention_days("ERP_EVENTS_RETENTION_DAYS", 90, 1)),
+            ("audit_events", _retention_days("ERP_AUDIT_RETENTION_DAYS", 365, 30)))
+    results = {}
+    for table, days in plan:
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - days * 86400))
+        total = 0
+        while True:
+            cur = conn.execute("DELETE FROM %s WHERE rowid IN "
+                               "(SELECT rowid FROM %s WHERE created_at >= '2000-01-01' AND created_at < ? LIMIT 1000)"
+                               % (table, table), (cutoff,))
+            conn.commit()
+            total += cur.rowcount or 0
+            if (cur.rowcount or 0) < 1000:
+                break
+        results[table] = total
+        if total:
+            print("ERP: retencion %s: %d fila(s) eliminadas (anteriores a %s)" % (table, total, cutoff), flush=True)
+    return results
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -3061,6 +3107,10 @@ if __name__ == "__main__":
         discover_modules(_conn)
         migrate_legacy_tenant(_conn)
         _drop_legacy_central_f606(_conn)
+        try:
+            _apply_retention(_conn)
+        except Exception as _ret_e:
+            print("ERP: retencion de eventos fallo (se continua): %s" % _ret_e, flush=True)
     finally:
         _conn.close()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

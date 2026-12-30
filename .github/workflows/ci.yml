@@ -8,6 +8,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
       - name: Sintaxis Python
         run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/impuestos/module.py modules/_template/module.py
       - name: Sintaxis JavaScript
@@ -25,6 +27,8 @@ jobs:
         run: python tests/schema_migrations.py
       - name: Contratos del nucleo (Etapa 1 PR C)
         run: python tests/core_contracts.py
+      - name: Backups, restauracion y retencion (Etapa 1 PR D)
+        run: python tests/backup_restore.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants
