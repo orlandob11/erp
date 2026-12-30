@@ -23,7 +23,7 @@ erp/
 ├── super/                 # Panel de la plataforma SaaS (/super/, solo súper-admin)
 ├── tenants/               # una BD SQLite por empresa (no versionado)
 ├── uploads/               # logo por empresa (uploads/<company_id>/)
-├── scripts/               # backup.py (respaldo cifrado de todo el sistema)
+├── scripts/               # backup.py (respaldo AES-256-GCM, verificacion, restauracion, programado)
 ├── tests/                 # suites de CI: smoke, impuestos606, tenant_isolation, vacation_fifo
 ├── docs/                  # arquitectura, modelo de dominio y reglas de desarrollo
 ├── import_existing.py     # copia los datos de la app original de Gastos al módulo
@@ -239,14 +239,82 @@ usuario que ejecutó la acción.
 - Sirve por HTTP en tu red local/VPN.
 - Los usuarios de una empresa comparten los datos de su empresa; las
   empresas no se ven entre sí.
-- Respaldo cifrado automatizable: `ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py`
-  (copia consistente de la central + todos los tenants + uploads, manifiesto con
-  sha256, AES-256 y rotación; ver el docstring del script para restaurar).
+- Backups cifrados, restauración verificada, programación con alertas y
+  retención de eventos: ver la sección «Backups, restauración y retención»
+  más abajo (operación con `scripts/backup.py`).
 - Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
   actives: la cookie no viajaría por HTTP).
 - Respaldo completo manual: copia `erp.db` (central) + `tenants/` (una BD por
   empresa) + `uploads/` (logos por empresa) + `modules/*/uploads/`
   (archivos por empresa dentro de cada módulo).
+
+## Backups, restauración y retención
+
+Un respaldo solo vale si se verifica y se restaura. Todo lo opera
+`scripts/backup.py` (dependencia fijada: `cryptography==45.0.7` en
+`requirements.txt` y en el Dockerfile):
+
+- **Formato v2 (actual):** AES-256-GCM (clave 256 bits, nonce aleatorio de
+  96 bits por respaldo, tag de 128 bits) con PBKDF2-HMAC-SHA256 (600 000
+  iteraciones, salt aleatorio de 16 bytes). La cabecera (versión, algoritmo,
+  KDF y parámetros, salt, nonce) va autenticada como AAD: manipular
+  cabecera, nonce, tag o cualquier byte se detecta antes de extraer nada.
+  La contraseña sale **solo** de `ERP_BACKUP_PASSPHRASE` en el entorno:
+  si falta, el backup cifrado falla explícitamente (nunca se genera una
+  clave silenciosa). `--no-encrypt` queda solo para desarrollo/pruebas.
+- **Legacy CBC:** los `.enc` antiguos de `openssl enc -aes-256-cbc` solo se
+  *leen* con confirmación explícita (`--allow-legacy-cbc`); nunca se generan
+  nuevos y el resultado se marca legacy/no autenticado (sus sha256 de
+  manifiesto se comprueban, pero no prueban autenticidad frente a quien
+  pueda rehacer el manifiesto y el archivo a la vez).
+
+```bash
+# Manual (diario recomendado):
+ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py backup --dir /ruta/backups --keep 7
+# Verificar sin tocar nada instalado:
+ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py verify /ruta/backups/erp-YYYYMMDD-HHMMSS.tar.gz.aesgcm
+# Restaurar (servicio DETENIDO; imprime el resultado como JSON):
+ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py restore /ruta/backups/erp-....aesgcm \
+    --confirm-stop --admin tu-nombre   # --confirm-stop obligatorio sobre el ERP real
+```
+
+- **Restauración segura:** descifra en temporal, extrae con protecciones
+  anti-traversal/symlinks/duplicados/tamaños, verifica manifiesto sha256 y
+  cada SQLite (`integrity_check` + `foreign_key_check`), crea un
+  pre-backup del estado actual y sustituye por unidades; si algo falla a
+  mitad, **revierte** al estado anterior desde ese pre-backup (un fallo de
+  restauración multi-archivo no es atómico en sentido estricto: el
+  pre-backup se conserva si el rollback también fallara, para recuperación
+  manual). Un archivo manipulado o con clave errónea no restaura nada.
+- **Programado y alertas:** `scheduled` ejecuta el backup, **verifica el
+  archivo generado**, rota (conserva los N recientes y jamás borra el más
+  reciente), aplica la retención y alerta por webhook
+  (`ERP_BACKUP_WEBHOOK_URL`, POST JSON) y/o SMTP
+  (`ERP_BACKUP_SMTP_HOST/PORT/FROM/TO`) ante éxito, fallo, ausencia de
+  ejecuciones dentro de `ERP_BACKUP_MAX_AGE_HOURS` (defecto 36 h) o
+  ejecuciones concurrentes (lock propio, sale con código 3). Ejemplos en
+  `deploy/` (crontab vía `docker compose exec` y timer systemd).
+- **Retención de eventos:** `events` 90 días y `audit_events` 365 días
+  (configurables: `ERP_EVENTS_RETENTION_DAYS`, `ERP_AUDIT_RETENTION_DAYS`;
+  valores inválidos o por debajo del mínimo se ignoran con aviso, nunca se
+  configura a cero por accidente), por lotes al arrancar el servidor y con
+  `backup.py retention`. El `audit_outbox` de cada tenant **nunca** se
+  purga: guarda eventos aún por entregar a la central.
+- **Claves:** conserva `ERP_BACKUP_PASSPHRASE` fuera del servidor (copia en
+  un gestor de secretos/papel sellado): sin ella los respaldos v2 no se
+  pueden leer, y no hay recuperación posible. Rotación: genera los
+  respaldos nuevos con la contraseña nueva (los viejos siguen legibles con
+  la anterior) y conserva cada contraseña mientras exista un respaldo
+  cifrado con ella. `ERP_BACKUP_HMAC_KEY` es el secreto HMAC de los
+  respaldos 606 de Impuestos (o el setting `impuestos_backup.hmac_secret`
+  del tenant, si ya existía uno): sin secreto no hay exportación firmada y
+  un respaldo firmado sin secreto disponible se rechaza.
+- **Prueba periódica de restauración (obligatoria):** al menos mensual,
+  restaura el último backup en una raíz temporal
+  (`restore --target /tmp/prueba-restauracion`) y verifica filas e
+  `integrity_check`/`foreign_key_check` de central y tenants. Guarda
+  también una copia de los respaldos **fuera** del servidor principal: el
+  disco local no protege ante pérdida del equipo.
 
 ## Documentación
 
