@@ -118,6 +118,9 @@ class StubH:
     def require_auth(self):
         return {"id": "u1", "username": "t@test.com", "role": "admin", "company_id": "co_x", "is_super": True}
 
+    def require_admin(self):
+        return {"id": "u1", "username": "t@test.com", "role": "admin", "company_id": "co_x", "is_super": True}
+
     def db(self):
         c = sqlite3.connect(_dbpath)
         c.row_factory = sqlite3.Row

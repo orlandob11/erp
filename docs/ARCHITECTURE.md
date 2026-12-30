@@ -116,9 +116,9 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 
 | Módulo | Propietario funcional | Tablas (prefijo) | Permisos hoy | Esquema |
 |---|---|---|---|---|
-| **Gastos** | Gastos reembolsables: gasto → reporte → envío → pago | `exp_reports`, `exp_expenses`, `exp_photos`, `exp_payments` | Solo `require_auth` (deuda A1) | v1, sin `migrations` |
-| **Nómina** | Empleados, contratos, quincenas/pagos especiales, vacaciones | `pay_employees`, `pay_contracts`, `pay_special_payments`, `pay_periods`, `pay_entries`, `pay_deductions`, `pay_holidays`, `pay_vacations`, `pay_vacation_payouts` | Solo `require_auth` (deuda A1) | v1, sin `migrations` (ALTERs legados en `init_db`) |
-| **Impuestos (606)** | Compras DGII: reportes por periodo y facturas e-CF con datos 606 | `f606_reports`, `f606_invoices` | `require_admin` en ajustes/borrados/backup; resto `require_auth` | v3 con migraciones formales (patrón a seguir) |
+| **Gastos** | Gastos reembolsables: gasto → reporte → envío → pago | `exp_reports`, `exp_expenses`, `exp_photos`, `exp_payments` | `require_admin` en pagos/estado/borrados/exports sensibles; captura ordinaria `require_auth` (Etapa 1 PR A) | v1, sin `migrations` |
+| **Nómina** | Empleados, contratos, quincenas/pagos especiales, vacaciones | `pay_employees`, `pay_contracts`, `pay_special_payments`, `pay_periods`, `pay_entries`, `pay_deductions`, `pay_holidays`, `pay_vacations`, `pay_vacation_payouts` | `require_admin` en empleados/contratos/tasas/corridas/pagos especiales/deducciones/payouts/exports bancarios; captura operativa (horas, vacaciones) `require_auth` (Etapa 1 PR A) | v1, sin `migrations` (ALTERs legados en `init_db`) |
+| **Impuestos (606)** | Compras DGII: reportes por periodo y facturas e-CF con datos 606 | `f606_reports`, `f606_invoices` | `require_admin` en ajustes, cambio de periodo, imports, export, bulk-edit y borrados/backup; captura ordinaria `require_auth` | v3 con migraciones formales (patrón a seguir) |
 
 - **Sin dependencias entre módulos**: ni FKs cruzados ni llamadas API entre sí. El pegamento es el núcleo: misma BD tenant, `settings`, sesión, logo, auditoría y registro en dashboard/buscador/IA.
 - **Copias conocidas a converger** (detalle en el modelo de dominio): proveedor como texto libre en Gastos (`vendor`) y como RNC emisor en Impuestos; empleado solo en Nómina; identidad fiscal de la empresa partida entre `companies`, `settings.company` y `f606_tax_id`.
@@ -134,7 +134,7 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 
 - **Autenticación**: correo + contraseña (PBKDF2-HMAC-SHA256, 600k iteraciones, rehash al login si la iteración guardada es menor); mínimo 8 caracteres. Sin MFA ni recuperación por token todavía (propuestos, no implementados).
 - **CSRF**: toda mutación exige al menos una señal infalsificable sin redirección cross-site: `Origin` coincidente con `Host`, o `Sec-Fetch-Site: same-origin/none`, o header propio `X-ERP-Request: 1` (que envía el kit). Si el `Origin` no coincide (proxy TLS), la decisión cae a las otras dos señales, nunca a "permitir".
-- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Brecha conocida**: dentro del tenant no hay permisos finos — cualquier miembro puede mutar/exportar en Gastos y Nómina (auditoría A1). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
+- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Autorización fina por rol/acción**: aplicada en backend desde la Etapa 1 PR A (`require_admin` en las operaciones sensibles de Gastos, Nómina e Impuestos y gate central de tools IA; auditoría A1 corregida, ver `TECHNICAL_AUDIT.md`). Pendiente: autorización por sucursal/almacén (Etapa 2) y cobertura completa de auditoría (M6, PR C). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
 - **Adjuntos**: fotos de Gastos con sniff por magic-bytes (JPEG/PNG/WebP/GIF/PDF, máx. 8MB, 6 por gasto), servidas solo si constan en la BD del tenant que las pide; logo de empresa en `uploads/<tenant>/`. Los exports se generan en memoria y no se persisten.
 - **Documentos fiscales**: el 606 exporta el TXT oficial byte-compatible con la app original (suite dorada en CI); la inmutabilidad de documentos fiscales emitidos y su corrección vía documentos autorizados son reglas del modelo de dominio a implementar con Facturación (§ siguiente fase documental).
 
@@ -169,6 +169,6 @@ Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesi�
 **Abiertas** (decisiones o políticas aún no fijadas; su implementación va por etapas del plan)
 
 1. Moneda del tenant con fuente única (hoy conviven `settings.currency` libre y `plans.currency`).
-2. Alcance exacto de permisos finos por rol/acción y por sucursal/almacén, y su migración en Gastos/Nómina (Etapa 1).
+2. Alcance exacto de permisos finos por rol/acción dentro de cada módulo (Etapa 1 PR A ya aplica `require_admin` en las operaciones sensibles de Gastos/Nómina/Impuestos y las tools administrativas declaran `admin:true`) y su extensión por sucursal/almacén cuando exista el contexto (Etapa 2).
 3. Política de retención para `events`/`audit_events` y programación de backups (la herramienta existe; falta la política operativa).
 4. Forma exacta de convergencia del empleado de Nómina a contacto rol empleado (Etapa 3 decide migración vs. referencia).

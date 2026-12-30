@@ -1136,7 +1136,7 @@ def get_employees(h, m, q):
 
 
 def post_employee(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1163,7 +1163,7 @@ def post_employee(h, m, q):
 
 
 def patch_employee(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1193,7 +1193,7 @@ def patch_employee(h, m, q):
 
 
 def delete_employee(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1244,7 +1244,7 @@ def get_contracts(h, m, q):
 
 
 def post_contract(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1269,7 +1269,7 @@ def post_contract(h, m, q):
 
 
 def patch_contract(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1293,7 +1293,7 @@ def patch_contract(h, m, q):
 
 
 def delete_contract(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1366,7 +1366,7 @@ def get_special_preview(h, m, q):
 
 
 def post_special(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1406,7 +1406,7 @@ def post_special(h, m, q):
 def post_regalia_all(h, m, q):
     """Regalia de Navidad para todos los activos: promedio del año segun
     contratos, prorrateado si trabajó menos del año. Omite a quien ya la tenga ese año."""
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body() or {}
     conn = h.db()
@@ -1444,7 +1444,7 @@ def post_regalia_all(h, m, q):
 
 
 def patch_special(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1473,7 +1473,7 @@ def patch_special(h, m, q):
 
 
 def delete_special(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1497,7 +1497,7 @@ def get_periods(h, m, q):
 
 
 def post_period(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1573,7 +1573,7 @@ def get_period(h, m, q):
 
 
 def patch_period(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1605,7 +1605,7 @@ def patch_period(h, m, q):
 
 
 def delete_period(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1721,7 +1721,7 @@ def delete_entry(h, m, q):
 
 
 def post_deduction(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1748,7 +1748,7 @@ def post_deduction(h, m, q):
 
 
 def delete_deduction(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1775,7 +1775,7 @@ def get_settings_route(h, m, q):
 
 
 def post_settings_route(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1806,7 +1806,7 @@ def get_holidays(h, m, q):
 
 
 def post_holiday(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -1825,7 +1825,7 @@ def post_holiday(h, m, q):
 
 
 def delete_holiday(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1837,7 +1837,7 @@ def delete_holiday(h, m, q):
 
 
 def get_period_csv(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1868,7 +1868,7 @@ def get_period_csv(h, m, q):
 
 
 def get_period_bhd(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1898,7 +1898,7 @@ def _special_rows(conn, row):
 
 
 def get_special_csv(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1924,7 +1924,7 @@ def get_special_csv(h, m, q):
 
 
 def get_special_bhd(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1947,7 +1947,7 @@ def get_special_bhd(h, m, q):
 
 
 def get_special_pdf(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -1969,7 +1969,7 @@ def get_special_pdf(h, m, q):
 
 
 def get_special_volante(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     pago_id = clean_str((q.get("pago_id") or [""])[0], 40)
     conn = h.db()
@@ -2019,7 +2019,7 @@ def _vac_record_rows(conn, emp_id=None):
 
 
 def get_vacations_pdf(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
     conn = h.db()
@@ -2061,7 +2061,7 @@ def get_vacations_pdf(h, m, q):
 
 
 def get_vacations_csv(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     emp_id = clean_str((q.get("empleado_id") or q.get("emp") or ["all"])[0], 40) or "all"
     conn = h.db()
@@ -2254,7 +2254,7 @@ def delete_vacation(h, m, q):
 
 
 def post_payout(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -2286,7 +2286,7 @@ def post_payout(h, m, q):
 
 
 def patch_payout(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     data = h.body()
     if data is None:
@@ -2318,7 +2318,7 @@ def patch_payout(h, m, q):
 
 
 def delete_payout(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -2363,7 +2363,7 @@ def _pdf_filename(prefix, row, emp_nombre=None):
 
 
 def get_volante_pdf(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     emp_id = (q.get("empleado_id") or [""])[0]
     conn = h.db()
@@ -2394,7 +2394,7 @@ def get_volante_pdf(h, m, q):
 
 
 def get_detalle_pdf(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     emp_id = (q.get("empleado_id") or [""])[0]
     conn = h.db()
@@ -2456,7 +2456,7 @@ def get_detalle_pdf(h, m, q):
 
 
 def get_nomina_pdf(h, m, q):
-    if not h.require_auth():
+    if not h.require_admin():
         return
     conn = h.db()
     try:
@@ -2932,7 +2932,7 @@ TOOLS = [
          "horas": {"type": "number"},
          "nota": {"type": "string"}}, "required": ["empleado", "fecha", "tipo_horas", "horas"]},
      "handler": tool_agregar_horas},
-    {"name": "nomina_agregar_descuento", "label": "Agregar descuento manual", "destructive": True,
+    {"name": "nomina_agregar_descuento", "label": "Agregar descuento manual", "destructive": True, "admin": True,
      "description": "Agrega un descuento manual a un empleado en la quincena de la fecha indicada (la crea si no existe). Requiere confirmacion del usuario en el chat.",
      "parameters": {"type": "object", "properties": {
          "empleado": {"type": "string"},
@@ -2940,7 +2940,7 @@ TOOLS = [
          "concepto": {"type": "string"},
          "fecha": {"type": "string", "description": "AAAA-MM-DD (por defecto hoy)"}}, "required": ["empleado", "monto"]},
      "handler": tool_agregar_descuento},
-    {"name": "nomina_crear_corrida", "label": "Crear corrida de pago", "destructive": True,
+    {"name": "nomina_crear_corrida", "label": "Crear corrida de pago", "destructive": True, "admin": True,
      "description": "Crea una corrida de pago vacia. Tipo nomina: year, month y half (1 o 2). Tipo especial (regalia/bonificacion/gratificacion/otro): titulo y fecha. Requiere confirmacion del usuario en el chat.",
      "parameters": {"type": "object", "properties": {
          "tipo": {"type": "string", "description": "nomina (defecto), regalia, bonificacion, gratificacion u otro"},
@@ -2948,7 +2948,7 @@ TOOLS = [
          "half": {"type": "integer", "description": "1 o 2"},
          "titulo": {"type": "string"}, "fecha": {"type": "string", "description": "AAAA-MM-DD"}}},
      "handler": tool_crear_corrida},
-    {"name": "nomina_marcar_pagada", "label": "Marcar corrida pagada", "destructive": True,
+    {"name": "nomina_marcar_pagada", "label": "Marcar corrida pagada", "destructive": True, "admin": True,
      "description": "Marca una corrida como pagada (cierra la quincena en solo lectura) o la reabre si pagada=false. Requiere confirmacion del usuario en el chat.",
      "parameters": {"type": "object", "properties": {
          "id": {"type": "string", "description": "id de la corrida"},
@@ -2959,7 +2959,7 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {
          "year": {"type": "integer", "description": "año, ej. 2026"}}},
      "handler": tool_feriados},
-    {"name": "nomina_agregar_feriado", "label": "Registrar feriado", "destructive": True,
+    {"name": "nomina_agregar_feriado", "label": "Registrar feriado", "destructive": True, "admin": True,
      "description": "Registra un dia feriado en el ERP (fecha AAAA-MM-DD y nombre, ej. Navidad). Si ya existe ese dia, actualiza su nombre. Requiere confirmacion del usuario en el chat.",
      "parameters": {"type": "object", "properties": {
          "fecha": {"type": "string", "description": "AAAA-MM-DD"},
@@ -2971,7 +2971,7 @@ TOOLS = [
          "empleado_id": {"type": "string"},
          "incluir_inactivos": {"type": "boolean", "description": "incluir empleados inactivos en el listado (por defecto solo activos)"}}},
      "handler": tool_vacaciones},
-    {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True,
+    {"name": "nomina_crear_empleado", "label": "Crear empleado", "destructive": True, "admin": True,
      "description": "Crea un empleado activo. Requiere nombre y salario mensual numerico; puesto, cedula, banco y cuenta opcionales.",
      "parameters": {"type": "object", "properties": {
          "nombre": {"type": "string"}, "salario": {"type": "number"}, "puesto": {"type": "string"},

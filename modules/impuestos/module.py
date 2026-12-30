@@ -960,7 +960,7 @@ def get_report(h, m, q):
 
 
 def patch_report(h, m, q):
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
         return
     data = h.body()
@@ -1189,6 +1189,8 @@ def post_records_bulk(h, m, q):
         for rp in report_ids:
             broadcast_report_op(conn, rp, {"type": "records_changed", "report_id": rp, "ids": [d["id"] for d in deleted]})
         return h.json({"ok": True, "deleted": deleted})
+    if not h.require_admin():
+        return
     fields = data.get("fields") or {}
     if not isinstance(fields, dict) or not fields:
         return h.json({"error": "indica al menos un campo a aplicar"}, 400)
@@ -1443,7 +1445,7 @@ def do_export(h, conn, report, records, fmt):
 
 
 def get_export(h, m, q):
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
         return
     fmt = clean_str((q.get("fmt") or ["csv"])[0], 10).lower()
@@ -1505,7 +1507,7 @@ def _parse_txt(text):
 
 
 def post_import_txt(h, m, q):
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
         return
     data = h.body(4 * 1024 * 1024)
@@ -1665,7 +1667,7 @@ def post_import_txt(h, m, q):
 
 def post_import_csv(h, m, q):
     """Filas ya mapeadas por el cliente (mapped rows con claves amigables)."""
-    user = h.require_auth()
+    user = h.require_admin()
     if not user:
         return
     data = h.body(4 * 1024 * 1024)

@@ -43,6 +43,8 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo. **Fluj
 
 **Criterio de salida:** suites existentes + nuevas de permisos/migraciones en verde; ningún tenant con esquema a medio aplicar tras reinicio.
 
+**Avance:** PR A (autorización) implementado en `hardening/rbac-modules` — matriz `tests/rbac_matrix.py` verificada de forma exhaustiva: inventario automático de las 103 rutas (53 member + 50 admin + 0 super) comparado con `ROUTES` en cada corrida (ruta nueva sin clasificar = CI en rojo) y guardia real cruzada por handler; HTTP 401/403/admin sobre las 50 sensibles y member-permitido sobre las 53 ordinarias; inventario de las 22 tools IA con el gate central `_exec_tool` probado por herramienta administrativa; aislamiento entre empresas incluido; pendiente de revisión/fusión **a `development`** antes de abrir los PR B–D (modelo de ramas `development`→`main` en `AGENT_DEVELOPMENT_RULES.md` §1).
+
 ## 5. Etapa 2 — Fundación organizacional (sucursales y almacenes)
 
 **Alcance:** tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`, `user_warehouse_access` (migración aditiva por tenant, numerada).
