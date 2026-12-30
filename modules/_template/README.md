@@ -11,15 +11,16 @@ Home. Esta carpeta (`_template`) se ignora al descubrir módulos.
 | Pieza | Qué es |
 |---|---|
 | `module.json` | Manifiesto: `id`, `name`, `version`, `description`, `entry` (backend), `app_dir`, `icon` (tu PWA 512), `order`. |
-| `module.py` | Backend: `register(ctx)` → `{"init_db", "routes", "dashboard"}`. Rutas bajo `/erp/api/modules/<id>/` (el nucleo acepta tambien sin prefijo), tablas con tu prefijo en la BD de cada empresa (`tenants/<empresa>.db`, creada al activar la empresa; `init_db` corre en cada una), archivos propios en tu carpeta por empresa (`uploads/<empresa>/`, usa `ctx.tenant_id(conn)`). Ver el docstring de `module.py`. |
+| `module.py` | Backend: `register(ctx)` → `{"init_db", "schema_version", "migrations", "routes", "dashboard", "tools", "search"}` (`init_db` es el paso v1; cada cambio de esquema futuro va en `migrations {n: fn}`). Rutas bajo `/erp/api/modules/<id>/` (el nucleo acepta tambien sin prefijo), tablas con tu prefijo en la BD de cada empresa (`tenants/<empresa>.db`, creada al activar la empresa; `init_db` corre en cada una), archivos propios en tu carpeta por empresa (`uploads/<empresa>/`, usa `ctx.tenant_id(conn)`). Ver el docstring de `module.py`. |
 | `app/` | Tu página en `/erp/modules/<id>/`, con la sesión del núcleo compartida. |
 
-## Kit UI reutilizable (`app/style.css` + `app/script.js`)
+## Kit UI del núcleo (central, no se copia)
 
-Cada módulo trae **su copia** del kit (independencia total: puedes
-adaptarlo), pero todos comparten las mismas piezas y nombres para que el
-sistema se sienta uno solo. La página demo de `app/index.html` muestra
-todo funcionando:
+El kit vive **una sola vez en el núcleo** (`/erp/app/kit.js`, `kit.css`,
+`topbar.*`, `tabbar.*`, `spa.js`): tu página solo carga esos assets y escribe
+su lógica propia en `app/script.js` usando `ERP.*`/`api()` del kit (ver las
+etiquetas `<script>` de `app/index.html`). No copies el kit a tu módulo.
+La página demo de `app/index.html` muestra las piezas funcionando:
 
 - **Carga:** barra superior + overlay con spinner si la API tarda >350 ms (`api()` ya lo incluye).
 - **Toast:** `toast(msg)`, `toast(msg, true)` de error, o con acción: `toast("Eliminado", {actionLabel:"Deshacer", onAction:fn})`.
@@ -30,7 +31,7 @@ todo funcionando:
 - **Tab-bar dinámico:** declara `MODULE_TABS = [{id,label,icon,go?}]`, marca secciones con `data-tab-panel="<id>"` y botones de escritorio con `data-tab-seg="<id>"`; `initModuleTabs({tabs, onTab})` pinta el tab-bar móvil y sincroniza ambos controles.
 - **Buscador global (Ctrl+K):** devuelve `"search": fn(ctx, conn, user, q) -> [{title, subtitle, icon, url}]` en tu `register()` y tus contenidos aparecen solos en la palette junto a módulos y atajos (la URL debe empezar con tu página). Sin declarar nada, el módulo igual aparece por su manifiesto.
 - **Logo del núcleo:** el logo de la empresa se sube una sola vez en Cuenta del ERP. En tu backend está disponible con `ctx.logo_bytes(conn)` / `ctx.logo_dataurl(conn)` para incrustarlo en tus PDF/volantes (JPEG).
-- **Chat IA flotante (global):** el botón flotante 💬 abre el sheet del asistente desde cualquier pantalla del módulo (se cierra arrastrando). Copia el bloque `initAIChat()` de `script.js`, el markup `#btnAIChatFloat` + `#aiChatSheet` de `index.html` y los estilos `.ai-fab`/`.chat-*` de `style.css`. El historial se comparte entre el núcleo y los módulos (misma clave de `localStorage`).
+- **Chat IA flotante (global):** lo provee el kit del núcleo (`initAIChat()` en `app/kit.js` se inicia solo): declara `"tools"` en tu `register()` y el chat aparece con tus herramientas, sin copiar ningún bloque a tu módulo. El historial se comparte entre el núcleo y los módulos.
 - **Herramientas para la IA:** en `register()` devuelve `"tools": [...]` — cada una con `name`, `label`, `description`, `parameters` (JSON Schema) y `handler(ctx, conn, user, args)`. Las de lectura las usa el chat directamente; marca `"destructive": True` en las de escritura para que el núcleo pida confirmación al usuario antes de ejecutarlas, y `"admin": True` para las que exigen administrador.
 - **Atajos de long-press:** declara `"shortcuts": [{id,label,icon,url}]` en tu `module.json` (URLs dentro de tu página, ej. `/erp/modules/<id>/?accion=...`). El núcleo muestra el menú al mantener presionado tu icono en el Home (o click derecho) y agrega «Desactivar módulo» para administradores. Tu página lee `?accion=` al iniciar y abre lo que corresponda (crear, ir a un tab…).
 - **Formularios:** `label` con input/select/textarea, `.row-2`, `.check-row`, `.switch`, `.form-err`, `.hint`, `.inline-form`, `.cal-field`.

@@ -34,6 +34,7 @@ Pagina propia en app/ (index.html + script.js + style.css), servida en
 import os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+_CTX = [None]
 
 
 def init_db(conn):
@@ -41,9 +42,19 @@ def init_db(conn):
     conn.commit()
 
 
+def migrate_v2(conn):
+    # Paso v2 de ejemplo (patron real): columna agregada tras v1, idempotente.
+    # Descomenta el ALTER cuando tu tabla exista de verdad en init_db.
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(mi_prefijo_tabla)")}
+    if cols and "nueva_columna" not in cols:
+        pass  # conn.execute("ALTER TABLE mi_prefijo_tabla ADD COLUMN nueva_columna TEXT NOT NULL DEFAULT ''")
+
+
 def dashboard(conn, ctx):
     return {"badge": 0, "sub": ""}
 
 
 def register(ctx):
-    return {"init_db": init_db, "routes": [], "dashboard": dashboard}
+    _CTX[0] = ctx  # patron real: las rutas fn(h, match, query) no reciben ctx
+    return {"init_db": init_db, "schema_version": 2, "migrations": {2: migrate_v2},
+            "routes": [], "dashboard": dashboard, "tools": [], "search": None}

@@ -7,8 +7,10 @@ h.db, h.setting...).
 
 Tablas propias: pay_employees, pay_contracts, pay_periods, pay_entries, pay_deductions,
 pay_special_payments,
-pay_holidays. Tasas en la tabla settings del nucleo (claves dias_mes,
-horas_jornada, rec_extra, rec_100, rec_noct), igual que en las versiones
+pay_holidays. Tasas en la tabla settings del tenant con namespace propio
+(claves nomina_dias_mes, nomina_horas_jornada, nomina_rec_extra,
+nomina_rec_100, nomina_rec_noct, nomina_vacation_policy; lectura de
+compatibilidad de las claves legadas sin prefijo en tenants v1), igual que en las versiones
 anteriores, para conservar los datos ya importados.
 API propia:     /api/modules/nomina/*
 Pagina propia:  /modules/nomina/  (app/)
@@ -196,8 +198,13 @@ def money(s):
 # ---- tasas y calculo ----
 def pay_settings(conn, ctx):
     def fnum(k, d):
+        # Namespace propio (nomina_*); fallback de lectura a la clave legada
+        # sin prefijo en tenants v1 hasta que un admin guarde tasas.
+        raw = ctx.setting(conn, "nomina_" + k, None)
+        if raw is None:
+            raw = ctx.setting(conn, k, str(d))
         try:
-            return float(ctx.setting(conn, k, str(d)))
+            return float(raw)
         except (TypeError, ValueError):
             return d
     return {"dias_mes": fnum("dias_mes", 23.83) or 23.83, "horas_jornada": fnum("horas_jornada", 8) or 8,
@@ -208,7 +215,7 @@ def pay_settings(conn, ctx):
 def _vacation_policy(ctx, conn):
     """Politica de anticipos por empresa: 'strict' (defecto) o 'advance'."""
     try:
-        v = ctx.setting(conn, "vacation_policy", "strict") if ctx else "strict"
+        v = (ctx.setting(conn, "nomina_vacation_policy", None) or ctx.setting(conn, "vacation_policy", "strict")) if ctx else "strict"
     except Exception:
         v = "strict"
     return v if v in ("strict", "advance") else "strict"
@@ -1180,6 +1187,7 @@ def post_employee(h, m, q):
                       "inactivo" if data.get("estado") == "inactivo" else "activo", ts, ts))
         conn.commit()
         row = conn.execute("SELECT * FROM pay_employees WHERE id=?", (eid,)).fetchone()
+        h.audit("nomina.employee_create", row["id"])
         h.json({"employee": public_employee(row, conn)}, 201)
     finally:
         conn.close()
@@ -1210,6 +1218,7 @@ def patch_employee(h, m, q):
                       now_iso(), row["id"]))
         conn.commit()
         r2 = conn.execute("SELECT * FROM pay_employees WHERE id=?", (row["id"],)).fetchone()
+        h.audit("nomina.employee_update", r2["id"])
         h.json({"employee": public_employee(r2, conn)})
     finally:
         conn.close()
@@ -1224,11 +1233,13 @@ def delete_employee(h, m, q):
         if used:
             conn.execute("UPDATE pay_employees SET estado='inactivo', updated_at=? WHERE id=?", (now_iso(), m.group(1)))
             conn.commit()
+            h.audit("nomina.employee_delete", m.group(1), {"deactivated": True})
             h.json({"ok": True, "deactivated": True})
         else:
             conn.execute("DELETE FROM pay_contracts WHERE empleado_id=?", (m.group(1),))
             conn.execute("DELETE FROM pay_employees WHERE id=?", (m.group(1),))
             conn.commit()
+            h.audit("nomina.employee_delete", m.group(1), {"deactivated": False})
             h.json({"ok": True})
     finally:
         conn.close()
@@ -1286,6 +1297,7 @@ def post_contract(h, m, q):
                      (cid, emp["id"], vals["salario_cents"], vals["puesto"], vals["inicio"], vals["fin"],
                       vals["tipo_salida"], vals["motivo_salida"], vals["nota"], ts, ts))
         conn.commit()
+        h.audit("nomina.contract_create", cid, {"empleado_id": m.group(1)})
         h.json({"contract": public_contract(conn.execute("SELECT * FROM pay_contracts WHERE id=?", (cid,)).fetchone())}, 201)
     finally:
         conn.close()
@@ -1310,6 +1322,7 @@ def patch_contract(h, m, q):
                      (vals["salario_cents"], vals["puesto"], vals["inicio"], vals["fin"],
                       vals["tipo_salida"], vals["motivo_salida"], vals["nota"], now_iso(), row["id"]))
         conn.commit()
+        h.audit("nomina.contract_update", row["id"], {"empleado_id": m.group(1)})
         h.json({"contract": public_contract(conn.execute("SELECT * FROM pay_contracts WHERE id=?", (row["id"],)).fetchone())})
     finally:
         conn.close()
@@ -1325,6 +1338,7 @@ def delete_contract(h, m, q):
             return h.json({"error": "contrato no encontrado"}, 404)
         conn.execute("DELETE FROM pay_contracts WHERE id=?", (row["id"],))
         conn.commit()
+        h.audit("nomina.contract_delete", m.group(2), {"empleado_id": m.group(1)})
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1421,6 +1435,7 @@ def post_special(h, m, q):
             VALUES (?,?,?,?,?,?,?,?,?,?)""",
                      (pid, emp_id, period_id, tipo, concepto, monto, fecha, clean_str(data.get("nota"), 200), ts, ts))
         conn.commit()
+        h.audit("nomina.special_create", pid, {"tipo": data.get("tipo"), "monto": data.get("monto")})
         h.json({"payment": public_special(conn, conn.execute("SELECT * FROM pay_special_payments WHERE id=?", (pid,)).fetchone())}, 201)
     finally:
         conn.close()
@@ -1461,6 +1476,7 @@ def post_regalia_all(h, m, q):
             created += 1
             total += calc["regal_cents"]
         conn.commit()
+        h.audit("nomina.regalia_all", "", {"created": created, "skipped": skipped, "total_cents": total, "year": year})
         h.json({"created": created, "skipped": skipped, "total_cents": total, "year": year})
     finally:
         conn.close()
@@ -1490,6 +1506,7 @@ def patch_special(h, m, q):
                       iso_from_any(clean_str(data.get("fecha", row["fecha"]), 20)) or row["fecha"],
                       clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
         conn.commit()
+        h.audit("nomina.special_update", row["id"], {"monto": data.get("monto")})
         h.json({"payment": public_special(conn, conn.execute("SELECT * FROM pay_special_payments WHERE id=?", (row["id"],)).fetchone())})
     finally:
         conn.close()
@@ -1502,6 +1519,7 @@ def delete_special(h, m, q):
     try:
         conn.execute("DELETE FROM pay_special_payments WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.special_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1552,6 +1570,7 @@ def post_period(h, m, q):
                          (pid, int(fecha[:4]), int(fecha[5:7]), 1, tipo, titulo, fecha, now_iso()))
         conn.commit()
         row = conn.execute("SELECT * FROM pay_periods WHERE id=?", (pid,)).fetchone()
+        h.audit("nomina.period_create", row["id"], {"tipo": period_tipo(row)})
         h.json({"period": public_period(row, conn, _CTX[0])}, 201)
     finally:
         conn.close()
@@ -1687,6 +1706,7 @@ def post_entry(h, m, q):
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (new_id("en_"), per["id"], emp_id, fecha) + vals + (ts, ts))
         conn.commit()
+        h.audit("nomina.entry_create", m.group(1), {"empleado_id": data.get("empleado_id"), "fecha": data.get("fecha")})
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1721,6 +1741,7 @@ def patch_entry(h, m, q):
                       1 if data.get("aus_pagadas", row["aus_pagadas"]) else 0,
                       clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
         conn.commit()
+        h.audit("nomina.entry_update", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1738,6 +1759,7 @@ def delete_entry(h, m, q):
                 return h.json({"error": "quincena pagada (solo lectura)"}, 409)
         conn.execute("DELETE FROM pay_entries WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.entry_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1765,6 +1787,7 @@ def post_deduction(h, m, q):
         conn.execute("INSERT INTO pay_deductions (id,period_id,empleado_id,monto_cents,nota,created_at) VALUES (?,?,?,?,?,?)",
                      (new_id("d_"), per["id"], emp_id, cents, clean_str(data.get("nota"), 200), now_iso()))
         conn.commit()
+        h.audit("nomina.deduction_create", m.group(1), {"empleado_id": data.get("empleado_id"), "monto": data.get("monto")})
         h.json({"ok": True}, 201)
     finally:
         conn.close()
@@ -1782,6 +1805,7 @@ def delete_deduction(h, m, q):
                 return h.json({"error": "quincena pagada (solo lectura)"}, 409)
         conn.execute("DELETE FROM pay_deductions WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.deduction_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1808,10 +1832,13 @@ def post_settings_route(h, m, q):
         ctx = _CTX[0]
         for k in ("dias_mes", "horas_jornada", "rec_extra", "rec_100", "rec_noct"):
             if k in data:
-                ctx.set_setting(conn, k, clean_str(data.get(k), 12))
+                ctx.set_setting(conn, "nomina_" + k, clean_str(data.get(k), 12))
+                conn.execute("DELETE FROM settings WHERE key=?", (k,))  # cierra la clave legada
         if data.get("vacation_policy") in ("strict", "advance"):
-            ctx.set_setting(conn, "vacation_policy", data["vacation_policy"])
+            ctx.set_setting(conn, "nomina_vacation_policy", data["vacation_policy"])
+            conn.execute("DELETE FROM settings WHERE key='vacation_policy'")
         conn.commit()
+        h.audit("nomina.settings_update", "settings", {"keys": sorted(data.keys())})
         h.json({"ok": True, "pay": pay_settings(conn, ctx)})
     finally:
         conn.close()
@@ -1842,6 +1869,7 @@ def post_holiday(h, m, q):
         conn.execute("INSERT OR REPLACE INTO pay_holidays (id,fecha,nombre) VALUES (?,?,?)",
                      (new_id("hol_"), fecha, clean_str(data.get("nombre"), 80)))
         conn.commit()
+        h.audit("nomina.holiday_create", "", {"fecha": data.get("fecha")})
         h.json({"ok": True})
     finally:
         conn.close()
@@ -1854,6 +1882,7 @@ def delete_holiday(h, m, q):
     try:
         conn.execute("DELETE FROM pay_holidays WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.holiday_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -2228,6 +2257,7 @@ def post_vacation(h, m, q):
         conn.execute("INSERT INTO pay_vacations (id,empleado_id,inicio,fin,dias,nota,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
                      (vid, emp_id, inicio, fin, dias, clean_str(data.get("nota"), 200), ts, ts))
         conn.commit()
+        h.audit("nomina.vacation_create", vid, {"empleado_id": data.get("empleado_id")})
         h.json({"vacation": public_vacation(conn.execute("SELECT * FROM pay_vacations WHERE id=?", (vid,)).fetchone())}, 201)
     finally:
         conn.close()
@@ -2259,6 +2289,7 @@ def patch_vacation(h, m, q):
         conn.execute("UPDATE pay_vacations SET inicio=?, fin=?, dias=?, nota=?, updated_at=? WHERE id=?",
                      (inicio, fin, dias, clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
         conn.commit()
+        h.audit("nomina.vacation_update", row["id"])
         h.json({"vacation": public_vacation(conn.execute("SELECT * FROM pay_vacations WHERE id=?", (row["id"],)).fetchone())})
     finally:
         conn.close()
@@ -2271,6 +2302,7 @@ def delete_vacation(h, m, q):
     try:
         conn.execute("DELETE FROM pay_vacations WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.vacation_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -2303,6 +2335,7 @@ def post_payout(h, m, q):
         conn.execute("INSERT INTO pay_vacation_payouts (id,empleado_id,fecha,dias,monto_cents,nota,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
                      (pid, emp_id, fecha, dias, monto_cents, clean_str(data.get("nota"), 200), ts, ts))
         conn.commit()
+        h.audit("nomina.payout_create", pid, {"empleado_id": data.get("empleado_id"), "dias": data.get("dias")})
         h.json({"payout": public_payout(conn.execute("SELECT * FROM pay_vacation_payouts WHERE id=?", (pid,)).fetchone())}, 201)
     finally:
         conn.close()
@@ -2335,6 +2368,7 @@ def patch_payout(h, m, q):
         conn.execute("UPDATE pay_vacation_payouts SET fecha=?, dias=?, monto_cents=?, nota=?, updated_at=? WHERE id=?",
                      (fecha, dias, monto_cents, clean_str(data.get("nota", row["nota"]), 200), now_iso(), row["id"]))
         conn.commit()
+        h.audit("nomina.payout_update", row["id"])
         h.json({"payout": public_payout(conn.execute("SELECT * FROM pay_vacation_payouts WHERE id=?", (row["id"],)).fetchone())})
     finally:
         conn.close()
@@ -2347,6 +2381,7 @@ def delete_payout(h, m, q):
     try:
         conn.execute("DELETE FROM pay_vacation_payouts WHERE id=?", (m.group(1),))
         conn.commit()
+        h.audit("nomina.payout_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()

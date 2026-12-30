@@ -933,6 +933,7 @@ def post_report(h, m, q):
                  (rid, period, name, user["id"], ts, ts))
     conn.commit()
     row = get_report_row(conn, rid)
+    h.audit("impuestos.report_create", row["id"], {"period": row["period"]})
     broadcast_report_op(conn, rid, {"type": "report_changed", "report_id": rid})
     h.json(report_public(row), 201)
 
@@ -986,6 +987,7 @@ def patch_report(h, m, q):
                  (period, name or period, now_iso(), row["id"]))
     conn.commit()
     out = get_report_row(conn, row["id"])
+    h.audit("impuestos.report_update", out["id"], {"period": out["period"]})
     broadcast_report_op(conn, row["id"], {"type": "report_changed", "report_id": row["id"], "report": report_public(out)})
     h.json(report_public(out))
 
@@ -1059,6 +1061,7 @@ def post_records_reorder(h, m, q):
             conn.execute("UPDATE f606_invoices SET sort_order=? WHERE id=? AND report_id=?",
                          (i, rid, row["id"]))
         conn.commit()
+        h.audit("impuestos.records_reorder", m.group(1), {"count": len(data.get("ids") or [])})
     except Exception:
         conn.rollback()
         raise
@@ -1105,6 +1108,7 @@ def post_record(h, m, q):
     rec, errs, code = _create_record_validated(conn, cfg, user, report, data, source=source)
     if errs:
         return err_response(h, errs, code)
+    h.audit("impuestos.record_create", str(rec.get("id") or ""), {"encf": rec.get("encf") or "", "report_id": report["id"]})
     broadcast_report_op(conn, report["id"], {"type": "record_added", "report_id": report["id"], "record_id": rec["id"], "record": rec})
     h.json(rec, 201)
 
@@ -1135,6 +1139,7 @@ def patch_record(h, m, q):
         return err_response(h, errs, code)
     update_record(conn, row["id"], f)
     conn.commit()
+    h.audit("impuestos.record_update", m.group(1))
     rec = record_public(get_record_row(conn, row["id"]))
     broadcast_report_op(conn, row["report_id"], {"type": "record_changed", "report_id": row["report_id"], "record_id": row["id"], "record": rec})
     h.json(rec)
@@ -1235,6 +1240,7 @@ def post_records_bulk(h, m, q):
         touched_reports.add(row["report_id"])
         updated.append(rid)
     conn.commit()
+    h.audit("impuestos.records_bulk_edit", "", {"count": len(updated), "errors": len(errors)})
     out = [record_public(get_record_row(conn, rid)) for rid in updated if get_record_row(conn, rid)]
     for rp in touched_reports:
         broadcast_report_op(conn, rp, {"type": "records_changed", "report_id": rp, "ids": updated})

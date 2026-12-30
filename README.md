@@ -13,7 +13,6 @@ erp/
 │                          #   shell SPA, kit compartido (topbar/tabbar/dialogos/chat/escaner)
 ├── modules/               # ← cada aplicación instalada vive aquí
 │   ├── _template/         # plantilla para crear un módulo (se ignora al descubrir)
-│   ├── _common/           # utilidades compartidas (se ignora al descubrir)
 │   ├── gastos/            # gastos reembolsables con foto
 │   ├── nomina/            # empleados, quincenas, vacaciones
 │   └── impuestos/         # submódulo 606 (compras DGII)

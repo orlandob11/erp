@@ -23,6 +23,8 @@ jobs:
         run: python tests/rbac_matrix.py
       - name: Migraciones de esquema (Etapa 1 PR B)
         run: python tests/schema_migrations.py
+      - name: Contratos del nucleo (Etapa 1 PR C)
+        run: python tests/core_contracts.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants

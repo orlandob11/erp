@@ -688,6 +688,7 @@ def post_expense(h, m, q):
                          [(eid, fn, i) for i, fn in enumerate(names)])
         conn.commit()
         row = conn.execute("SELECT * FROM exp_expenses WHERE id=?", (eid,)).fetchone()
+        h.audit("gastos.expense_create", row["id"], {"amount_cents": row["amount_cents"], "date": row["date"]})
         h.json({"expense": expenses_public(conn, [row])[0]}, 201)
     finally:
         conn.close()
@@ -732,6 +733,7 @@ def patch_expense(h, m, q):
                      (date_s, desc, cents, cat, vendor, notes, first, now_iso(), row["id"]))
         conn.commit()
         r2 = conn.execute("SELECT * FROM exp_expenses WHERE id=?", (row["id"],)).fetchone()
+        h.audit("gastos.expense_update", r2["id"], {"amount_cents": r2["amount_cents"]})
         h.json({"expense": expenses_public(conn, [r2])[0]})
     finally:
         conn.close()
@@ -756,6 +758,7 @@ def delete_expense(h, m, q):
         if rid:
             sync_paid(conn, rid)
         conn.commit()
+        h.audit("gastos.expense_delete", m.group(1))
         h.json({"ok": True})
     finally:
         conn.close()
@@ -798,6 +801,7 @@ def post_report(h, m, q):
         conn.execute("UPDATE exp_expenses SET report_id=?, updated_at=? WHERE id IN (%s)" % ph, [rid, ts] + list(ids))
         conn.commit()
         row = conn.execute(REPORT_SELECT + " WHERE r.id=? GROUP BY r.id", (rid,)).fetchone()
+        h.audit("gastos.report_create", row["id"], {"title": row["title"]})
         h.json({"report": public_report(row)}, 201)
     finally:
         conn.close()
@@ -991,6 +995,7 @@ def post_report_add(h, m, q):
         conn.execute("UPDATE exp_expenses SET report_id=?, updated_at=? WHERE id IN (%s)" % ph, [row["id"], now_iso()] + list(ids))
         conn.commit()
         r2 = conn.execute(REPORT_SELECT + " WHERE r.id=? GROUP BY r.id", (row["id"],)).fetchone()
+        h.audit("gastos.report_add_expenses", r2["id"], {"count": len(ids)})
         h.json({"report": public_report(r2)})
     finally:
         conn.close()
@@ -1011,6 +1016,7 @@ def post_report_remove(h, m, q):
                      (now_iso(), clean_str(data.get("expense_id"), 40), row["id"]))
         conn.commit()
         r2 = conn.execute(REPORT_SELECT + " WHERE r.id=? GROUP BY r.id", (row["id"],)).fetchone()
+        h.audit("gastos.report_remove_expense", r2["id"], {"expense_id": data.get("expense_id")})
         h.json({"report": public_report(r2)})
     finally:
         conn.close()
@@ -1035,6 +1041,7 @@ def patch_report(h, m, q):
                      (clean_str(data.get("title", row["title"]), 120), clean_str(data.get("notes", row["notes"]), 1000), ps, pe, now_iso(), row["id"]))
         conn.commit()
         r2 = conn.execute(REPORT_SELECT + " WHERE r.id=? GROUP BY r.id", (row["id"],)).fetchone()
+        h.audit("gastos.report_update", r2["id"])
         h.json({"report": public_report(r2)})
     finally:
         conn.close()
@@ -1065,6 +1072,7 @@ def delete_payment(h, m, q):
         conn.execute("DELETE FROM exp_payments WHERE id=? AND report_id=?", (m.group(2), m.group(1)))
         sync_paid(conn, m.group(1))
         conn.commit()
+        h.audit("gastos.payment_delete", m.group(1), {"payment_id": m.group(2)})
         h.json({"ok": True})
     finally:
         conn.close()
