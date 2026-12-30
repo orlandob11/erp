@@ -1,1 +1,0 @@
-# Paquete _common para utilidades compartidas entre módulos ERP

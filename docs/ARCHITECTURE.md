@@ -72,7 +72,7 @@ Lo que **no** vive en la central (sorpresa frecuente, verificado): `settings`, `
 
 Cada empresa opera sobre su propio archivo SQLite. Contenido:
 
-- **Configuración del tenant**: tabla `settings` (clave/valor): `currency`, `company` (del core) y claves con scope de módulo (`f606_*` en Impuestos; claves de cálculo salarial en Nómina). La identidad fiscal de la empresa tiene fuente única en el `CompanyFiscalProfile` del tenant (modelo de dominio §2.1; absorbe `f606_tax_id`/`settings.company` en la Etapa 3 del plan); el namespace de las demás claves y la moneda única siguen como deuda M2/M3 de la auditoría hasta la Etapa 1.
+- **Configuración del tenant**: tabla `settings` (clave/valor): `currency`, `company` (del core) y claves con scope de módulo (`f606_*` en Impuestos; `nomina_*` en Nómina). La identidad fiscal de la empresa tiene fuente única en el `CompanyFiscalProfile` del tenant (modelo de dominio §2.1; absorbe `f606_tax_id`/`settings.company` en la Etapa 3 del plan); el namespace por módulo quedó aplicado en la Etapa 1 PR C (`nomina_*` en Nómina, `f606_*` en Impuestos; las claves del core `currency`/`company` solo las escribe un admin, con lectura de compatibilidad de las claves legadas de Nómina hasta su primera escritura) y la moneda única sigue como deuda M3 de la auditoría.
 - **Registro local de módulos**: `installed_modules` (activado por defecto al descubrirse, flag por tenant) y `schema_versions` (scope `core` + scope por módulo).
 - **Datos de módulos**: tablas con prefijo inequívoco por módulo (§7).
 - **Datos de trabajo del núcleo en el tenant**: conversaciones/pendientes IA, logo de empresa en `uploads/<tenant>/`.

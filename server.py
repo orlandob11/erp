@@ -1274,9 +1274,23 @@ def _exec_tool(tool, user, args):
         return {"error": "solo administradores"}
     conn = tenant_db(user.get("company_id") or None)
     try:
-        return tool["handler"](Ctx(), conn, user, args or {})
+        result = tool["handler"](Ctx(), conn, user, args or {})
     finally:
         conn.close()
+    if isinstance(result, dict) and "error" not in result:
+        # Toda ejecucion de tool queda auditada aqui (los handlers de modulo
+        # no tienen `h`): solo nombre y claves de args, sin valores sensibles.
+        try:
+            _cdb = get_db()
+            try:
+                _audit(_cdb, user, "tool.execute", tool.get("name") or "",
+                       {"keys": sorted((args or {}).keys()), "destructive": bool(tool.get("destructive"))})
+                _cdb.commit()
+            finally:
+                _cdb.close()
+        except Exception:
+            pass
+    return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2372,6 +2386,9 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body()
             if data is None:
                 return self.json({"error": "datos invalidos"}, 400)
+            # Claves del core (moneda/nombre de la empresa): solo admin escribe.
+            if ("currency" in data or "company" in data) and not self.require_admin():
+                return
             conn = self.db()
             try:
                 if "currency" in data:
@@ -2920,11 +2937,22 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"error": "no encontrado"}, 404)
 
 
+def _drop_legacy_central_f606(core_conn):
+    """Retira las tablas f606_* de la BD central: son copia pre-multi-empresa
+    y ningun codigo las lee/escribe (cada empresa vive en su BD tenant).
+    Se llama DESPUES de migrate_legacy_tenant, que es la unica ruta que
+    aun podria necesitarlas en una instalacion monolito sin empresas."""
+    for _t in ("f606_invoices", "f606_reports"):
+        core_conn.execute("DROP TABLE IF EXISTS " + _t)
+    core_conn.commit()
+
+
 if __name__ == "__main__":
     _conn = get_db()
     try:
         discover_modules(_conn)
         migrate_legacy_tenant(_conn)
+        _drop_legacy_central_f606(_conn)
     finally:
         _conn.close()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
