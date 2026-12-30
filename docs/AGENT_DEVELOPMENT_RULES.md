@@ -4,7 +4,16 @@ Normas obligatorias para cualquier desarrollo en este repositorio realizado con 
 
 ## 1. Alcance y flujo de trabajo
 
-- **Nunca se trabaja directo sobre `main`.** Toda tarea va en su propia rama desde `main` (p. ej. `feat/<tema>`, `fix/<tema>`, `docs/<tema>`), con commits pequeños y verificables.
+### Modelo de ramas (obligatorio)
+
+- **`main` = versión entregable a un cliente, siempre.** Solo recibe promociones desde `development` que hayan pasado la validación completa (suites completas + CI en verde sobre el HEAD exacto). Cada promoción se etiqueta (`v<MAJOR>.<MINOR>.<PATCH>`). Nunca se trabaja directo sobre `main` ni se fusiona una rama de tarea directamente en `main`.
+- **`development` = rama de construcción del producto completo.** Aquí se integra todo el trabajo: las etapas del plan, endurecimiento y módulos nuevos. Es la rama por defecto para crear ramas de tarea y para recibir sus merges (tras revisión del dueño del producto y CI verde).
+- **Ramas de tarea cortas** (`feat/<tema>`, `fix/<tema>`, `docs/<tema>`, `hardening/<tema>`): nacen desde `development` actualizada y retornan a `development`. Nada de ramas largas paralelas que diverjan semanas.
+- **Promoción `development` → `main`:** solo cuando `development` está estable (CI completo verde, sin trabajo a medias). Se registra con la etiqueta de versión; el despliegue a un cliente sale **siempre** de una etiqueta de `main`, nunca de `development` ni de una rama de tarea.
+- **Hotfix en producción:** rama `fix/<tema>` desde `main` (o desde la etiqueta entregada), CI verde, fusión a `main` con etiqueta de parche inmediata, y **merge-back obligatorio a `development` en el mismo cambio** para que la corrección no se pierda al promocionar.
+- **Rollback:** volver a la etiqueta anterior de `main` y redesplegar; prohibido reescribir historial (`force push`) sobre `main` o `development` ya compartidas.
+
+- **Nunca se trabaja directo sobre `development` ni sobre `main`.** Toda tarea va en su propia rama desde `development`, con commits pequeños y verificables.
 - **Alcance cerrado por tarea:** se implementa exactamente lo pedido. Nada de reescribir módulos funcionales, refactors oportunistas ni "mejoras" fuera del objetivo sin pedirlo antes.
 - **Fases documentales separadas de implementación.** Si el modelo de dominio no está aprobado, no se crean tablas de Productos/Inventario ni funcionalidades equivalentes.
 - Módulos = código confiable del servidor (se cargan con `importlib` en el proceso del núcleo): instalar un módulo es confiar en su código, como un plugin de WordPress.
@@ -77,7 +86,7 @@ Referencia viva: `modules/_template/` (plantilla) + esta sección. Descripciones
 
 ## 9. Prohibido
 
-- Modificar `main` directo, reescribir un sistema/archivo completo "de paso", o iniciar Productos/Inventario antes de la aprobación del modelo de dominio.
+- Modificar `main` o `development` directo, fusionar una rama de tarea saltándose `development` hacia `main`, desplegar a un cliente desde una rama que no sea una etiqueta de `main`, reescribir un sistema/archivo completo "de paso", o iniciar Productos/Inventario antes de la aprobación del modelo de dominio.
 - Introducir PostgreSQL, Redis, microservicios, un ORM o un framework nuevo sin pasar la puerta de decisión del plan de migración (§10) con evidencia medida.
 - Duplicar entidades compartidas (contactos, productos, sucursales, almacenes, cuentas, periodos) dentro de un módulo.
 - Guardar dinero en `float`, editar migraciones ya aplicadas, o despachar un cambio de esquema sin subir versión.

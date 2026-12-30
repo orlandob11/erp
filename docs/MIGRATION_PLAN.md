@@ -1,7 +1,7 @@
 # Plan de migración y evolución
 
 - **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución desde el estado real sobre `main` @ `cffa174`.
-- **Documentación del modelo:** fusionada a `main` (`505f887`, rama `docs/core-domain-model`). El trabajo futuro va en ramas por etapa desde `main`.
+- **Documentación del modelo:** fusionada a `main` (`505f887`, rama `docs/core-domain-model`). El trabajo futuro va en ramas por etapa desde `development` (modelo de ramas en `AGENT_DEVELOPMENT_RULES.md` §1: `main` es la versión entregable, `development` la construcción).
 - **Puerta de aprobación (superada):** el modelo de dominio ya fue revisado y aprobado; por eso Productos/Inventario pueden planificarse — pero solo en su orden de etapas (§7 Etapa 4, §8 Etapa 5), sin saltarse la fundación organizacional (Etapa 2) ni Contactos (Etapa 3).
 
 ## 1. Reglas que rigen todas las etapas
@@ -28,7 +28,7 @@ La foto por fases del plan anterior queda así: sus Fases 0–3 están **sustanc
 
 ## 4. Etapa 1 — Endurecimiento sin dominio nuevo
 
-Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo.
+Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo. **Flujo:** cada PR (A–D) nace desde `development` y fusiona en `development` tras revisión; nada de esta etapa toca `main` directamente: llegará a los clientes solo en la promoción validada y etiquetada de `development`.
 
 1. **Autorización por rol/acción en módulos existentes:** `require_admin` (o permisos por acción nuevos) en tasas de Nómina, marcado de pagos, borrados y exportaciones con datos sensibles; tools IA destructivas de Nómina/Gastos con flag `admin` donde corresponda. Pruebas de permisos 401/403 en CI por rol.
 2. **Versionado de esquema parejo:** Gastos y Nómina suben a migraciones numeradas (mover los ALTERs legados de Nómina a pasos explícitos); política escrita para la central. Pruebas: instalar desde BD vacía y actualizar desde la versión anterior a la nueva, en tenants de prueba.
@@ -119,7 +119,7 @@ Las migraciones destructivas se posponen hasta confirmar que ninguna versión ac
 
 ## 12. Definition of Done para cada PR
 
-- [ ] Alcance pequeño y objetivo verificable, en rama desde `main`.
+- [ ] Alcance pequeño y objetivo verificable, en rama desde `development` que retorna a `development` (nunca directo a `main`; ver modelo de ramas).
 - [ ] Pruebas nuevas para el comportamiento cambiado (incl. permisos y tenant cuando aplique; actualización de esquema desde BD vacía **y** desde la versión anterior cuando haya migración).
 - [ ] Migraciones reversibles o estrategia de forward-fix documentada.
 - [ ] Sin secretos ni datos personales en logs; operaciones sensibles auditadas.
