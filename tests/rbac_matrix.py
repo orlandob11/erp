@@ -278,7 +278,7 @@ def main():
     work = os.path.join(tmp, "erp")
     shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(
         ".git", "erp.db*", "uploads", "__pycache__", "*.pyc", "backups"))
-    env = dict(os.environ, PORT=str(PORT))
+    env = dict(os.environ, PORT=str(PORT), ERP_BACKUP_HMAC_KEY="test-hmac-secret-rbac")
     proc = subprocess.Popen([sys.executable, "server.py"], cwd=work, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     anon, admin, member, outsider = {}, {}, {}, {}
@@ -683,7 +683,7 @@ def main():
         check("606 admin POST import csv", s == 200 and j.get("imported") == 1, (s, str(j)[:160]))
         s, _ = req(admin, "GET", "/api/modules/impuestos/606/backup")
         check("606 admin GET backup", s == 200, s)
-        s, j = req(admin, "POST", "/api/modules/impuestos/606/backup/import", {"storage": {"dgii-reportes": {"reports": []}}})
+        s, j = req(admin, "POST", "/api/modules/impuestos/606/backup/import", {"storage": {"dgii-reportes": {"reports": []}}, "confirm_legacy": True})
         check("606 admin POST backup import (vacio)", s == 200, (s, str(j)[:160]))
         aOK("606 admin bulk edit", "POST", "/api/modules/impuestos/606/records/bulk", {"ids": [irec_id], "fields": {"isc": 5}})
         s, j = req(admin, "POST", "/api/modules/impuestos/606/reports/%s/records" % irep_id,

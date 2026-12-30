@@ -2767,6 +2767,11 @@ function mountImpuestos() {
     if (!f) return;
     try {
       const data = JSON.parse(await f.text());
+      if (!(data.meta && data.meta.hmac)) {
+        const ok = await confirmDialog({title: "Respaldo sin firma (legacy)", message: "Este respaldo no trae firma de integridad: no se puede verificar su autenticidad. Importarlo sin verificar solo si confías en su origen.", confirmText: "Importar sin verificar", danger: true});
+        if (!ok) { e.target.value = ""; return; }
+        data.confirm_legacy = true;
+      }
       const r = await api(API + "/606/backup/import", {method: "POST", body: data});
       await reloadCurrent();
       toast("Respaldo importado: " + r.reports + " reporte(s) nuevo(s), " + r.records + " factura(s) nueva(s)" + (r.skipped ? " · omitidos (ya existían): " + r.skipped : "") + (r.verified === false ? " (respaldo sin firma: no verificado)" : "") + ".");
