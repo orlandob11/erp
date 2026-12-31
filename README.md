@@ -327,6 +327,7 @@ ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py restore /ruta/backups/erp-
 ## Documentación
 
 - `docs/ARCHITECTURE.md` — arquitectura real y objetivo (Core SaaS, tenant, monolito modular).
+- `docs/DESIGN_SYSTEM.md` — sistema de diseño del Core: tokens, layout y componentes compartidos, inventario con decisiones y reglas para módulos nuevos (catálogo interno en `/ui-kit`, solo plataforma).
 - `docs/CORE_DOMAIN_MODEL.md` — modelo de dominio central (organización, contactos, productos, inventario, ventas, fiscal, compras, finanzas). Diseño; aún sin implementar.
 - `docs/MIGRATION_PLAN.md` — etapas de evolución, riesgos y criterios de salida.
 - `docs/TECHNICAL_AUDIT.md` — auditoría técnica (hallazgos, severidad y recomendaciones).
