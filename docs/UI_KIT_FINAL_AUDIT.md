@@ -1,6 +1,6 @@
 # Auditoría final — Arquitectura, APIs, accesibilidad y CI
 
-Base revisada: `foundation/erp-design-system` @ `69e41aa` (sobre el cierre funcional `0c77791`). Esta revisión **no rediseña** lo que ya funcionaba: endurece contratos, corrige defectos de mantenimiento detectados en la auditoría y convierte las comprobaciones manuales en pruebas de CI.
+Base revisada: `foundation/erp-design-system` @ `69e41aa` (sobre el cierre funcional `0c77791`). **Commit de cierre auditado:** `52dd627ae024c6a1b3cb79094ae013b518497437`, validado en GitHub Actions **CI #106** (en verde). Esta revisión **no rediseña** lo que ya funcionaba: endurece contratos, corrige defectos de mantenimiento detectados en la auditoría y convierte las comprobaciones manuales en pruebas de CI.
 
 ## 1. Adopción real en módulos
 
@@ -82,4 +82,4 @@ Auditoría automatizada propia (nombres accesibles, IDs duplicados, estados ARIA
 | Unificar CSS histórico del chat IA y badges legacy en módulos | Deuda legacy; no rediseñar de golpe |
 | Red de pruebas unitarias JS (Jest/Vitest) | No añadida; se usa `node --check` + Playwright + estáticos |
 | Pruebas en dispositivo iOS/Android físico | Pendiente manual |
-| Ejecución del workflow en GitHub Actions | Configurado y validado localmente con el mismo comando; sin PR/merge por instrucción |
+| Ejecución del workflow en GitHub Actions | **Resuelto:** CI remoto **#106** en verde sobre `52dd627`; sin PR/merge por instrucción |

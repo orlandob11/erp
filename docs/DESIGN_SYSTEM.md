@@ -4,7 +4,7 @@ Sistema de diseño **propio del ERP, centralizado en el Core**. No es una librer
 
 > **Estado:** laboratorio interactivo completo sobre los componentes compartidos del ERP (40 componentes en 14 categorías). Se mantiene como herramienta interna de administradores; no es un módulo comercial. El trabajo vive en `foundation/erp-design-system` para auditoría independiente.
 >
-> **SHA base del contrato:** `1b379d1bacaf20609b518c6d6422155afb1af88c` (rama `foundation/erp-design-system`, 7 commits ahead de `development` `b1b5df8c`). El SHA final se reporta en la entrega de la rama; no se modificó `main`, no se modificó `development`, no se hizo merge ni PR.
+> **SHA base del contrato:** `1b379d1bacaf20609b518c6d6422155afb1af88c` (rama `foundation/erp-design-system`, 7 commits ahead de `development` `b1b5df8c`). **SHA de cierre auditado:** `52dd627ae024c6a1b3cb79094ae013b518497437`, validado en GitHub Actions **CI #106** (en verde). No se modificó `main`, no se modificó `development`, no se hizo merge ni PR.
 
 ## 1. Arquitectura del Design System (capas A–E)
 
@@ -212,7 +212,7 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 - **Portapapeles:** en headless la copia puede depender del permiso del navegador; la UI tiene fallback que selecciona el valor/código para copiar manualmente.
 - **Gestos táctiles físicos:** se probaron eventos táctiles simulados/responsive y teclado; no hubo dispositivo móvil físico para medir inercia/arrastre del sheet en iOS/Android. El arrastre del sheet conserva su implementación existente.
 - **Convergencia de la Home:** `app/style.css` sigue duplicando tokens/componentes del kit; se conservó intacta para no alterar la identidad visual. Se converge de forma progresiva al tocar la Home.
-- **CI remoto:** el workflow ya incluye el job `ui-kit-browser` con Chromium fijado; la ejecución de esta sesión fue local con el mismo comando (sin `gh` ni autorización de PR). No se abrió PR ni se hizo merge.
+- **CI remoto:** ejecución **CI #106** en verde sobre `52dd627` con los jobs `smoke` y `ui-kit-browser` (Chromium fijado). No se abrió PR ni se hizo merge.
 - **Cobertura de pruebas unitarias JS:** la lógica del kit se valida con `node --check` y la suite de navegador; no se añadió un runner JS (Jest/Vitest) para no introducir dependencias no justificadas.
 - **Deuda legacy de adopción:** Impuestos y Nómina conservan copias locales de `openCalendar`/`attachCalendars` y CSS heredado (chat, badges legacy) que no se rediseñaron para no romper su comportamiento; se migran al tocar cada módulo. Los módulos nuevos deben partir de `_template` limpio y del contrato §12.
 

@@ -1,6 +1,13 @@
 # UI Kit — Informe de pruebas, cobertura y evidencias
 
-Fecha de validación: 2026-12-31 · Rama: `foundation/erp-design-system` · Base: `1b379d1bacaf20609b518c6d6422155afb1af88c`.
+Fecha de validación: 2026-12-31 · Rama: `foundation/erp-design-system`.
+
+**Referencias de revisión:**
+
+- **SHA base del contrato:** `1b379d1bacaf20609b518c6d6422155afb1af88c` (inicio de la etapa, 7 commits ahead de `development` `b1b5df8c`).
+- **SHA de la auditoría funcional inicial:** `0c777919cd1d0d35080b532659ce3229b9be9330` (matriz de 205 comprobaciones, evidencias visuales `antes/despues` y correcciones de Safari/móvil/sheets en los commits `9ad3bd7`, `a63ea09` y `69e41aa`).
+- **SHA de cierre auditado y validado en CI remoto:** `52dd627ae024c6a1b3cb79094ae013b518497437` — **GitHub Actions CI #106 exitoso** (jobs `smoke` y `ui-kit-browser` con Chromium fijado).
+- Esta actualización posterior es **solo documental**, sin cambios de código funcional.
 
 Todo se ejecutó sobre **copias aisladas** del repositorio con tenant y datos de demostración (nunca sobre producción ni sobre la BD real). Los datos de fixtures son locales; ninguna prueba escribe en módulos reales salvo las suites propias del ERP.
 
@@ -8,6 +15,7 @@ Todo se ejecutó sobre **copias aisladas** del repositorio con tenant y datos de
 
 | Gate | Resultado |
 |---|---|
+| CI remoto GitHub Actions **#106** sobre `52dd627` | **En verde** (`smoke` + `ui-kit-browser`) |
 | Suites Python existentes (10) | **10/10 en verde** |
 | `tests/design_system.py` (estático + HTTP + permisos/CSP) | **100% PASS**, 0 fallos |
 | `tests/ui_kit_browser.py` (Playwright Chromium + WebKit/Safari) | **57/57 PASS**, 0 fallos, 0 errores de consola |
@@ -120,6 +128,6 @@ La comparación de estilos computados (capturada con el mismo script antes y des
 | Arrastre físico del sheet y gestos multitáctiles en iOS/Android | Se probaron eventos de puntero/teclado y el gesto existente del kit; no hubo dispositivo físico. **Pendiente en dispositivo real**. |
 | Subida real de archivos | `ERP.fileDrop` es local por diseño; la subida pertenece al módulo y su backend. **Fuera de alcance del laboratorio**. |
 | Integración de la rama Contactos | No fusionada por contrato; patrón visual tomado como referencia y probado con fixtures. **Pendiente al integrar la rama**. |
-| CI remoto/GitHub Actions | Job `ui-kit-browser` configurado con Playwright/Chromium fijado; en esta sesión se ejecutó el mismo comando localmente. Sin `gh`/credenciales para ver el run remoto. **Sin PR/merge por instrucción**. |
+| CI remoto/GitHub Actions | **Resuelto:** ejecución remota **CI #106** exitosa sobre el SHA de cierre `52dd627`, con `smoke` y `ui-kit-browser` (Playwright/Chromium fijado). Sin PR/merge por instrucción. |
 | Accesibilidad con lector de pantalla real (VoiceOver/TalkBack) | Auditoría automatizada y teclado/foco verificados; no hubo sesión con lector de pantalla físico. **Pendiente manual**. |
 | Pruebas de carga/estrés del laboratorio | No requeridas; el frame se limpia al cambiar de componente y al ocultar la vista. **No ejecutado**. |
