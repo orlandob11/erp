@@ -144,6 +144,22 @@ function _layerFocusables(panel) {
     .filter((el) => el.getClientRects().length && el.getAttribute("aria-hidden") !== "true");
 }
 function _layerRecord(bd) { return _erpLayers.find((r) => r.bd === bd || r.panel === bd); }
+function _layerPrune() {
+  /* Si un modulo oculta/retira un overlay por fuera de la API (o la SPA
+     invalida un contenedor), no debe quedar una capa fantasma interceptando
+     Escape/Tab y el foco. */
+  let changed = false;
+  _erpLayers.slice().forEach((r) => {
+    if (r.closed) return;
+    const gone = !r.bd.isConnected || r.bd.classList.contains("hidden");
+    if (!gone) return;
+    const idx = _erpLayers.indexOf(r);
+    if (idx > -1) _erpLayers.splice(idx, 1);
+    r.closed = true; changed = true;
+    if (r.onClose) { try { r.onClose(null); } catch (e) { console.error(e); } }
+  });
+  if (changed) document.body.classList.toggle("erp-modal-open", _erpLayers.some((r) => r.modal));
+}
 function _layerClose(record, value) {
   if (!record || record.closed) return;
   const idx = _erpLayers.indexOf(record);
@@ -187,10 +203,24 @@ ERP._layers = {
   close: _layerClose,
   forElement: _layerRecord,
   closeElement: (el, value) => { const r = _layerRecord(el); if (r) _layerClose(r, value); },
-  top: () => _erpLayers[_erpLayers.length - 1] || null,
+  top: () => { _layerPrune(); return _erpLayers[_erpLayers.length - 1] || null; },
   closeAll: () => { _erpLayers.slice().reverse().forEach((r) => _layerClose(r, null)); },
+  prune: _layerPrune,
   focusables: _layerFocusables,
 };
+/* Al ocultar una vista SPA, sus overlays y popovers deben desaparecer con
+   ella (los singletons del shell viven fuera de [data-spa-view] y persisten). */
+document.addEventListener("erp:viewhide", () => {
+  _erpLayers.slice().forEach((r) => {
+    const view = r.bd.closest && r.bd.closest("[data-spa-view]");
+    if (view && view.style.display === "none") _layerClose(r, null);
+  });
+  if (_dsPopAnchor && _dsPopAnchor.closest) {
+    const view = _dsPopAnchor.closest("[data-spa-view]");
+    if (view && view.style.display === "none") ERP.closePopover();
+  }
+  _layerPrune();
+});
 document.addEventListener("keydown", (e) => {
   const top = ERP._layers.top();
   if (!top || top.closed) {
@@ -1230,11 +1260,16 @@ function _dsPopOutside(e) {
   if (_dsPopEl.contains(e.target) || (_dsPopAnchor && _dsPopAnchor.contains(e.target))) return;
   ERP.closePopover();
 }
-ERP.closePopover = function () {
-  if (_dsPopRecord) _layerClose(_dsPopRecord, null);
-  else if (_dsPopEl) _dsPopEl.remove();
+function _dsPopCleanup(record) {
+  if (record && _dsPopRecord !== record) return;
   _dsPopEl = null; _dsPopRecord = null; _dsPopAnchor = null;
   document.removeEventListener("pointerdown", _dsPopOutside, true);
+}
+ERP.closePopover = function () {
+  const rec = _dsPopRecord;
+  if (rec && !rec.closed) _layerClose(rec, null);
+  else if (_dsPopEl) _dsPopEl.remove();
+  _dsPopCleanup(rec);
 };
 ERP.popover = function (anchor, html, opts) {
   opts = opts || {};
@@ -1257,9 +1292,11 @@ ERP.popover = function (anchor, html, opts) {
   };
   place();
   _dsPopEl = el; _dsPopAnchor = anchor;
-  _dsPopRecord = _layerPush(el, el, {modal: false, removeOnClose: true, anchor: anchor,
-    initialFocus: opts.initialFocus === false ? false : undefined, onClose: opts.onClose});
-  setTimeout(() => { if (_dsPopEl === el) document.addEventListener("pointerdown", _dsPopOutside, true); }, 0);
+  const record = _layerPush(el, el, {modal: false, removeOnClose: true, anchor: anchor,
+    initialFocus: opts.initialFocus === false ? false : undefined,
+    onClose: (v) => { _dsPopCleanup(record); if (opts.onClose) opts.onClose(v); }});
+  _dsPopRecord = record;
+  setTimeout(() => { if (_dsPopEl === el && !record.closed) document.addEventListener("pointerdown", _dsPopOutside, true); }, 0);
   window.addEventListener("resize", place, {once: true});
   return el;
 };
@@ -1288,7 +1325,7 @@ ERP.menu = function (anchor, items) {
   return el;
 };
 ERP.openDrawer = function (id, opts) {
-  const bd = document.getElementById(id);
+  const bd = sheetEl(id);
   if (!bd) return;
   opts = opts || {};
   bd.classList.remove("hidden");
@@ -1298,7 +1335,7 @@ ERP.openDrawer = function (id, opts) {
     outside: opts.outside, initialFocus: opts.initialFocus});
 };
 ERP.closeDrawer = function (id) {
-  const bd = document.getElementById(id);
+  const bd = sheetEl(id);
   if (bd) ERP._layers.closeElement(bd);
 };
 document.addEventListener("click", (e) => {

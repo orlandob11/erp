@@ -10,7 +10,8 @@ Todo se ejecutó sobre **copias aisladas** del repositorio con tenant y datos de
 |---|---|
 | Suites Python existentes (10) | **10/10 en verde** |
 | `tests/design_system.py` (estático + HTTP + permisos/CSP) | **100% PASS**, 0 fallos |
-| `tests/ui_kit_browser.py` (Playwright, opcional) | **40/40 PASS**, 0 fallos, 0 errores de consola |
+| `tests/ui_kit_browser.py` (Playwright Chromium + WebKit/Safari) | **57/57 PASS**, 0 fallos, 0 errores de consola |
+| Auditoría de accesibilidad automatizada (claro + oscuro, 40 demos + shell) | **0 hallazgos** (nombres, IDs, ARIA, contraste WCAG AA) |
 | Matriz funcional amplia de navegador | **205/205 PASS**, 0 errores de consola |
 | Montaje de los 40 componentes | **40/40** en frame aislado |
 | Responsive de las 40 demos a 320/390/768 | **0 desbordamientos horizontales** |
@@ -97,9 +98,18 @@ Directorio `docs/ui-kit-evidence/`:
 | `antes/uikit-oscuro.png` | Catálogo anterior en modo oscuro (referencia del problema CSP/estático) |
 | `despues/*` | Mismas pantallas reales tras los cambios + laboratorio: `lab-button-desktop`, `lab-table-desktop`, `lab-modal-open`, `lab-table-dark`, `lab-button-390`, `lab-table-320`, `lab-mobile`, `lab-mobile-webkit` (Safari/WebKit), `cuenta-a-uikit`, `regresion-gastos-spa`, `regresion-606` |
 | `matriz-205-pruebas.json` | Inventario completo de 205 comprobaciones con resultado |
-| `pruebas-navegador.txt` | Salida de `tests/ui_kit_browser.py` (40/40 PASS) |
+| `pruebas-navegador.txt` | Salida final de `tests/ui_kit_browser.py` (57/57 PASS, incluye accesibilidad y WebKit) |
+| `auditoria-accesibilidad.json` | Resultado de la auditoría de accesibilidad claro/oscuro (0 hallazgos) |
 
 La comparación de estilos computados (capturada con el mismo script antes y después sobre datos idénticos) quedó sin diferencias visuales en Home, Gastos, Nómina e Impuestos 606; en Cuenta solo difiere el nombre de la clase de los checkboxes de organización (`check-row` → `org-check`) manteniendo exactamente el mismo estilo computado, para no alterar Cuenta al introducir `.check-row` compartido.
+
+## 3.1 Auditoría final incorporada tras revisión
+
+- `tests/ui_kit_browser.py` valida ahora: accesibilidad clara de 40 componentes, accesibilidad oscura de familias con estado/color, teclado de date picker/tabs/menú tras Escape, arrastre de bottom sheet, y pasada WebKit/Safari local.
+- `.github/workflows/ci.yml` añade el job separado **`ui-kit-browser`** con `playwright==1.49.1` y Chromium fijado; el job `smoke` mantiene todas las suites Python y añade sintaxis de los JS del kit/laboratorio.
+- Contraste y limpieza de capas corregidos: ver `docs/UI_KIT_FINAL_AUDIT.md`. La auditoría final de accesibilidad sobre shell + 40 demos en claro y oscuro da 0 hallazgos en nombres, IDs duplicados, ARIA y contraste para estados por defecto.
+- La plantilla `modules/_template/` quedó limpia de CSS/JS duplicado y usa `ERP.datePicker`; el patrón de Contactos muestra un aviso explícito de que es una referencia visual y no `/api/contacts` (rama `foundation/contacts-domain` sigue separada).
+- Detalle completo en `docs/UI_KIT_FINAL_AUDIT.md`.
 
 ## 4. Pruebas no ejecutadas o limitadas (pendientes honestas)
 
@@ -110,5 +120,6 @@ La comparación de estilos computados (capturada con el mismo script antes y des
 | Arrastre físico del sheet y gestos multitáctiles en iOS/Android | Se probaron eventos de puntero/teclado y el gesto existente del kit; no hubo dispositivo físico. **Pendiente en dispositivo real**. |
 | Subida real de archivos | `ERP.fileDrop` es local por diseño; la subida pertenece al módulo y su backend. **Fuera de alcance del laboratorio**. |
 | Integración de la rama Contactos | No fusionada por contrato; patrón visual tomado como referencia y probado con fixtures. **Pendiente al integrar la rama**. |
-| CI remoto/GitHub Actions | Sin `gh`/credenciales en la sesión; se ejecutó el equivalente local completo y `node --check` de todos los JS. **Sin PR/merge por instrucción**. |
+| CI remoto/GitHub Actions | Job `ui-kit-browser` configurado con Playwright/Chromium fijado; en esta sesión se ejecutó el mismo comando localmente. Sin `gh`/credenciales para ver el run remoto. **Sin PR/merge por instrucción**. |
+| Accesibilidad con lector de pantalla real (VoiceOver/TalkBack) | Auditoría automatizada y teclado/foco verificados; no hubo sesión con lector de pantalla físico. **Pendiente manual**. |
 | Pruebas de carga/estrés del laboratorio | No requeridas; el frame se limpia al cambiar de componente y al ocultar la vista. **No ejecutado**. |

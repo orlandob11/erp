@@ -28,7 +28,7 @@ D. Patrones      cada módulo sobre A–C  ← Gastos, Impuestos 606, Nómina y 
 E. Catálogo      ui-kit/                 ← laboratorio solo-admin que consume A–C reales.
 ```
 
-- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=13`, `kit-ds.js` tras `kit.js?v=19`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
+- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=14`, `kit-ds.js` tras `kit.js?v=20`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
 - **Los módulos no tienen copias visuales exclusivas del catálogo**: las demos se montan en un iframe aislado del mismo origen que carga las hojas reales del kit y de Gastos/Impuestos. La tabla 606 y las tarjetas de Gastos se preservan tal cual.
 - **CSP:** todo el laboratorio usa scripts externos versionados (sin scripts inline). El servidor sirve `ui-kit/frame.html` con `X-Frame-Options: SAMEORIGIN` y `frame-ancestors 'self'` exclusivamente para permitir el selector de viewport real; `/erp/ui-kit` conserva `X-Frame-Options: DENY` y `frame-ancestors 'none'`.
 
@@ -198,9 +198,10 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 ## 10. Pruebas y evidencia
 
 - **Suites Python existentes:** `smoke`, `rbac_matrix`, `schema_migrations`, `core_contracts`, `backup_restore`, `organization`, `design_system`, `impuestos606`, `tenant_isolation`, `vacation_fifo` — todas en verde en la validación local (ver `docs/UI_KIT_TEST_REPORT.md`).
-- **Pruebas de navegador (Playwright, copia aislada del ERP):** matriz de 205 comprobaciones en `docs/ui-kit-evidence/matriz-205-pruebas.json` (205 PASS, 0 FAIL, 0 errores de consola); 40/40 componentes montan; responsive sin desbordes en 40×3 anchos; reduced-motion verificado; permisos anónimo/miembro/admin y Cuenta→UI Kit por SPA. Script reutilizable: `tests/ui_kit_browser.py` (opcional si Playwright está instalado; se omite en CI sin esa dependencia).
+- **Pruebas de navegador (Playwright, copia aislada del ERP):** matriz de 205 comprobaciones en `docs/ui-kit-evidence/matriz-205-pruebas.json` (205 PASS, 0 FAIL, 0 errores de consola); 40/40 componentes montan; responsive sin desbordes en 40×3 anchos; reduced-motion verificado; permisos anónimo/miembro/admin y Cuenta→UI Kit por SPA. Script reutilizable: `tests/ui_kit_browser.py` (incluye accesibilidad clara/oscura, teclado y pasada WebKit/Safari si está disponible; se omite limpiamente si Playwright no está instalado).
 - **Evidencias visuales:** `docs/ui-kit-evidence/antes/` (referencia del SHA base) y `docs/ui-kit-evidence/despues/` (laboratorio y pantallas reales tras los cambios), más la comparación de estilos computados que confirma identidad intacta en Home/Cuenta/Gastos/606/Nómina.
-- **CI (`.github/workflows/ci.yml`):** añade sintaxis de `kit-ds.js`, `kit.js`, `spa.js` y los JS del laboratorio; ejecuta las suites existentes y `tests/design_system.py` (que ahora valida tokens v2, 40 componentes, CSP, guardia de assets y sintaxis JS). No se añadió Playwright a `requirements.txt` para no introducir infraestructura pesada sin justificación; el test de navegador es opcional y la evidencia se adjunta.
+- **CI (`.github/workflows/ci.yml`):** job `smoke` con sintaxis de `kit-ds.js`, `kit.js`, `spa.js`, los JS del laboratorio y todas las suites Python; **job separado `ui-kit-browser`** con Playwright fijado (`playwright==1.49.1`) y Chromium controlado (`python -m playwright install --with-deps chromium`) que ejecuta `tests/ui_kit_browser.py`. WebKit/Safari se ejecuta localmente cuando está instalado y se omite sin fallo si no está en el runner.
+- **Auditoría final:** ver `docs/UI_KIT_FINAL_AUDIT.md` (arquitectura, APIs, accesibilidad, adopción y cobertura del CI).
 
 ## 11. Limitaciones conocidas y pendientes
 
@@ -211,5 +212,24 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 - **Portapapeles:** en headless la copia puede depender del permiso del navegador; la UI tiene fallback que selecciona el valor/código para copiar manualmente.
 - **Gestos táctiles físicos:** se probaron eventos táctiles simulados/responsive y teclado; no hubo dispositivo móvil físico para medir inercia/arrastre del sheet en iOS/Android. El arrastre del sheet conserva su implementación existente.
 - **Convergencia de la Home:** `app/style.css` sigue duplicando tokens/componentes del kit; se conservó intacta para no alterar la identidad visual. Se converge de forma progresiva al tocar la Home.
-- **CI remoto:** esta sesión no dispone de `gh` ni autorización de PR; los resultados son la ejecución local equivalente descrita arriba. No se abrió PR ni se hizo merge.
+- **CI remoto:** el workflow ya incluye el job `ui-kit-browser` con Chromium fijado; la ejecución de esta sesión fue local con el mismo comando (sin `gh` ni autorización de PR). No se abrió PR ni se hizo merge.
 - **Cobertura de pruebas unitarias JS:** la lógica del kit se valida con `node --check` y la suite de navegador; no se añadió un runner JS (Jest/Vitest) para no introducir dependencias no justificadas.
+- **Deuda legacy de adopción:** Impuestos y Nómina conservan copias locales de `openCalendar`/`attachCalendars` y CSS heredado (chat, badges legacy) que no se rediseñaron para no romper su comportamiento; se migran al tocar cada módulo. Los módulos nuevos deben partir de `_template` limpio y del contrato §12.
+
+## 12. Contrato de adopción para módulos futuros
+
+Esta matriz es normativa para módulos nuevos (y para código nuevo dentro de módulos existentes). El detalle de auditoría y deuda legacy está en `docs/UI_KIT_FINAL_AUDIT.md`.
+
+| Ámbito | Obligatorio (usar del núcleo) | Especialización permitida (conservar) | Prohibido en módulos nuevos |
+|---|---|---|---|
+| Carga de assets | Orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=14`, `style.css` propio mínimo, `kit.js?v=20`, `kit-ds.js?v=2`, `spa.js?v=16` | `style.css` propio solo con reglas de dominio justificadas | Copiar tokens, `.wrap`, botones, formularios, sheets, diálogos, calendarios, tablas, badges, toasts o CSS del chat IA |
+| Layout y navegación | `.wrap` / `.wrap--wide`, topbar/tabbar del núcleo, `ERP.initModuleTabs`, `.seg`, `.item`, `.card`, `.empty` | Home (`app/`) y el grid de iconos; layout específico de un documento fiscal si no sustituye contenedores compartidos | Redefinir `.wrap`, topbar/tabbar o crear navegación paralela |
+| Formularios | `label` + inputs, `.row-2`, `.check-row`, `.switch`, `.input-group`, `.field-help/.field-error/.field-success`, `aria-invalid`, `ERP.combobox`, `ERP.decimalInput`, `ERP.datePicker/dateRange/calendar`, `ERP.fileDrop` | Reglas de máscara/validación de dominio en JS; campos especializados del 606/nómina existentes | Copiar calendarios (`openCalendar`), switches, checkboxes o validación visual ad hoc |
+| Botones y acciones | `.btn-primary/.btn-secondary/.btn-ghost/.btn-danger/.btn-danger-ghost/.btn-success/.btn-warning/.btn-sm/.btn-lg/.btn-mini/.icon-btn`, `ERP.setBtnLoading`, `confirmDialog`, `undoableDelete` | Botones de barra de herramientas propios del módulo solo si reutilizan tokens y variantes del kit | Inventar colores/clases de botón o duplicar confirmaciones |
+| Overlays | `openSheet/closeSheet` (arrastre/expansión incluidos), `ERP.modal`, `ERP.drawer`, `ERP.menu`, `ERP.popover`, `ERP.commandPalette`, `ERP.recordPicker` | Hojas de detalle de dominio (p. ej. gasto, factura 606) manteniendo el markup `.sheet` y `ERP._layers` | Crear otro gestor de modales/foco/Escape o z-index paralelo |
+| Datos y tablas | `.tbl-wrap > .tbl`, `ERP.dataTable` (orden/filtro/paginación/selección/columnas), `.pager-row`, `.summary/.sum-card` | Tabla fiscal 606 (`.inv-table` y sus exportaciones), tarjetas de Gastos (`.expense-item`, `.report-card`), tarjetas/listados de Nómina | Sustituir la 606 o las tarjetas de Gastos por genéricos; inventar paginadores propios |
+| Feedback y carga | `toast`, `.banner.*`, `.skel*`, `.spinner`, `.progress`, `ERP.setBtnLoading`, `loadingStart/loadingEnd` | Mensajes de negocio del módulo, siempre con texto/icono además de color | Toasts/alertas duplicadas o loaders como imágenes |
+| Estados y motion | Tokens v2 (`--state-*`, `--dur*`, `--ease-*`, `--focus-ring`), `.badge.success/warning/error/info/.badge-neutral`, `.anim-*`, `prefers-reduced-motion` | Badges legacy de Gastos/606/Nómina solo mientras no se toque ese módulo | Duraciones/easing ad-hoc o estados comunicados solo por color |
+| Calidad | Nombres accesibles, foco visible, teclado, `aria-*`, objetivo táctil `--tap`, responsive 320–1440 y pruebas en `/ui-kit` | Fixtures de dominio documentados | Dejar el laboratorio desactualizado o añadir componentes sin demo/prueba |
+
+**Regla de migración:** un módulo existente no se reescribe completo para adoptar el kit; al tocar una pantalla se sustituyen sus copias por la API compartida manteniendo el comportamiento y se verifica que las pruebas del módulo sigan verdes. `modules/_template/` es el ejemplo canónico limpio (sin CSS duplicado ni calendario local).

@@ -63,13 +63,13 @@
     opts = opts || {};
     const records = opts.records || [];
     const h = DS.modal({title: opts.title || "Seleccionar registro", size: "lg",
-      bodyHTML: '<label>Buscar<input type="search" data-rp-q placeholder="' + esc(opts.placeholder || "Nombre o documento…") + '" autofocus></label><div class="record-pick-list" role="listbox"></div>',
+      bodyHTML: '<label>Buscar<input type="search" data-rp-q placeholder="' + esc(opts.placeholder || "Nombre o documento…") + '" autofocus></label><div class="record-pick-list" role="listbox" aria-label="Registros disponibles"></div>',
       actions: [{label: "Cancelar", value: null}]});
     const list = h.el.querySelector(".record-pick-list"), q = h.el.querySelector("[data-rp-q]");
     function render() {
       const needle = q.value.trim().toLowerCase();
       const rows = records.filter((r) => !needle || (r.label + " " + (r.meta || "")).toLowerCase().includes(needle));
-      list.innerHTML = rows.length ? rows.map((r) => '<button type="button" class="item record-pick" role="option" data-rp="' + esc(r.id) + '"><span class="item-main"><span class="item-title">' + esc(r.label) + '</span><span class="item-meta">' + esc(r.meta || "") + "</span></span></button>").join("") : '<div class="empty">Sin resultados para este filtro.</div>';
+      list.innerHTML = rows.length ? rows.map((r) => '<button type="button" class="item record-pick" role="option" aria-selected="false" data-rp="' + esc(r.id) + '"><span class="item-main"><span class="item-title">' + esc(r.label) + '</span><span class="item-meta">' + esc(r.meta || "") + "</span></span></button>").join("") : '<div class="empty" role="status">Sin resultados para este filtro.</div>';
       list.querySelectorAll("[data-rp]").forEach((b) => b.addEventListener("click", () => {
         const r = records.find((x) => String(x.id) === b.dataset.rp);
         h.close(r || null); if (r && opts.onSelect) opts.onSelect(r);
@@ -82,15 +82,29 @@
   /* ---------- Combobox/autocomplete accesible ---------- */
   DS.combobox = function (input, opts) {
     opts = opts || {};
-    const bag = [], wrap = document.createElement("div"), listId = uid("cb-list");
+    if (input._erpCombobox) input._erpCombobox.destroy();
+    const bag = [], wrap = document.createElement("div"), listId = uid("cb-list"), optPrefix = uid("cb-opt");
     wrap.className = "cb-wrap";
     input.parentNode.insertBefore(wrap, input); wrap.appendChild(input);
     input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-controls", listId); input.autocomplete = "off";
+    input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-controls", listId);
+    input.setAttribute("aria-haspopup", "listbox"); input.autocomplete = "off";
     const list = document.createElement("div"); list.className = "cb-list hidden"; list.id = listId; list.setAttribute("role", "listbox"); wrap.appendChild(list);
     let values = [], active = -1, open = false;
     const optsFor = () => (typeof opts.options === "function" ? opts.options(input.value) : opts.options || []);
-    function close() { open = false; active = -1; list.classList.add("hidden"); input.setAttribute("aria-expanded", "false"); }
+    function syncActive(focus) {
+      list.querySelectorAll("[data-cb]").forEach((b, i) => {
+        b.classList.toggle("sel", i === active); b.setAttribute("aria-selected", String(i === active));
+        if (i === active) b.scrollIntoView({block: "nearest"});
+      });
+      const cur = list.querySelector('[data-cb="' + active + '"]');
+      if (active >= 0 && cur) input.setAttribute("aria-activedescendant", cur.id);
+      else input.removeAttribute("aria-activedescendant");
+    }
+    function close() {
+      open = false; active = -1; list.classList.add("hidden");
+      input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant");
+    }
     function choose(i) {
       if (!values[i]) return;
       const v = typeof values[i] === "string" ? values[i] : values[i].value;
@@ -103,10 +117,11 @@
       active = values.length ? 0 : -1;
       list.innerHTML = values.length ? values.map((o, i) => {
         const label = typeof o === "string" ? o : o.label || o.value;
-        return '<button type="button" role="option" aria-selected="' + (i === active) + '" class="cb-option' + (i === active ? " sel" : "") + '" data-cb="' + i + '">' + esc(label) + "</button>";
-      }).join("") : '<div class="cb-empty">Sin coincidencias</div>';
+        return '<button type="button" id="' + optPrefix + "-" + i + '" role="option" aria-selected="' + (i === active) + '" class="cb-option' + (i === active ? " sel" : "") + '" data-cb="' + i + '" tabindex="-1">' + esc(label) + "</button>";
+      }).join("") : '<div class="cb-empty" role="status">Sin coincidencias</div>';
       list.querySelectorAll("[data-cb]").forEach((b) => on(b, "pointerdown", (e) => { e.preventDefault(); choose(+b.dataset.cb); }));
       list.classList.remove("hidden"); input.setAttribute("aria-expanded", "true"); open = true;
+      syncActive();
     }
     on(input, "input", render, bag); on(input, "focus", render, bag);
     on(input, "keydown", (e) => {
@@ -114,13 +129,21 @@
         e.preventDefault(); if (!open) render();
         if (!values.length) return;
         active = e.key === "ArrowDown" ? (active + 1) % values.length : (active <= 0 ? values.length - 1 : active - 1);
-        list.querySelectorAll("[data-cb]").forEach((b, i) => { b.classList.toggle("sel", i === active); b.setAttribute("aria-selected", String(i === active)); });
+        syncActive();
       } else if (e.key === "Enter" && open && active >= 0) { e.preventDefault(); choose(active); }
       else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(); }
       else if (e.key === "Tab") close();
     }, bag);
     on(document, "pointerdown", (e) => { if (!wrap.contains(e.target)) close(); }, bag, true);
-    return {close, refresh: render, destroy: () => { bag.forEach((f) => f()); list.remove(); wrap.replaceWith(input); }};
+    const api = {close, refresh: render, destroy: () => {
+      bag.splice(0).forEach((f) => f());
+      input.removeAttribute("role"); input.removeAttribute("aria-autocomplete"); input.removeAttribute("aria-expanded");
+      input.removeAttribute("aria-controls"); input.removeAttribute("aria-haspopup"); input.removeAttribute("aria-activedescendant");
+      if (input._erpCombobox === api) input._erpCombobox = null;
+      list.remove(); wrap.replaceWith(input);
+    }};
+    input._erpCombobox = api;
+    return api;
   };
 
   /* ---------- Entradas numericas con limites y formato ---------- */
@@ -158,7 +181,7 @@
       n.className = "slider-number"; n.setAttribute("aria-label", dual ? (i ? "Máximo numérico" : "Mínimo numérico") : "Valor numérico");
       n.disabled = !!opts.disabled; el.appendChild(n); return n;
     });
-    const tip = document.createElement("output"); tip.className = "range-tooltip"; el.appendChild(tip);
+    const tip = document.createElement("output"); tip.className = "range-tooltip"; tip.setAttribute("aria-hidden", "true"); el.appendChild(tip);
     if (opts.marks) {
       const marks = document.createElement("div"); marks.className = "range-marks";
       const list = Array.isArray(opts.marks) ? opts.marks : [min, max];
@@ -205,26 +228,33 @@
     let cursor = date(opts.value) || date(opts.value2) || today;
     let start = opts.value || "", end = opts.value2 || "";
     const range = opts.mode === "range";
+    let destroyed = false;
     function pick(s) {
-      if (!range) { start = s; if (opts.onChange) opts.onChange(s); }
-      else if (!start || (start && end)) { start = s; end = ""; if (opts.onChange) opts.onChange({start, end, complete: false}); }
-      else if (s < start) { end = start; start = s; if (opts.onChange) opts.onChange({start, end, complete: true}); }
-      else { end = s; if (opts.onChange) opts.onChange({start, end, complete: true}); }
+      let payload;
+      if (!range) { start = s; payload = s; }
+      else if (!start || (start && end)) { start = s; end = ""; payload = {start, end, complete: false}; }
+      else if (s < start) { end = start; start = s; payload = {start, end, complete: true}; }
+      else { end = s; payload = {start, end, complete: true}; }
       render();
+      if (opts.onChange) opts.onChange(payload);
     }
     function render() {
+      if (destroyed) return;
       bag.splice(0).forEach((f) => f());
       const y = cursor.getFullYear(), m = cursor.getMonth(), first = new Date(y, m, 1), offset = (first.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
       const month = first.toLocaleDateString("es", {month: "long", year: "numeric"});
-      let html = '<div class="cal-head"><button type="button" class="cal-nav" data-cal-nav="-1" aria-label="Mes anterior">‹</button><strong class="cal-title">' + esc(month) + '</strong><button type="button" class="cal-nav" data-cal-nav="1" aria-label="Mes siguiente">›</button></div><div class="cal-grid" role="grid" aria-label="' + esc(month) + '">';
-      ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].forEach((d) => { html += '<span class="cal-dow" role="columnheader">' + d + "</span>"; });
-      for (let i = 0; i < offset; i++) html += '<span class="cal-day empty" aria-hidden="true"></span>';
+      const cells = [];
+      for (let i = 0; i < offset; i++) cells.push('<span class="cal-day empty" role="gridcell" aria-hidden="true"></span>');
       for (let d = 1; d <= days; d++) {
         const s = iso(new Date(y, m, d)), dis = (opts.min && s < opts.min) || (opts.max && s > opts.max);
         const between = range && start && end && s > start && s < end;
-        html += '<button type="button" role="gridcell" class="cal-day' + (s === iso(today) ? " today" : "") + (s === start || (range && s === end) ? " selected" : "") + (between ? " in-range" : "") + '" data-day="' + s + '" aria-label="' + s + '" aria-pressed="' + (s === start || s === end) + '"' + (dis ? " disabled" : "") + ">" + d + "</button>";
+        cells.push('<button type="button" role="gridcell" class="cal-day' + (s === iso(today) ? " today" : "") + (s === start || (range && s === end) ? " selected" : "") + (between ? " in-range" : "") + '" data-day="' + s + '" aria-label="' + s + '" aria-selected="' + (s === start || (range && s === end)) + '"' + (dis ? " disabled" : "") + ">" + d + "</button>");
       }
-      html += '</div><div class="cal-foot"><button type="button" class="btn-ghost btn-sm" data-cal-today>Hoy</button><output class="cal-selection">' + esc(range ? (start || "Desde") + (end ? " → " + end : start ? " → elige hasta" : "") : start || "Sin fecha") + '</output><button type="button" class="btn-ghost btn-sm" data-cal-clear>Limpiar</button></div>';
+      while (cells.length % 7) cells.push('<span class="cal-day empty" role="gridcell" aria-hidden="true"></span>');
+      let html = '<div class="cal-head"><button type="button" class="cal-nav" data-cal-nav="-1" aria-label="Mes anterior">‹</button><strong class="cal-title" aria-live="polite">' + esc(month) + '</strong><button type="button" class="cal-nav" data-cal-nav="1" aria-label="Mes siguiente">›</button></div><div class="cal-grid" role="grid" aria-label="' + esc(month) + '">';
+      html += '<div class="cal-row" role="row" style="display:contents">' + ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => '<span class="cal-dow" role="columnheader" aria-label="' + d + '">' + d + "</span>").join("") + "</div>";
+      for (let i = 0; i < cells.length; i += 7) html += '<div class="cal-row" role="row" style="display:contents">' + cells.slice(i, i + 7).join("") + "</div>";
+      html += '</div><div class="cal-foot"><button type="button" class="btn-ghost btn-sm" data-cal-today>Hoy</button><output class="cal-selection" aria-live="polite">' + esc(range ? (start || "Desde") + (end ? " → " + end : start ? " → elige hasta" : "") : start || "Sin fecha") + '</output><button type="button" class="btn-ghost btn-sm" data-cal-clear>Limpiar</button></div>';
       el.innerHTML = html; el.classList.add("cal-pop", "cal-inline");
       el.querySelectorAll("[data-cal-nav]").forEach((b) => on(b, "click", () => { cursor = new Date(y, m + +b.dataset.calNav, 1); render(); }, bag));
       el.querySelectorAll("[data-day]").forEach((b) => {
@@ -239,31 +269,66 @@
         }, bag);
       });
       const t = el.querySelector("[data-cal-today]"); if (t) on(t, "click", () => pick(iso(today)), bag);
-      const c = el.querySelector("[data-cal-clear]"); if (c) on(c, "click", () => { start = ""; end = ""; if (opts.onChange) opts.onChange(range ? {start: "", end: "", complete: false} : ""); render(); }, bag);
+      const c = el.querySelector("[data-cal-clear]"); if (c) on(c, "click", () => {
+        start = ""; end = "";
+        render();
+        if (opts.onChange) opts.onChange(range ? {start: "", end: "", complete: false} : "");
+      }, bag);
     }
     render();
-    return {get: () => range ? {start, end} : start, set: (v, v2) => { start = v || ""; end = v2 || ""; if (date(start)) cursor = date(start); render(); }, destroy: () => { bag.splice(0).forEach((f) => f()); el.innerHTML = ""; }};
+    return {get: () => range ? {start, end} : start, set: (v, v2) => { start = v || ""; end = v2 || ""; if (date(start)) cursor = date(start); render(); }, destroy: () => { destroyed = true; bag.splice(0).forEach((f) => f()); el.innerHTML = ""; }};
   };
   DS.datePicker = function (input, opts) {
     opts = opts || {};
-    let cal = null;
-    function close() { if (cal) { cal.destroy(); cal = null; input.setAttribute("aria-expanded", "false"); } }
-    function open() {
-      if (cal) { close(); return; }
-      const pop = document.createElement("div"); pop.className = "cal-anchor"; document.body.appendChild(pop);
-      cal = DS.calendar(pop, {value: input.value, min: opts.min, max: opts.max, onChange: (s) => { input.value = s; input.dispatchEvent(new Event("change", {bubbles: true})); close(); if (opts.onChange) opts.onChange(s); }});
+    let cal = null, pop = null, outside = null, outsideTimer = null;
+    function close(restoreFocus) {
+      if (!pop) return;
+      const hadFocus = pop.contains(document.activeElement);
+      if (outside) { document.removeEventListener("pointerdown", outside, true); outside = null; }
+      clearTimeout(outsideTimer); outsideTimer = null;
+      if (cal) { cal.destroy(); cal = null; }
+      if (pop.parentNode) pop.remove();
+      pop = null;
+      input.setAttribute("aria-expanded", "false");
+      if (restoreFocus && (hadFocus || document.activeElement === document.body)) input.focus();
+    }
+    function open(focusDay) {
+      if (pop) { close(false); return; }
+      pop = document.createElement("div"); pop.className = "cal-anchor"; document.body.appendChild(pop);
+      cal = DS.calendar(pop, {value: input.value, min: opts.min, max: opts.max, onChange: (s) => {
+        input.value = s; input.dispatchEvent(new Event("change", {bubbles: true}));
+        close(true); if (opts.onChange) opts.onChange(s);
+      }});
       const r = input.getBoundingClientRect(), w = Math.min(340, window.innerWidth - 16);
       pop.style.width = w + "px"; pop.style.left = clamp(r.left, 8, window.innerWidth - w - 8) + "px";
       pop.style.top = Math.min(r.bottom + 6, window.innerHeight - pop.offsetHeight - 8) + "px";
       input.setAttribute("aria-expanded", "true");
-      const outside = (e) => { if (!pop.contains(e.target) && e.target !== input) { close(); document.removeEventListener("pointerdown", outside, true); } };
-      setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
-      const oldDestroy = cal.destroy; cal.destroy = () => { oldDestroy(); pop.remove(); document.removeEventListener("pointerdown", outside, true); };
+      outside = (e) => { if (pop && !pop.contains(e.target) && e.target !== input) close(false); };
+      outsideTimer = setTimeout(() => {
+        outsideTimer = null;
+        if (pop && outside) document.addEventListener("pointerdown", outside, true);
+      }, 0);
+      pop.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+      });
+      if (focusDay) {
+        const first = pop.querySelector(".cal-day.selected:not(:disabled), .cal-day.today:not(:disabled), .cal-day[data-day]:not(:disabled)");
+        if (first) first.focus();
+      }
     }
-    input.setAttribute("role", "combobox"); input.setAttribute("aria-expanded", "false");
-    const onClick = () => open();
+    input.setAttribute("role", "combobox"); input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-haspopup", "dialog");
+    const onClick = () => open(false);
+    const onKey = (e) => {
+      if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") { e.preventDefault(); open(true); }
+      else if (e.key === "Escape" && pop) { e.preventDefault(); e.stopPropagation(); close(true); }
+    };
     input.addEventListener("click", onClick);
-    return {open, close, destroy: () => { close(); input.removeEventListener("click", onClick); }};
+    input.addEventListener("keydown", onKey);
+    return {open, close: () => close(true), destroy: () => {
+      close(false);
+      input.removeEventListener("click", onClick); input.removeEventListener("keydown", onKey);
+      input.removeAttribute("role"); input.removeAttribute("aria-expanded"); input.removeAttribute("aria-haspopup");
+    }};
   };
   DS.dateRange = function (fromInput, toInput, opts) {
     opts = opts || {};
@@ -274,9 +339,9 @@
 
   /* ---------- Acordeon, tabs y paginador ---------- */
   DS.accordion = function (el, opts) {
-    opts = opts || {}; const items = opts.items || [];
+    opts = opts || {}; const items = opts.items || [], base = uid("acc");
     el.classList.add("accordion");
-    el.innerHTML = items.map((it, i) => '<section class="acc-item"><h3><button type="button" class="acc-trigger" aria-expanded="' + (!!it.open) + '" data-acc="' + i + '"><span>' + esc(it.title) + '</span><span aria-hidden="true">⌄</span></button></h3><div class="acc-panel' + (it.open ? "" : " hidden") + '" data-acc-panel="' + i + '">' + (it.html || "<p>" + esc(it.content || "") + "</p>") + "</div></section>").join("");
+    el.innerHTML = items.map((it, i) => '<section class="acc-item"><h3><button type="button" id="' + base + '-h-' + i + '" class="acc-trigger" aria-controls="' + base + '-p-' + i + '" aria-expanded="' + (!!it.open) + '" data-acc="' + i + '"><span>' + esc(it.title) + '</span><span aria-hidden="true">⌄</span></button></h3><div class="acc-panel' + (it.open ? "" : " hidden") + '" id="' + base + '-p-' + i + '" role="region" aria-labelledby="' + base + '-h-' + i + '" data-acc-panel="' + i + '">' + (it.html || "<p>" + esc(it.content || "") + "</p>") + "</div></section>").join("");
     const click = (e) => {
       const b = e.target.closest("[data-acc]"); if (!b || !el.contains(b)) return;
       const i = b.dataset.acc, panel = el.querySelector('[data-acc-panel="' + i + '"]'), willOpen = panel.classList.contains("hidden");
@@ -288,12 +353,12 @@
     return {destroy: () => { el.removeEventListener("click", click); el.innerHTML = ""; }};
   };
   DS.tabs = function (el, opts) {
-    opts = opts || {}; const items = opts.items || []; let active = opts.active || (items[0] && items[0].id);
+    opts = opts || {}; const items = opts.items || [], base = uid("tabs"); let active = opts.active || (items[0] && items[0].id);
     const bag = [];
     function render() {
       bag.splice(0).forEach((f) => f());
-      el.innerHTML = '<div class="ds-tabs" role="tablist">' + items.map((t) => '<button type="button" role="tab" id="tab-' + esc(t.id) + '" aria-selected="' + (t.id === active) + '" aria-controls="panel-' + esc(t.id) + '" tabindex="' + (t.id === active ? 0 : -1) + '" data-tab="' + esc(t.id) + '" class="' + (t.id === active ? "active" : "") + '">' + esc(t.label) + (t.count !== undefined ? ' <span class="badge">' + esc(t.count) + "</span>" : "") + "</button>").join("") + "</div>"
-        + items.map((t) => '<section role="tabpanel" id="panel-' + esc(t.id) + '" aria-labelledby="tab-' + esc(t.id) + '" class="ds-tab-panel' + (t.id === active ? "" : " hidden") + '">' + (t.html || "") + "</section>").join("");
+      el.innerHTML = '<div class="ds-tabs" role="tablist">' + items.map((t) => '<button type="button" role="tab" id="' + base + '-tab-' + esc(t.id) + '" aria-selected="' + (t.id === active) + '" aria-controls="' + base + '-panel-' + esc(t.id) + '" tabindex="' + (t.id === active ? 0 : -1) + '" data-tab="' + esc(t.id) + '" class="' + (t.id === active ? "active" : "") + '">' + esc(t.label) + (t.count !== undefined ? ' <span class="badge">' + esc(t.count) + "</span>" : "") + "</button>").join("") + "</div>"
+        + items.map((t) => '<section role="tabpanel" id="' + base + '-panel-' + esc(t.id) + '" aria-labelledby="' + base + '-tab-' + esc(t.id) + '" class="ds-tab-panel' + (t.id === active ? "" : " hidden") + '" tabindex="0">' + (t.html || "") + "</section>").join("");
       el.querySelectorAll("[data-tab]").forEach((b) => {
         on(b, "click", () => { active = b.dataset.tab; if (opts.onChange) opts.onChange(active); render(); }, bag);
         on(b, "keydown", (e) => {
@@ -337,7 +402,7 @@
     ["dragenter", "dragover"].forEach((ev) => on(zone, ev, (e) => { e.preventDefault(); zone.classList.add("over"); }, bag));
     ["dragleave", "drop"].forEach((ev) => on(zone, ev, (e) => { e.preventDefault(); zone.classList.remove("over"); }, bag));
     on(zone, "drop", (e) => add(e.dataTransfer.files), bag);
-    on(zone, "keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } }, bag);
+    /* zone es un <button>: Enter/Espacio ya disparan click de forma nativa. */
     return {get: () => files.map((x) => x.file), clear: () => { files.splice(0).forEach((x) => { if (x.url) URL.revokeObjectURL(x.url); }); render(); }, destroy: () => { bag.concat(previewBag).forEach((f) => f()); files.forEach((x) => { if (x.url) URL.revokeObjectURL(x.url); }); el.innerHTML = ""; }};
   };
 
@@ -361,7 +426,7 @@
     let rgba = hexRgb(opts.value) || [15, 118, 110, 1]; const initial = rgba.slice();
     const swatches = opts.swatches || ["#0f766e", "#0b5f59", "#14b8a6", "#15803d", "#b45309", "#b91c1c", "#0369a1", "#16201d", "#5b6b66", "#ffffff"];
     el.className = "ds-color-picker"; el.innerHTML = '<div class="cp-main"><span class="cp-preview" aria-label="Vista previa del color"></span><input type="color" class="cp-native" aria-label="Selector visual de color"><div class="cp-fields"><label>HEX<input class="cp-hex" spellcheck="false" maxlength="9"></label><label>RGB<input class="cp-rgb" spellcheck="false" aria-label="RGB, por ejemplo 15, 118, 110"></label><label>HSL<input class="cp-hsl" spellcheck="false" aria-label="HSL, por ejemplo 174, 78%, 26%"></label></div></div>'
-      + (opts.alpha === false ? "" : '<label class="cp-alpha">Alpha <output></output><input type="range" class="cp-alpha-range" min="0" max="100" step="1"></label>')
+      + (opts.alpha === false ? "" : '<label class="cp-alpha">Alpha <output></output><input type="range" class="cp-alpha-range" min="0" max="100" step="1" aria-label="Opacidad (alpha)"></label>')
       + '<div class="cp-swatches" aria-label="Muestras predefinidas">' + swatches.map((c) => '<button type="button" class="cp-swatch" data-cp="' + c + '" style="background:' + c + '" aria-label="Elegir ' + c + '"></button>').join("") + '</div><div class="sheet-actions"><select class="cp-format" aria-label="Formato a copiar"><option value="hex">HEX</option><option value="rgb">RGB</option><option value="hsl">HSL</option></select><button type="button" class="btn-mini" data-cp-copy>Copiar</button><button type="button" class="btn-mini" data-cp-reset>Restablecer</button></div><div class="cp-history" aria-label="Historial temporal"></div>';
     const q = (s) => el.querySelector(s), native = q(".cp-native"), hex = q(".cp-hex"), rgb = q(".cp-rgb"), hsl = q(".cp-hsl"), ar = q(".cp-alpha-range");
     const values = () => {

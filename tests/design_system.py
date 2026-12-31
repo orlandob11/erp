@@ -99,11 +99,30 @@ def main():
     check("componentes DS v2 en kit (overlays, sliders, color, archivos, estados)",
           all(c in kit for c in (".ds-slider", ".cal-inline", ".loading-overlay", ".file-drop",
                                   ".ds-color-picker", ".steps", ".timeline", ".record-pick", ".modal-full")))
+    check("kit.js: gestor de capas robusto (prune, popover cleanup, SPA)",
+          "_layerPrune" in kitjs and "_dsPopCleanup" in kitjs and 'erp:viewhide' in kitjs
+          and "ERP.openDrawer = function (id, opts) {\n  const bd = sheetEl(id);" in kitjs)
+    check("kit.js: openSheet enlaza sheets dinámicos al arrastre",
+          "setupSheetDrag();\n  resetSheetTransform(bd);" in kitjs)
+    check("kit-ds.js: datePicker/combobox/calendar con teclado y limpieza",
+          all(s in kitds for s in ("aria-activedescendant", "aria-haspopup", "function close(restoreFocus)",
+                                    "aria-selected", "destroyed = true")))
+    tmpl_css = open(os.path.join(ROOT, "modules", "_template", "app", "style.css"), encoding="utf-8").read()
+    tmpl_js = open(os.path.join(ROOT, "modules", "_template", "app", "script.js"), encoding="utf-8").read()
+    check("plantilla limpia: sin copias CSS del kit",
+          not any(s in tmpl_css for s in (".btn-mini{", ".cal-pop{", ".wrap{", ".check-row{", ".chat-msg{", ".sheet{")))
+    check("plantilla limpia: usa datePicker del kit, sin calendario local",
+          "function openCalendar" not in tmpl_js and "function attachCalendars" not in tmpl_js
+          and "ERP.datePicker" in tmpl_js)
+    ci_yml = open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8").read()
+    check("CI: job de navegador separado con Playwright/Chromium fijado",
+          "ui-kit-browser:" in ci_yml and "playwright==1.49.1" in ci_yml
+          and "playwright install --with-deps chromium" in ci_yml and "tests/ui_kit_browser.py" in ci_yml)
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
                 "modules/impuestos/app/index.html", "modules/_template/app/index.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("kit-ds.js cargado tras kit.js en %s" % rel,
-              "kit-ds.js?v=1" in html and html.index("kit.js?v=19") < html.index("kit-ds.js?v=1"))
+              "kit-ds.js?v=2" in html and html.index("kit.js?v=20") < html.index("kit-ds.js?v=2"))
         check("spa.js v16 en %s" % rel, "spa.js?v=16" in html)
     for mod in ("gastos", "nomina", "impuestos", "_template"):
         css = open(os.path.join(ROOT, "modules", mod, "app", "style.css"), encoding="utf-8").read()
@@ -128,6 +147,9 @@ def main():
     patterns = open(os.path.join(ROOT, "ui-kit", "patterns.js"), encoding="utf-8").read()
     frame = open(os.path.join(ROOT, "ui-kit", "frame.html"), encoding="utf-8").read()
     labjs = open(os.path.join(ROOT, "ui-kit", "lab.js"), encoding="utf-8").read()
+    check("laboratorio no llama a la API real de Contactos",
+          "/erp/api/contacts" not in patterns and "fetch(" not in patterns
+          and "Demostración de referencia visual" in patterns)
     for cid in ("foundations", "buttons", "forms", "color", "sliders", "overlays", "loaders",
                 "notifications", "tables", "cards", "navigation", "motion", "additional", "patterns"):
         check("catalogo: categoria %s presente" % cid, ('id: "%s"' % cid) in registry)
@@ -142,12 +164,12 @@ def main():
           'id="uiKitCard"' in _home_html and 'href="/erp/ui-kit"' in _home_html
           and '$("#uiKitCard").classList.toggle("hidden", !(me.is_super || me.role === "admin"))' in _home_js)
     check("catalogo: sin contenido fuera del kit como sistema propio",
-          "kit.css?v=13" in cat and "DESIGN_SYSTEM.md" in cat and "ui-kit/lab.js" in cat)
+          "kit.css?v=14" in cat and "DESIGN_SYSTEM.md" in cat and "ui-kit/lab.js" in cat)
     check("catalogo: sidebar + buscador + selector de viewport + frame",
           all(i in cat for i in ('id="labNav"', 'id="labSearch"', 'id="labViewport"', 'id="labFrame"',
                                  'id="labConfig"', 'id="labCompare"', 'id="labCodePanel"')))
     check("catalogo: frame aislado con las hojas reales y kit-ds",
-          "design-tokens.css?v=2" in frame and "kit.css?v=13" in frame and "kit-ds.js?v=1" in frame
+          "design-tokens.css?v=2" in frame and "kit.css?v=14" in frame and "kit-ds.js?v=2" in frame
           and "modules/gastos/style.css" in frame and "modules/impuestos/style.css" in frame)
     check("catalogo: sin scripts inline (compatible con CSP)",
           not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", cat)

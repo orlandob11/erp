@@ -47,3 +47,19 @@ jobs:
         run: python tests/tenant_isolation.py
       - name: FIFO de vacaciones
         run: python tests/vacation_fifo.py
+
+  ui-kit-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias del núcleo y Playwright controlado
+        run: |
+          pip install -r requirements.txt
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+      - name: Pruebas de navegador del UI Kit (Chromium)
+        run: python tests/ui_kit_browser.py

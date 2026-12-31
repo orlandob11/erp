@@ -43,6 +43,72 @@ def req(jar, method, path, body=None):
         return e.code, e.read().decode("utf-8", "replace")[:200]
 
 
+A11Y_JS = r"""
+() => {
+  const root = document.getElementById('frameRoot') || document.body;
+  const issues = [];
+  const visible = (el) => {
+    if (!el.getClientRects().length) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && !el.closest('.hidden') && !el.closest('[aria-hidden="true"]');
+  };
+  const nameOf = (el) => {
+    const a = el.getAttribute('aria-label'); if (a && a.trim()) return a.trim();
+    const lb = el.getAttribute('aria-labelledby');
+    if (lb) { const t = lb.split(/\s+/).map(id => { const n = document.getElementById(id); return n ? n.textContent.trim() : ''; }).join(' ').trim(); if (t) return t; }
+    if (el.labels && el.labels.length) { const t = Array.from(el.labels).map(l => l.textContent.trim()).join(' ').trim(); if (t) return t; }
+    const txt = (el.innerText || el.textContent || '').trim(); if (txt) return txt;
+    if (el.getAttribute('title')) return el.getAttribute('title').trim();
+    if (el.tagName === 'INPUT' && ['submit','button','reset'].includes(el.type)) return el.value || '';
+    return '';
+  };
+  root.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [tabindex]:not([tabindex="-1"])').forEach(el => {
+    if (visible(el) && !nameOf(el)) issues.push({kind:'name', tag: el.tagName, cls: String(el.className||'').slice(0,60)});
+  });
+  const ids = {}; root.querySelectorAll('[id]').forEach(el => { ids[el.id] = (ids[el.id] || 0) + 1; });
+  Object.keys(ids).forEach(id => { if (ids[id] > 1) issues.push({kind:'duplicate-id', id}); });
+  root.querySelectorAll('[aria-expanded]').forEach(el => { const v = el.getAttribute('aria-expanded'); if (!['true','false'].includes(v)) issues.push({kind:'aria-expanded', value: v}); });
+  root.querySelectorAll('[role="tab"]').forEach(el => { if (!el.hasAttribute('aria-selected')) issues.push({kind:'tab-selected'}); });
+  root.querySelectorAll('[role="option"]').forEach(el => { if (!el.hasAttribute('aria-selected')) issues.push({kind:'option-selected'}); });
+  root.querySelectorAll('[role="combobox"]').forEach(el => { if (!el.hasAttribute('aria-expanded')) issues.push({kind:'combobox-expanded'}); });
+  const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map(x => parseFloat(x)); return {r:p[0], g:p[1], b:p[2], a:p.length > 3 ? p[3] : 1}; };
+  const lum = (c) => { const f = [c.r,c.g,c.b].map(v => { v/=255; return v <= .03928 ? v/12.92 : Math.pow((v+.055)/1.055,2.4); }); return .2126*f[0]+.7152*f[1]+.0722*f[2]; };
+  const ratio = (a,b) => { const l1=lum(a), l2=lum(b); return (Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05); };
+  const bgOf = (el) => {
+    const stack = []; let node = el;
+    while (node && node.nodeType === 1) {
+      const s = getComputedStyle(node);
+      if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+      const c = parse(s.backgroundColor);
+      if (c && c.a > 0) { stack.push(c); if (c.a >= .995) break; }
+      node = node.parentElement;
+    }
+    let base = null;
+    if (stack.length && stack[stack.length-1].a >= .995) base = stack.pop();
+    else { const b = parse(getComputedStyle(document.body).backgroundColor); base = b && b.a >= .995 ? b : {r:244,g:246,b:245,a:1}; }
+    while (stack.length) { const c = stack.pop(); base = {r:c.r*c.a+base.r*(1-c.a), g:c.g*c.a+base.g*(1-c.a), b:c.b*c.a+base.b*(1-c.a), a:1}; }
+    return base;
+  };
+  const seen = new Set();
+  root.querySelectorAll('p, span, strong, small, a, button, label, output, li, h1, h2, h3, h4, td, th, dt, dd, code, time, legend, div').forEach(el => {
+    if (!visible(el) || (el.closest('button, [role="button"]') && el.tagName !== 'BUTTON')) return;
+    if (!Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent.trim().length > 1)) return;
+    if (el.closest('[disabled], [aria-disabled="true"]')) return;
+    const s = getComputedStyle(el); if (parseFloat(s.opacity) < .5) return;
+    const fg = parse(s.color), bg = bgOf(el); if (!fg || !bg) return;
+    const fg2 = {r:fg.r*fg.a+bg.r*(1-fg.a), g:fg.g*fg.a+bg.g*(1-fg.a), b:fg.b*fg.a+bg.b*(1-fg.a), a:1};
+    const r = ratio(fg2, bg), size = parseFloat(s.fontSize), weight = parseInt(s.fontWeight) || 400;
+    const need = (size >= 24 || (size >= 18.66 && weight >= 700)) ? 3 : 4.5;
+    if (r < need) {
+      const key = (el.innerText||'').trim().slice(0,30) + '|' + s.color + '|' + r.toFixed(1);
+      if (!seen.has(key)) { seen.add(key); issues.push({kind:'contrast', ratio: Math.round(r*100)/100, need, text:(el.innerText||'').trim().slice(0,40), cls:String(el.className||'').slice(0,50)}); }
+    }
+  });
+  return issues;
+}
+"""
+
+
 def drag_vertical(page, locator, dy):
     box = locator.bounding_box()
     x = box["x"] + box["width"] / 2
@@ -102,13 +168,16 @@ def main():
             check("laboratorio monta sin errores CSP/JS", page.locator("#labTitle").inner_text() == "Button Playground" and not errors, errors)
             comps = page.evaluate("LAB.list.map(d=>d.id)")
             check("catálogo con 40 componentes", len(comps) == 40, len(comps))
-            failed_mounts = []
+            failed_mounts, a11y_issues = [], []
             for cid in comps:
                 page.goto(B + "/ui-kit#c=" + cid, wait_until="domcontentloaded"); page.wait_for_timeout(500)
                 fr = [x for x in page.frames if x != page.main_frame][0]
                 if fr.locator(".demo-mount, .demo-compare-grid").count() == 0 or fr.locator("[data-lab-error]").count() > 0:
                     failed_mounts.append(cid)
+                for issue in fr.evaluate(A11Y_JS):
+                    a11y_issues.append({"comp": cid, **issue})
             check("los 40 componentes montan en el frame aislado", not failed_mounts, failed_mounts)
+            check("accesibilidad clara: nombres, IDs, ARIA y contraste", not a11y_issues, a11y_issues[:3])
 
             def open_comp(cid, wait=650):
                 page.goto(B + "/ui-kit#c=" + cid, wait_until="domcontentloaded")
@@ -139,6 +208,29 @@ def main():
             f = open_comp("range")
             rs = f.locator(".ds-slider input[type=range]"); rs.nth(0).fill("9000"); page.wait_for_timeout(100)
             check("doble rango: no se cruza", int(rs.nth(0).input_value()) <= int(rs.nth(1).input_value()), (rs.nth(0).input_value(), rs.nth(1).input_value()))
+
+            f = open_comp("dates")
+            f.locator("[data-from]").focus(); page.keyboard.press("Enter"); page.wait_for_timeout(160)
+            check("date picker teclado: Enter abre y enfoca un día", f.locator(".cal-anchor .cal-day[data-day]").count() > 0 and page.frames[1].evaluate("!!document.activeElement.closest('.cal-anchor')"), "foco en calendario")
+            page.keyboard.press("Escape"); page.wait_for_timeout(120)
+            check("date picker teclado: Escape cierra y devuelve foco", f.locator(".cal-anchor").count() == 0 and page.frames[1].evaluate("document.activeElement.hasAttribute('data-from')"), "foco al input")
+            f.locator("[data-from]").click(); page.wait_for_timeout(120)
+            f.locator(".cal-anchor [data-day='2026-12-10']").click(); page.wait_for_timeout(100)
+            check("date picker: selección actualiza y cierra", f.locator("[data-from]").input_value() == "2026-12-10" and f.locator(".cal-anchor").count() == 0, f.locator("[data-from]").input_value())
+
+            f = open_comp("floating")
+            f.locator("[data-menu]").click(); page.wait_for_timeout(150)
+            check("dropdown: abre con foco en item", f.locator(".popover [role=menuitem]").count() == 4 and page.frames[1].evaluate("document.activeElement.classList.contains('menu-item')"), "foco en menú")
+            page.keyboard.press("Escape"); page.wait_for_timeout(100)
+            f.locator("[data-menu]").click(); page.wait_for_timeout(120)
+            check("dropdown: tras Escape el mismo ancla vuelve a abrir", f.locator(".popover").count() == 1, f.locator(".popover").count())
+            f.locator("[data-menu]").click(); page.wait_for_timeout(100)
+            check("dropdown: segundo clic en ancla cierra", f.locator(".popover").count() == 0, f.locator(".popover").count())
+
+            f = open_comp("pagination")
+            f.locator("[data-tab='pending']").click(); page.wait_for_timeout(100)
+            f.locator("[role='tab'][aria-selected='true']").focus(); page.keyboard.press("ArrowRight"); page.wait_for_timeout(120)
+            check("tabs teclado: flecha derecha cambia y enfoca", "Pagados" in f.locator("[role='tab'][aria-selected='true']").inner_text() and page.frames[1].evaluate("document.activeElement.getAttribute('role') === 'tab'"), f.locator("[role='tab'][aria-selected='true']").inner_text())
 
             f = open_comp("modal")
             f.locator("[data-open]").click(); page.wait_for_timeout(200)
@@ -226,6 +318,19 @@ def main():
             p2.keyboard.press("Escape"); p2.wait_for_timeout(150)
             check("regresión: sheet devuelve foco al botón", p2.evaluate("document.activeElement.id") == "btnNewExpense", p2.evaluate("document.activeElement.id"))
             check("sin errores de consola en todo el recorrido", not errors, errors[:3])
+
+            # Accesibilidad en modo oscuro para las familias con color semántico/estado
+            dc = browser.new_context(viewport={"width": 1280, "height": 900}, color_scheme="dark", service_workers="block")
+            dc.request.post(B + "/api/login", data={"username": "admin@ui.test", "password": "admin12345"}, headers={"X-ERP-Request": "1"})
+            dp = dc.new_page()
+            dark_issues = []
+            for cid in ("button", "text", "choices", "feedback", "chips", "icons", "states", "actions", "picker", "floating"):
+                dp.goto(B + "/ui-kit#c=" + cid, wait_until="domcontentloaded"); dp.wait_for_timeout(480)
+                dfr = [x for x in dp.frames if x != dp.main_frame][0]
+                for issue in dfr.evaluate(A11Y_JS):
+                    dark_issues.append({"comp": cid, **issue})
+            check("accesibilidad oscura: contraste y ARIA", not dark_issues, dark_issues[:3])
+            dc.close()
 
             cm = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
             cm.request.post(B + "/api/login", data={"username": "member@ui.test", "password": "member123"}, headers={"X-ERP-Request": "1"})
