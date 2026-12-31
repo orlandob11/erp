@@ -169,11 +169,8 @@ document.querySelectorAll("[data-ct-next]").forEach((b) => b.addEventListener("c
   await loadContacts().catch((e) => ctShowErr(e));
 }));
 $("#ctSearch").addEventListener("input", () => { ctOffset = 0; loadContacts().catch((e) => ctShowErr(e)); });
-$("#btnNewContact").addEventListener("click", () => {
-  $("#contactFormCard").classList.remove("hidden");
-  $("#ctName").focus();
-});
-$("#btnCancelContact").addEventListener("click", () => $("#contactFormCard").classList.add("hidden"));
+$("#btnNewContact").addEventListener("click", () => openSheet("contactSheet"));
+$("#btnCancelContact").addEventListener("click", () => closeSheet("contactSheet"));
 $("#contactCreateForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -186,7 +183,7 @@ $("#contactCreateForm").addEventListener("submit", async (e) => {
     if (regime || body.doc_number) body.tax_profile = {regime: regime, rnc_cedula: body.doc_number};
     await api("/erp/api/contacts", {method: "POST", body});
     e.target.reset();
-    $("#contactFormCard").classList.add("hidden");
+    closeSheet("contactSheet");
     ctOffset = 0;
     await loadContacts();
     toast("Contacto creado.");

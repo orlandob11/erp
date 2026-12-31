@@ -53,22 +53,29 @@
           <button type="button" class="btn-ghost btn-sm" data-ct-next>Siguiente →</button>
         </div>
       </div>
-      <div class="card hidden" id="contactFormCard">
-        <h3 id="ctFormTitle">Nuevo contacto</h3>
-        <form id="contactCreateForm">
-          <label>Nombre<input id="ctName" required maxlength="160" placeholder="Ej.: Comercial Pérez SRL"></label>
-          <label>Tipo<select id="ctType"><option value="company">Empresa</option><option value="person">Persona</option></select></label>
-          <label>Tipo de documento<select id="ctDocType"><option value="">Sin documento</option><option value="rnc">RNC</option><option value="cedula">Cédula</option><option value="pasaporte">Pasaporte</option><option value="otro">Otro</option></select></label>
-          <label>Documento<input id="ctDoc" maxlength="30" placeholder="RNC 9 o cédula 11 dígitos (con verificador)"></label>
-          <label>Rol<select id="ctRole"><option value="proveedor">Proveedor</option><option value="cliente">Cliente</option><option value="empleado">Empleado</option><option value="otro">Otro</option></select></label>
-          <label>Régimen fiscal<input id="ctRegime" maxlength="60" placeholder="Ej.: Crédito fiscal"></label>
-          <label>Correo<input id="ctEmail" type="email" maxlength="120"></label>
-          <label>Teléfono<input id="ctPhone" maxlength="40"></label>
-          <button class="btn-primary btn-sm" type="submit">Crear contacto</button>
-          <button class="btn-ghost btn-sm" type="button" id="btnCancelContact">Cancelar</button>
-        </form>
-      </div>
+<div id="contactSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="contactSheetTitle">Nuevo contacto</h3>
+    <form id="contactCreateForm">
+      <label>Nombre<input id="ctName" required maxlength="160" placeholder="Ej.: Comercial Pérez SRL"></label>
+      <label>Tipo<select id="ctType"><option value="company">Empresa</option><option value="person">Persona</option></select></label>
+      <label>Tipo de documento<select id="ctDocType"><option value="">Sin documento</option><option value="rnc">RNC</option><option value="cedula">Cédula</option><option value="pasaporte">Pasaporte</option><option value="otro">Otro</option></select></label>
+      <label>Documento<input id="ctDoc" maxlength="30" inputmode="numeric" placeholder="RNC 9 o cédula 11 dígitos (con verificador)"></label>
+      <label>Rol<select id="ctRole"><option value="proveedor">Proveedor</option><option value="cliente">Cliente</option><option value="empleado">Empleado</option><option value="otro">Otro</option></select></label>
+      <label>Régimen fiscal<input id="ctRegime" maxlength="60" placeholder="Ej.: Crédito fiscal"></label>
+      <label>Correo<input id="ctEmail" type="email" maxlength="120"></label>
+      <label>Teléfono<input id="ctPhone" maxlength="40"></label>
       <p class="form-err hidden" id="ctErr"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost btn-sm" id="btnCancelContact">Cancelar</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn-primary btn-sm">Crear contacto</button>
+      </div>
+    </form>
+  </div>
+</div>
     </section>
   </main>
 </div>
@@ -76,6 +83,6 @@
 <script src="/erp/app/tabbar.js?v=7"></script>
 <script src="/erp/app/kit.js?v=16"></script>
 <script src="/erp/app/spa.js?v=15"></script>
-<script src="/erp/modules/contactos/script.js?v=2"></script>
+<script src="/erp/modules/contactos/script.js?v=3"></script>
 </body>
 </html>
