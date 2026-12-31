@@ -1,7 +1,7 @@
 # Modelo de dominio del Core
 
-- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **entidades aún sin implementar**: ningún módulo crea todavía las tablas de este modelo; llegan por etapas según `MIGRATION_PLAN.md`.
-- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174`.
+- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) ya existe en la BD del tenant (core v3, Etapa 2); contactos, productos, inventario y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
+- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` @ `a2e79cb` (Etapas 1 y 2 implementadas; ver `ARCHITECTURE.md`).
 - **Contexto:** monolito modular Python + SQLite central del Core SaaS + SQLite independiente por tenant (ver `ARCHITECTURE.md` §2). Este documento define las entidades compartidas que los módulos presentes y futuros deben reutilizar en vez de duplicar.
 
 ## 1. Principios del modelo
