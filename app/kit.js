@@ -124,28 +124,134 @@ function toast(msg, optsOrErr, onAction) {
   const t = $("#toast");
   t.innerHTML = '<span class="toast-msg">' + esc(msg) + "</span>" +
     (action ? '<button type="button" class="toast-undo">' + esc(opts.actionLabel || "Deshacer") + "</button>" : "") +
-    (isErr ? "" : '<span class="toast-bar"></span>');
-  t.className = "toast" + (isErr ? " err" : "");
+    (isErr || opts.type ? "" : '<span class="toast-bar"></span>');
+  t.className = "toast" + (isErr ? " err" : (opts.type === "success" || opts.type === "warning" || opts.type === "info" ? " " + opts.type : ""));
   clearTimeout(toast._timer);
   const hide = () => t.classList.add("hidden");
-  toast._timer = setTimeout(hide, opts.ms || 3200);
+  toast._timer = opts.ms === 0 ? null : setTimeout(hide, opts.ms || 3200);
   if (action) {
     const btn = t.querySelector(".toast-undo");
     if (btn) btn.addEventListener("click", () => { clearTimeout(toast._timer); hide(); action(); });
   }
 }
+/* Capas modales/no modales compartidas. Un solo gestor para dialogos, sheets,
+   drawers y popovers: Escape cierra SOLO la capa superior, Tab queda atrapado
+   en modales y el foco vuelve al disparador. La API queda disponible para los
+   componentes nuevos de kit-ds.js sin duplicar la logica de foco. */
+var _erpLayers = [];
+function _layerFocusables(panel) {
+  return Array.from(panel.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+    .filter((el) => el.getClientRects().length && el.getAttribute("aria-hidden") !== "true");
+}
+function _layerRecord(bd) { return _erpLayers.find((r) => r.bd === bd || r.panel === bd); }
+function _layerPrune() {
+  /* Si un modulo oculta/retira un overlay por fuera de la API (o la SPA
+     invalida un contenedor), no debe quedar una capa fantasma interceptando
+     Escape/Tab y el foco. */
+  let changed = false;
+  _erpLayers.slice().forEach((r) => {
+    if (r.closed) return;
+    const gone = !r.bd.isConnected || r.bd.classList.contains("hidden");
+    if (!gone) return;
+    const idx = _erpLayers.indexOf(r);
+    if (idx > -1) _erpLayers.splice(idx, 1);
+    r.closed = true; changed = true;
+    if (r.onClose) { try { r.onClose(null); } catch (e) { console.error(e); } }
+  });
+  if (changed) document.body.classList.toggle("erp-modal-open", _erpLayers.some((r) => r.modal));
+}
+function _layerClose(record, value) {
+  if (!record || record.closed) return;
+  const idx = _erpLayers.indexOf(record);
+  if (idx > -1) _erpLayers.splice(idx, 1);
+  record.closed = true;
+  if (record.removeOnClose) record.bd.remove();
+  else record.bd.classList.add("hidden");
+  if (record.modal) {
+    const anyModal = _erpLayers.some((r) => r.modal);
+    document.body.classList.toggle("erp-modal-open", anyModal);
+  }
+  if (record.onClose) { try { record.onClose(value); } catch (e) { console.error(e); } }
+  const opener = record.opener;
+  if (opener && opener.isConnected && opener.getClientRects().length) {
+    setTimeout(() => { try { opener.focus({preventScroll: true}); } catch (e) {} }, 0);
+  }
+}
+function _layerPush(bd, panel, opts) {
+  opts = opts || {};
+  const old = _layerRecord(bd);
+  if (old) _layerClose(old, null);
+  const record = {
+    bd: bd, panel: panel, opener: opts.opener || document.activeElement,
+    modal: opts.modal !== false, outside: opts.outside !== false,
+    escape: opts.escape !== false, removeOnClose: !!opts.removeOnClose,
+    onClose: opts.onClose || null, anchor: opts.anchor || null, closed: false,
+  };
+  _erpLayers.push(record);
+  if (record.modal) document.body.classList.add("erp-modal-open");
+  if (opts.initialFocus !== false) {
+    setTimeout(() => {
+      if (record.closed) return;
+      const target = opts.initialFocus || panel.querySelector("[autofocus]") || _layerFocusables(panel)[0] || panel;
+      try { target.focus({preventScroll: true}); } catch (e) {}
+    }, 35);
+  }
+  return record;
+}
+ERP._layers = {
+  push: _layerPush,
+  close: _layerClose,
+  forElement: _layerRecord,
+  closeElement: (el, value) => { const r = _layerRecord(el); if (r) _layerClose(r, value); },
+  top: () => { _layerPrune(); return _erpLayers[_erpLayers.length - 1] || null; },
+  closeAll: () => { _erpLayers.slice().reverse().forEach((r) => _layerClose(r, null)); },
+  prune: _layerPrune,
+  focusables: _layerFocusables,
+};
+/* Al ocultar una vista SPA, sus overlays y popovers deben desaparecer con
+   ella (los singletons del shell viven fuera de [data-spa-view] y persisten). */
+document.addEventListener("erp:viewhide", () => {
+  _erpLayers.slice().forEach((r) => {
+    const view = r.bd.closest && r.bd.closest("[data-spa-view]");
+    if (view && view.style.display === "none") _layerClose(r, null);
+  });
+  if (_dsPopAnchor && _dsPopAnchor.closest) {
+    const view = _dsPopAnchor.closest("[data-spa-view]");
+    if (view && view.style.display === "none") ERP.closePopover();
+  }
+  _layerPrune();
+});
+document.addEventListener("keydown", (e) => {
+  const top = ERP._layers.top();
+  if (!top || top.closed) {
+    if (e.key === "Escape" && typeof window.closeCalendar === "function") { try { window.closeCalendar(); } catch (err) { /* noop */ } }
+    return;
+  }
+  if (e.key === "Escape" && top.escape && !e.defaultPrevented) {
+    e.preventDefault(); e.stopPropagation(); _layerClose(top, null); return;
+  }
+  if (e.key === "Tab" && top.modal) {
+    const items = _layerFocusables(top.panel);
+    if (!items.length) { e.preventDefault(); try { top.panel.focus(); } catch (err) {} return; }
+    const first = items[0], last = items[items.length - 1];
+    if (!top.panel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+}, true);
 function _dialog(html, onMount) {
   const root = $("#dialogRoot");
   if (!root) return Promise.resolve(null);
   return new Promise((resolve) => {
-    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true">' + html + "</div></div>";
+    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true" tabindex="-1">' + html + "</div></div>";
     const bd = root.firstElementChild;
-    const close = (v) => { root.innerHTML = ""; document.removeEventListener("keydown", onKey); resolve(v); };
-    const onKey = (e) => { if (e.key === "Escape") close(null); };
-    document.addEventListener("keydown", onKey);
-    bd.addEventListener("click", (e) => { if (e.target === bd) close(null); });
+    const panel = bd.querySelector(".dialog");
+    let record;
+    const close = (v) => _layerClose(record, v);
+    record = _layerPush(bd, panel, {removeOnClose: true, onClose: resolve});
+    bd.addEventListener("click", (e) => { if (e.target === bd && ERP._layers.top() === record) close(null); });
     root._close = close;
-    if (onMount) onMount(root.querySelector(".dialog"), close);
+    if (onMount) onMount(panel, close);
   });
 }
 function confirmDialog(opts) {
@@ -227,16 +333,22 @@ function sheetEl(id) {
 function openSheet(id) {
   const bd = sheetEl(id);
   if (!bd) return;
+  /* Los sheets creados dinamicamente (laboratorio, patrones, SPA) pueden
+     insertarse despues del enlace inicial: enlazar su arrastre al abrir. */
+  setupSheetDrag();
   resetSheetTransform(bd);
   bd.classList.remove("hidden");
+  const panel = bd.querySelector(".sheet") || bd;
+  panel.setAttribute("tabindex", "-1");
   const f = bd.querySelector("input:not([type=hidden]), select, textarea");
-  if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 60);
+  _layerPush(bd, panel, {initialFocus: f || undefined, modal: panel.getAttribute("aria-modal") !== "false"});
 }
 function closeSheet(id) {
   const bd = sheetEl(id);
   if (!bd) return;
   resetSheetTransform(bd);
-  bd.classList.add("hidden");
+  if (_layerRecord(bd)) _layerClose(_layerRecord(bd), null);
+  else bd.classList.add("hidden");
 }
 function setupSheetDrag() {
   document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
@@ -256,7 +368,7 @@ function setupSheetDrag() {
       if (commit && (dy > 100 || (dy > 45 && velocity > 0.45))) {
         sheet.style.transition = "transform .22s ease-in";
         sheet.style.transform = "translateY(105%)";
-        setTimeout(() => { backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
+        setTimeout(() => { if (_layerRecord(backdrop)) _layerClose(_layerRecord(backdrop), null); else backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
       } else if (commit && (dy < -80 || (dy < -45 && velocity < -0.45))) {
         sheet.classList.add("expanded"); // arrastrar hacia arriba: pantalla completa
         sheet.style.transition = "transform .25s ease-out";
@@ -351,9 +463,18 @@ ensureChatDom();
 window.ERP = window.ERP || {};
 window.ERP.setupSheetDrag = setupSheetDrag;
 setupSheetDrag();
-document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
-document.addEventListener("click", (e) => { if (e.target.classList && e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $$(".sheet-backdrop:not(.hidden)").forEach((bd) => { resetSheetTransform(bd); bd.classList.add("hidden"); }); if (window.closeCalendar) { try { window.closeCalendar(); } catch (err) { /* noop */ } } } });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sheet-close]");
+  if (b) {
+    const bd = b.closest(".sheet-backdrop");
+    if (bd) { resetSheetTransform(bd); ERP._layers.closeElement(bd); }
+  }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.classList || !e.target.classList.contains("sheet-backdrop")) return;
+  const r = _layerRecord(e.target);
+  if (r && r === ERP._layers.top() && r.outside) { resetSheetTransform(e.target); _layerClose(r, null); }
+});
 function showErr(id, err) { const el = $("#" + id); if (!el) return; el.textContent = err ? err.message : ""; el.classList.toggle("hidden", !err); }
 function todayISO() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso); }
@@ -1116,3 +1237,175 @@ function initAIChat() {
 }
 initAIChat();
 loadAiEnabled();
+
+/* ===== Design System: componentes interactivos compartidos =====
+   API reutilizable por catalogo y modulos. Sin estado global salvo el
+   popover abierto (unico a la vez). */
+ERP.setBtnLoading = function (btn, loading, label) {
+  if (!btn) return;
+  if (loading) {
+    btn._dsOrigHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.classList.add("btn-loading");
+    btn.innerHTML = '<span class="btn-spin" aria-hidden="true"></span>' + esc(label || "Guardando…");
+  } else {
+    btn.disabled = false;
+    btn.classList.remove("btn-loading");
+    if (btn._dsOrigHtml !== undefined) btn.innerHTML = btn._dsOrigHtml;
+  }
+};
+var _dsPopEl = null, _dsPopRecord = null, _dsPopAnchor = null;
+function _dsPopOutside(e) {
+  if (!_dsPopEl) return;
+  if (_dsPopEl.contains(e.target) || (_dsPopAnchor && _dsPopAnchor.contains(e.target))) return;
+  ERP.closePopover();
+}
+function _dsPopCleanup(record) {
+  if (record && _dsPopRecord !== record) return;
+  _dsPopEl = null; _dsPopRecord = null; _dsPopAnchor = null;
+  document.removeEventListener("pointerdown", _dsPopOutside, true);
+}
+ERP.closePopover = function () {
+  const rec = _dsPopRecord;
+  if (rec && !rec.closed) _layerClose(rec, null);
+  else if (_dsPopEl) _dsPopEl.remove();
+  _dsPopCleanup(rec);
+};
+ERP.popover = function (anchor, html, opts) {
+  opts = opts || {};
+  if (_dsPopAnchor === anchor && _dsPopEl) { ERP.closePopover(); return null; }
+  ERP.closePopover();
+  const el = document.createElement("div");
+  el.className = "popover";
+  el.setAttribute("role", (opts && opts.role) || "dialog");
+  el.setAttribute("tabindex", "-1");
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  const place = () => {
+    if (!el.isConnected) return;
+    const r = anchor.getBoundingClientRect();
+    const h = el.offsetHeight, w = el.offsetWidth;
+    let top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    el.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + "px";
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+  };
+  place();
+  _dsPopEl = el; _dsPopAnchor = anchor;
+  const record = _layerPush(el, el, {modal: false, removeOnClose: true, anchor: anchor,
+    initialFocus: opts.initialFocus === false ? false : undefined,
+    onClose: (v) => { _dsPopCleanup(record); if (opts.onClose) opts.onClose(v); }});
+  _dsPopRecord = record;
+  setTimeout(() => { if (_dsPopEl === el && !record.closed) document.addEventListener("pointerdown", _dsPopOutside, true); }, 0);
+  window.addEventListener("resize", place, {once: true});
+  return el;
+};
+ERP.menu = function (anchor, items) {
+  const html = items.map((it, i) =>
+    '<button type="button" role="menuitem" class="menu-item' + (it.danger ? " danger" : "") + '" data-mi="' + i + '">' + esc(it.label) + "</button>").join("");
+  const el = ERP.popover(anchor, html, {role: "menu", initialFocus: false});
+  if (!el) return null;
+  const buttons = Array.from(el.querySelectorAll(".menu-item:not([disabled])"));
+  buttons.forEach((b) => b.addEventListener("click", () => {
+    const it = items[+b.dataset.mi];
+    ERP.closePopover();
+    if (it && it.onClick) it.onClick();
+  }));
+  el.addEventListener("keydown", (e) => {
+    const i = buttons.indexOf(document.activeElement);
+    if (!buttons.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = e.key === "ArrowDown" ? (i + 1) % buttons.length : (i <= 0 ? buttons.length - 1 : i - 1);
+      buttons[n].focus();
+    } else if (e.key === "Home") { e.preventDefault(); buttons[0].focus(); }
+    else if (e.key === "End") { e.preventDefault(); buttons[buttons.length - 1].focus(); }
+  });
+  if (buttons[0]) buttons[0].focus();
+  return el;
+};
+ERP.openDrawer = function (id, opts) {
+  const bd = sheetEl(id);
+  if (!bd) return;
+  opts = opts || {};
+  bd.classList.remove("hidden");
+  const panel = bd.querySelector(".drawer") || bd;
+  panel.setAttribute("tabindex", "-1");
+  _layerPush(bd, panel, {modal: opts.modal === true || panel.getAttribute("aria-modal") === "true",
+    outside: opts.outside, initialFocus: opts.initialFocus});
+};
+ERP.closeDrawer = function (id) {
+  const bd = sheetEl(id);
+  if (bd) ERP._layers.closeElement(bd);
+};
+document.addEventListener("click", (e) => {
+  const c = e.target.closest ? e.target.closest("[data-drawer-close]") : null;
+  if (c) {
+    const bd = c.closest(".drawer-backdrop");
+    if (bd) ERP._layers.closeElement(bd);
+    return;
+  }
+  if (e.target.classList && e.target.classList.contains("drawer-backdrop")) {
+    const r = _layerRecord(e.target);
+    if (r && r === ERP._layers.top() && r.outside) _layerClose(r, null);
+  }
+});
+ERP.commandPalette = function (items) {
+  items = items || [];
+  const bd = document.createElement("div");
+  bd.className = "dialog-backdrop";
+  bd.innerHTML = '<div class="dialog cmdk" role="dialog" aria-modal="true" aria-label="Buscador de acciones">'
+    + '<input class="cmdk-input" type="search" placeholder="Buscar acción…" aria-label="Buscar acción" role="combobox" aria-autocomplete="list" aria-expanded="true">'
+    + '<div class="cmdk-list" role="listbox"></div></div>';
+  document.body.appendChild(bd);
+  const input = bd.querySelector(".cmdk-input");
+  const list = bd.querySelector(".cmdk-list");
+  let filtered = items.slice();
+  let sel = 0;
+  const record = _layerPush(bd, bd.querySelector(".dialog"), {removeOnClose: true, initialFocus: input});
+  function close() { _layerClose(record, null); }
+  function render() {
+    list.innerHTML = filtered.length
+      ? filtered.map((it, i) => '<button type="button" role="option" aria-selected="' + (i === sel) + '" class="cmdk-item' + (i === sel ? " sel" : "") + '" data-ci="' + i + '">' + esc(it.label) + (it.sub ? '<span class="cmdk-sub">' + esc(it.sub) + "</span>" : "") + "</button>").join("")
+      : '<p class="hint" style="padding:10px">Sin resultados.</p>';
+    list.querySelectorAll(".cmdk-item").forEach((b) => b.addEventListener("click", () => choose(+b.dataset.ci)));
+  }
+  function choose(i) {
+    const it = filtered[i];
+    close();
+    if (it && it.onSelect) it.onSelect();
+  }
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(filtered.length - 1, sel + 1); render(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
+    else if (e.key === "Enter") { e.preventDefault(); choose(sel); }
+  });
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    filtered = q ? items.filter((it) => (it.label + " " + (it.sub || "")).toLowerCase().includes(q)) : items.slice();
+    sel = 0;
+    render();
+  });
+  bd.addEventListener("click", (e) => { if (e.target === bd && ERP._layers.top() === record) close(); });
+  render();
+  return { close: close };
+};
+ERP.bindRange = function (input, output, fmt) {
+  if (!input) return function () {};
+  const upd = () => {
+    const v = parseFloat(input.value);
+    const txt = fmt ? fmt(v) : String(v);
+    if (output && output.nodeType === 1) output.textContent = txt;
+    const mn = parseFloat(input.min || 0), mx = parseFloat(input.max || 100);
+    if (mx > mn) input.style.setProperty("--fill", ((v - mn) / (mx - mn) * 100) + "%");
+  };
+  input.addEventListener("input", upd);
+  upd();
+  return function () { input.removeEventListener("input", upd); };
+};
+/* API publica estable; la implementacion ampliada (alpha/RGB/HSL/historial)
+   vive en kit-ds.js y se carga inmediatamente despues de este archivo. */
+ERP.colorPicker = function (el, opts) {
+  if (!ERP.createColorPicker) throw new Error("Carga /erp/app/kit-ds.js despues de kit.js");
+  return ERP.createColorPicker(el, opts);
+};

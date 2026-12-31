@@ -15,6 +15,14 @@ jobs:
       - name: Sintaxis JavaScript
         run: |
           node --check app/script.js
+          node --check app/kit.js
+          node --check app/kit-ds.js
+          node --check app/spa.js
+          node --check ui-kit/registry.js
+          node --check ui-kit/demos.js
+          node --check ui-kit/patterns.js
+          node --check ui-kit/lab.js
+          node --check ui-kit/frame.js
           node --check modules/gastos/app/script.js
           node --check modules/nomina/app/script.js
           node --check modules/impuestos/app/script.js
@@ -31,9 +39,27 @@ jobs:
         run: python tests/backup_restore.py
       - name: Fundacion organizacional (Etapa 2)
         run: python tests/organization.py
+      - name: Design System (etapa transversal)
+        run: python tests/design_system.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants
         run: python tests/tenant_isolation.py
       - name: FIFO de vacaciones
         run: python tests/vacation_fifo.py
+
+  ui-kit-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias del núcleo y Playwright controlado
+        run: |
+          pip install -r requirements.txt
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+      - name: Pruebas de navegador del UI Kit (Chromium)
+        run: python tests/ui_kit_browser.py

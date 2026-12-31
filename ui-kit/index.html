@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Design System — ERP (interno)</title>
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=2">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=14">
+<link rel="stylesheet" href="/erp/ui-kit/lab.css?v=4">
+</head>
+<body>
+<div id="mainView">
+  <header class="topbar" data-erp-topbar data-title="Design System"></header>
+  <main class="wrap lab-shell">
+    <header class="lab-intro">
+      <div class="lab-brand-mark" aria-hidden="true">UI</div>
+      <div><h1>UI/UX Laboratory</h1><p>Componentes, tokens y patrones reales del ERP. Configura, prueba y compara antes de llevarlos a un módulo.</p></div>
+      <span class="badge info">Solo administradores</span>
+    </header>
+    <div class="lab-mobile-bar">
+      <button type="button" class="btn-ghost btn-sm" id="labNavToggle" aria-expanded="false" aria-controls="labSidebar">☰ Componentes</button>
+      <output id="labMobileTitle">Componente</output>
+    </div>
+    <div class="lab-layout">
+      <aside class="lab-sidebar" id="labSidebar" aria-label="Catálogo de componentes">
+        <div class="lab-side-head"><strong>Componentes</strong><button type="button" class="icon-btn" id="labNavClose" aria-label="Cerrar navegación">×</button></div>
+        <label class="lab-search">Buscar componentes<input id="labSearch" type="search" placeholder="botón, tabla, modal…" autocomplete="off" aria-label="Buscar componentes"></label>
+        <div class="lab-side-actions"><button type="button" class="chip active" data-special="all">Todos <span id="labCount"></span></button><button type="button" class="chip" data-special="favorites">★ Favoritos <span id="labFavCount"></span></button></div>
+        <nav id="labNav" aria-label="Categorías"></nav>
+        <section class="lab-recents"><h2>Recientes</h2><div id="labRecents"><p class="hint">Aún no abres componentes.</p></div></section>
+        <p class="lab-side-note">Cada demo se ejecuta en un frame aislado, con las mismas hojas y APIs que los módulos. Datos ficticios; sin escrituras.</p>
+      </aside>
+
+      <section class="lab-workspace" aria-labelledby="labTitle">
+        <header class="lab-component-head">
+          <div><div class="lab-eyebrow" id="labCategory">Categoría</div><div class="lab-title-row"><h2 id="labTitle">Cargando…</h2><button type="button" class="icon-btn" id="labFavorite" aria-label="Agregar a favoritos" aria-pressed="false">☆</button></div><p id="labDescription" class="hint"></p><div class="lab-badges"><span class="badge" id="labStatus"></span><span class="badge badge-neutral" id="labDecision"></span></div></div>
+        </header>
+
+        <div class="lab-toolbar" role="toolbar" aria-label="Controles del laboratorio">
+          <label>Viewport<select id="labViewport" aria-label="Ancho de vista previa"><option value="">100%</option><option>320</option><option>360</option><option>390</option><option>430</option><option>768</option><option>1024</option><option>1280</option><option>1440</option></select></label>
+          <label>Densidad<select id="labDensity"><option value="comfortable">Cómoda</option><option value="compact">Compacta</option></select></label>
+          <button type="button" class="btn-mini" id="labCompare" aria-pressed="false">Comparar</button>
+          <button type="button" class="btn-mini" id="labCode" aria-pressed="false" aria-controls="labCodePanel">&lt;/&gt; Código</button>
+          <button type="button" class="btn-mini" id="labReset">↺ Restablecer</button>
+          <button type="button" class="btn-mini" id="labExpand" aria-pressed="false">⛶ Ampliar</button>
+          <button type="button" class="btn-mini" id="labConfigToggle" aria-pressed="true" aria-controls="labConfig">⚙ Configuración</button>
+        </div>
+
+        <div class="lab-main-grid">
+          <div class="lab-preview-column">
+            <section class="lab-preview-wrap" id="labPreviewWrap" aria-label="Vista previa interactiva">
+              <div class="lab-preview-meta"><span><i class="status-dot inline ok"></i>Implementación real</span><output id="labViewportOut">100%</output><button type="button" class="btn-mini lab-expand-close hidden" id="labExpandClose">Cerrar ampliada</button></div>
+              <div class="lab-frame-scroller" id="labFrameScroller"><iframe id="labFrame" src="/erp/ui-kit/frame.html" title="Vista previa interactiva del componente"></iframe></div>
+              <p class="lab-preview-help">Pulsa, escribe, arrastra y usa teclado dentro de la vista previa. Los overlays se abren dentro del frame.</p>
+            </section>
+            <section class="lab-code-panel hidden" id="labCodePanel" aria-label="Código de uso">
+              <div class="lab-code-head"><div><h3>Código de uso</h3><p class="hint">Generado desde la configuración actual y la API real.</p></div><button type="button" class="btn-mini" id="labCopyCode">Copiar código</button></div>
+              <pre><code id="labCodeText"></code></pre>
+            </section>
+            <section class="lab-docs" aria-label="Documentación del componente">
+              <div class="lab-doc-grid">
+                <article><h3>API</h3><p id="labApi" class="lab-api"></p><h4>Props / opciones</h4><dl id="labProps"></dl></article>
+                <article><h3>Comportamiento</h3><h4>Variantes</h4><p id="labVariants"></p><h4>Estados</h4><p id="labStates"></p><h4>Responsive</h4><p id="labResponsive"></p></article>
+                <article><h3>Calidad</h3><h4>Accesibilidad</h4><p id="labA11y"></p><h4>Limitaciones</h4><p id="labLimitations"></p></article>
+              </div>
+            </section>
+          </div>
+          <aside class="lab-config" id="labConfig" aria-label="Configuración del componente">
+            <div class="lab-config-head"><h3>Playground</h3><button type="button" class="icon-btn" id="labConfigClose" aria-label="Ocultar configuración">×</button></div>
+            <p class="hint">Los cambios modifican la demostración real, no una imagen.</p>
+            <div id="labConfigFields"></div>
+            <div class="lab-config-empty hidden" id="labNoConfig"><p>Este componente no requiere propiedades externas. Todos sus controles están en la vista previa.</p></div>
+            <button type="button" class="btn-ghost btn-big" id="labConfigReset">Reiniciar estados de la demo</button>
+          </aside>
+        </div>
+      </section>
+    </div>
+    <footer class="lab-footer">Design System del núcleo · Arquitectura y matriz de cobertura en <code>docs/DESIGN_SYSTEM.md</code> · Sin módulo comercial ni acceso desde Home.</footer>
+  </main>
+</div>
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=7"></script>
+<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit-ds.js?v=2"></script>
+<script src="/erp/ui-kit/registry.js?v=1"></script>
+<script src="/erp/ui-kit/demos.js?v=1"></script>
+<script src="/erp/ui-kit/patterns.js?v=2"></script>
+<script src="/erp/ui-kit/lab.js?v=2"></script>
+</body>
+</html>

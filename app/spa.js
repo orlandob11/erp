@@ -15,7 +15,7 @@
   var evicted = new Set();
   var currentUrl = location.pathname + location.search;
   var loading = false;
-  var SHARED_CSS = ["/erp/app/kit.css", "/erp/app/tabbar.css", "/erp/app/topbar.css"];
+  var SHARED_CSS = ["/erp/app/design-tokens.css", "/erp/app/kit.css", "/erp/app/tabbar.css", "/erp/app/topbar.css"];
 
   function isShared(href) {
     return SHARED_CSS.some(function (p) { return href.indexOf(p) === 0; });
@@ -213,7 +213,7 @@
       /* Scripts compartidos del core: clasicos, solo si aun no estan en el documento.
          Script propio de la pagina (modulo o app): como MODULO ES aislado, para que sus
          let/const no colisionen con los del documento anfitrion ni entre paginas. */
-      var sharedRe = /\/erp\/app\/(kit|topbar|tabbar|homemenu|spa)\.js/;
+      var sharedRe = /\/erp\/app\/(kit|kit-ds|topbar|tabbar|homemenu|spa)\.js/;
       Array.prototype.forEach.call(box.querySelectorAll("script[src]"), function (old) {
         var src = old.getAttribute("src") || "";
         old.setAttribute("data-spa-script", src);
@@ -234,6 +234,7 @@
         } else {
           var ms = document.createElement("script");
           ms.type = "module";
+          ms.async = false;
           ms.src = src;
           ms.setAttribute("data-spa-script", src);
           ms.onload = function () {
