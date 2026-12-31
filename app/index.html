@@ -150,6 +150,40 @@ body{margin:0}
         <p class="hint">Descubiertos en <code>modules/</code>. Activa o desactiva un módulo (estilo WordPress): al desactivarlo desaparece del Home y su página/API dejan de responder; su carpeta y sus datos quedan intactos.</p>
         <div id="moduleList"></div>
       </div>
+      <div class="card" id="orgCard">
+        <h3>Organización</h3>
+        <p class="hint">Sucursales, almacenes y ubicaciones de tu empresa. Los administradores ven todo; cada miembro solo ve las sucursales y almacenes que tiene asignados. Desactivar no borra los datos históricos.</p>
+        <div id="orgBranches"><p class="hint">Cargando…</p></div>
+        <form id="orgBranchForm" class="org-admin-only">
+          <h4>Nueva sucursal</h4>
+          <label>Nombre<input id="obName" required maxlength="80" placeholder="Ej.: Sucursal Este"></label>
+          <label>Código<input id="obCode" required maxlength="30" placeholder="Ej.: ESTE"></label>
+          <button class="btn-primary btn-sm" type="submit">Crear sucursal</button>
+        </form>
+        <h4>Almacenes</h4>
+        <div id="orgWarehouses"></div>
+        <form id="orgWarehouseForm" class="org-admin-only">
+          <label>Sucursal<select id="owBranch"></select></label>
+          <label>Nombre<input id="owName" required maxlength="80" placeholder="Ej.: Almacén norte"></label>
+          <label>Código<input id="owCode" required maxlength="30" placeholder="Ej.: AN"></label>
+          <button class="btn-primary btn-sm" type="submit">Crear almacén</button>
+        </form>
+        <h4>Ubicaciones</h4>
+        <label>Almacén<select id="olWarehouse"></select></label>
+        <div id="orgLocations"></div>
+        <form id="orgLocationForm" class="org-admin-only">
+          <h4>Nueva ubicación</h4>
+          <label>Nombre<input id="olName" required maxlength="80" placeholder="Ej.: Pasillo 1, Estante A"></label>
+          <label>Código<input id="olCode" required maxlength="30" placeholder="Ej.: P1-A"></label>
+          <button class="btn-primary btn-sm" type="submit">Crear ubicación</button>
+        </form>
+        <div id="orgUsersWrap" class="org-admin-only">
+          <h4>Permisos por usuario</h4>
+          <p class="hint">Un miembro necesita acceso a la sucursal y, además, a cada almacén que opera. Quitar una sucursal quita también sus almacenes. Los administradores siempre ven todo.</p>
+          <div id="orgUsers"></div>
+        </div>
+        <p class="form-err hidden" id="orgErr"></p>
+      </div>
       <div class="card">
         <h3>Cambiar mi clave</h3>
         <form id="changePassForm">
@@ -231,7 +265,7 @@ body{margin:0}
 <div id="toast" class="toast hidden"></div>
 <script src="/erp/app/homemenu.js?v=1"></script>
 <script src="/erp/app/kit.js?v=16"></script>
-<script src="/erp/app/script.js?v=45"></script>
+<script src="/erp/app/script.js?v=46"></script>
 <script src="/erp/app/spa.js?v=15"></script>
 </body>
 </html>
