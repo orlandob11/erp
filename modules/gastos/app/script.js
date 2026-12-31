@@ -9,6 +9,7 @@ const selected = new Set();
 /* Borrados dentro de su ventana de Deshacer: los refrescos los ocultan. */
 const pendingExpenses = new Set(), pendingReports = new Set(), pendingPayments = new Set();
 let expensesCache = [];
+let vendorContactMap = {};
 let editingExpense = null, expensePhotos = []; // {kind:'existing',filename,url,is_pdf} | {kind:'new',data,is_pdf}
 let currentExpReport = null, editingExpReport = null;
 let f606Detail = null, editingInvoice = null, f606Options = null;
@@ -103,7 +104,11 @@ async function loadGastos() {
   renderExpenses(expensesCache);
   $("#expenseEmpty").classList.toggle("hidden", expensesCache.length > 0);
   if (!expensesCache.length) $("#expenseEmpty").innerHTML = gSearch ? "<p>Sin resultados para esa búsqueda.</p>" : "<p>Aún no tienes gastos aquí.</p><p>Toca <strong>＋</strong> para apuntar el primero.</p>";
-  if (v) $("#vendorList").innerHTML = v.vendors.map((x) => '<option value="' + esc(x) + '">').join("");
+  if (v) {
+    $("#vendorList").innerHTML = v.vendors.map((x) => '<option value="' + esc(x) + '">').join("");
+    vendorContactMap = {};
+    (v.contacts || []).forEach((c) => { vendorContactMap[c.name.toLowerCase()] = c.id; });
+  }
 }
 /* Markup y helpers de cards: identicos a la app original de Gastos. */
 let reportsCache = [];
@@ -398,9 +403,12 @@ $("#btnDuplicateExpense").addEventListener("click", () => {
 $("#expenseForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   showErr("exErr", null);
+  const vtxt = $("#exVendor").value.trim();
+  const vcid = vendorContactMap[vtxt.toLowerCase()]
+    || (editingExpense && vtxt === editingExpense.vendor ? (editingExpense.contact_id || "") : "");
   const payload = {
     date: $("#exDate").value, amount: parseFloat($("#exAmount").value),
-    description: $("#exDesc").value.trim(), vendor: $("#exVendor").value.trim(),
+    description: $("#exDesc").value.trim(), vendor: vtxt, contact_id: vcid,
     notes: $("#exNotes").value.trim(),
     photos: expensePhotos.map((p) => p.kind === "existing" ? {filename: p.filename} : {data: p.data}),
   };
