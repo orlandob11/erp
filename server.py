@@ -569,6 +569,13 @@ def _org_location_row(conn, location_id):
 
 
 def _org_can_branch(conn, user, branch_id):
+    """Acceso OPERATIVO a una sucursal: debe existir, estar activa y
+    (bypass admin/super o membresia activa + asignacion). Un recurso
+    inactivo no es usable operativamente ni por administradores (estos
+    pueden verlo/gestionarlo por las rutas administrativas)."""
+    row = _org_branch_row(conn, branch_id)
+    if row is None or not row["active"]:
+        return False
     if _org_is_bypass(user):
         return True
     if not _org_membership_ok(user.get("company_id"), user.get("id")):
@@ -579,7 +586,10 @@ def _org_can_branch(conn, user, branch_id):
 
 def _org_can_warehouse(conn, user, warehouse_id):
     wh = _org_warehouse_row(conn, warehouse_id)
-    if wh is None:
+    if wh is None or not wh["active"]:
+        return False
+    brow = _org_branch_row(conn, wh["branch_id"])
+    if brow is None or not brow["active"]:
         return False
     if _org_is_bypass(user):
         return True
@@ -594,9 +604,21 @@ def _org_can_warehouse(conn, user, warehouse_id):
 
 def _org_can_location(conn, user, location_id):
     loc = _org_location_row(conn, location_id)
-    if loc is None:
+    if loc is None or not loc["active"]:
         return False
     return _org_can_warehouse(conn, user, loc["warehouse_id"])
+
+
+def _org_bool(data, key, current=None):
+    """Booleano estricto para campos de organizacion: solo se acepta un
+    booleano JSON real (true/false). Texto "false", numeros 0/1 u otros
+    tipos -> (False, None) para responder 400, nunca int(bool(x))."""
+    if key not in data:
+        return True, current
+    v = data[key]
+    if type(v) is bool:
+        return True, int(v)
+    return False, None
 
 
 def _org_prune_access(conn, company_id):
@@ -1889,6 +1911,10 @@ class Handler(BaseHTTPRequestHandler):
                     return True
                 name = clean_str(data.get("name"), 80)
                 code = clean_str(data.get("code"), 30)
+                _okb, _is_def = _org_bool(data, "is_default", 0)
+                if not _okb:
+                    self.json({"error": "is_default debe ser booleano (true/false)"}, 400)
+                    return True
                 if not name or not code:
                     self.json({"error": "nombre y codigo son requeridos"}, 400)
                     return True
@@ -1896,12 +1922,11 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     ts = now_iso()
                     bid = new_id("br_")
-                    if data.get("is_default"):
+                    if _is_def:
                         conn.execute("UPDATE branches SET is_default=0 WHERE is_default=1")
                     try:
                         conn.execute("INSERT INTO branches (id,name,code,active,is_default,created_at,updated_at) "
-                                     "VALUES (?,?,?,?,?,?,?)", (bid, name, code, 1,
-                                                               1 if data.get("is_default") else 0, ts, ts))
+                                     "VALUES (?,?,?,?,?,?,?)", (bid, name, code, 1, _is_def, ts, ts))
                     except sqlite3.IntegrityError:
                         conn.rollback()
                         self.json({"error": "ya existe una sucursal con ese codigo"}, 409)
@@ -1936,8 +1961,11 @@ class Handler(BaseHTTPRequestHandler):
                     if not clean_str(data.get("name", row["name"]), 80) or not clean_str(data.get("code", row["code"]), 30):
                         self.json({"error": "nombre y codigo no pueden estar vacios"}, 400)
                         return True
-                    active = int(bool(data["active"])) if "active" in data else row["active"]
-                    is_def = int(bool(data["is_default"])) if "is_default" in data else row["is_default"]
+                    _oka, active = _org_bool(data, "active", row["active"])
+                    _okd, is_def = _org_bool(data, "is_default", row["is_default"])
+                    if not _oka or not _okd:
+                        self.json({"error": "active/is_default deben ser booleanos (true/false)"}, 400)
+                        return True
                     if is_def:
                         conn.execute("UPDATE branches SET is_default=0 WHERE is_default=1 AND id<>?", (bid,))
                     try:
@@ -2021,6 +2049,10 @@ class Handler(BaseHTTPRequestHandler):
                 branch_id = clean_str(data.get("branch_id"), 64)
                 name = clean_str(data.get("name"), 80)
                 code = clean_str(data.get("code"), 30)
+                _okb, _is_def = _org_bool(data, "is_default", 0)
+                if not _okb:
+                    self.json({"error": "is_default debe ser booleano (true/false)"}, 400)
+                    return True
                 if not branch_id or not name or not code:
                     self.json({"error": "sucursal, nombre y codigo son requeridos"}, 400)
                     return True
@@ -2035,12 +2067,11 @@ class Handler(BaseHTTPRequestHandler):
                         return True
                     ts = now_iso()
                     wid = new_id("wh_")
-                    if data.get("is_default"):
+                    if _is_def:
                         conn.execute("UPDATE warehouses SET is_default=0 WHERE branch_id=? AND is_default=1", (branch_id,))
                     try:
                         conn.execute("INSERT INTO warehouses (id,branch_id,name,code,active,is_default,created_at,updated_at) "
-                                     "VALUES (?,?,?,?,?,?,?,?)", (wid, branch_id, name, code, 1,
-                                                                1 if data.get("is_default") else 0, ts, ts))
+                                     "VALUES (?,?,?,?,?,?,?,?)", (wid, branch_id, name, code, 1, _is_def, ts, ts))
                     except sqlite3.IntegrityError:
                         conn.rollback()
                         self.json({"error": "ya existe un almacen con ese codigo en la sucursal"}, 409)
@@ -2080,8 +2111,16 @@ class Handler(BaseHTTPRequestHandler):
                     return True
                 conn = self.db()
                 try:
-                    if not _org_warehouse_row(conn, wid):
+                    _whrow = _org_warehouse_row(conn, wid)
+                    if not _whrow:
                         self.json({"error": "almacen no encontrado"}, 404)
+                        return True
+                    if not _whrow["active"]:
+                        self.json({"error": "el almacen esta inactivo: no acepta ubicaciones nuevas"}, 400)
+                        return True
+                    _brow3 = _org_branch_row(conn, _whrow["branch_id"])
+                    if _brow3 is None or not _brow3["active"]:
+                        self.json({"error": "la sucursal del almacen esta inactiva"}, 400)
                         return True
                     ts = now_iso()
                     lid = new_id("wl_")
@@ -2130,8 +2169,16 @@ class Handler(BaseHTTPRequestHandler):
                         if not brow["active"]:
                             self.json({"error": "la sucursal destino esta inactiva"}, 400)
                             return True
-                    active = int(bool(data["active"])) if "active" in data else row["active"]
-                    is_def = int(bool(data["is_default"])) if "is_default" in data else row["is_default"]
+                    _oka, active = _org_bool(data, "active", row["active"])
+                    _okd, is_def = _org_bool(data, "is_default", row["is_default"])
+                    if not _oka or not _okd:
+                        self.json({"error": "active/is_default deben ser booleanos (true/false)"}, 400)
+                        return True
+                    if active and not row["active"]:
+                        _brow2 = _org_branch_row(conn, branch_id)
+                        if _brow2 is None or not _brow2["active"]:
+                            self.json({"error": "no se puede reactivar el almacen: su sucursal esta inactiva"}, 400)
+                            return True
                     if is_def:
                         conn.execute("UPDATE warehouses SET is_default=0 WHERE branch_id=? AND is_default=1 AND id<>?",
                                      (branch_id, wid))
@@ -2196,7 +2243,16 @@ class Handler(BaseHTTPRequestHandler):
                     if not clean_str(data.get("name", row["name"]), 80) or not clean_str(data.get("code", row["code"]), 30):
                         self.json({"error": "nombre y codigo no pueden estar vacios"}, 400)
                         return True
-                    active = int(bool(data["active"])) if "active" in data else row["active"]
+                    _oka, active = _org_bool(data, "active", row["active"])
+                    if not _oka:
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    if active and not row["active"]:
+                        _wh2 = _org_warehouse_row(conn, row["warehouse_id"])
+                        _br2 = _org_branch_row(conn, _wh2["branch_id"]) if _wh2 else None
+                        if not _wh2 or not _wh2["active"] or _br2 is None or not _br2["active"]:
+                            self.json({"error": "no se puede reactivar la ubicacion: su almacen o sucursal esta inactivo"}, 400)
+                            return True
                     try:
                         conn.execute("UPDATE warehouse_locations SET name=?, code=?, active=?, updated_at=? WHERE id=?",
                                      (name, code, active, now_iso(), lid))

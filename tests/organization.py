@@ -257,6 +257,64 @@ def main():
         req(admin, "POST", "/api/org/users/%s/branch-access" % member_id, {"branch_id": br_este})
         req(admin, "POST", "/api/org/users/%s/warehouse-access" % member_id, {"warehouse_id": wh_este})
 
+        # ---------- estados inactivos: helpers operativos rechazan ----------
+        s, j = req(admin, "POST", "/api/org/warehouses/%s/locations" % wh_este, {"name": "Pasillo 9", "code": "P9"})
+        loc9 = (j.get("location") or {}).get("id")
+        check("inactivos: fixture ubicacion P9 creada", s == 201 and loc9, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/warehouses/%s" % wh_este, {"active": False})
+        check("inactivos: desactivar almacen Este", s == 200, (s, j))
+        s, j = req(member, "GET", "/api/org/warehouses/%s/locations" % wh_este)
+        check("inactivos: member pierde acceso operativo a almacen desactivado (403)", s == 403, (s, j))
+        s, j = req(admin, "GET", "/api/org/warehouses/%s/locations" % wh_este)
+        check("inactivos: helper operativo tambien rechaza al admin (403)", s == 403, (s, j))
+        s, j = req(admin, "POST", "/api/org/warehouses/%s/locations" % wh_este, {"name": "X", "code": "PX"})
+        check("inactivos: no se crean ubicaciones en almacen inactivo (400)", s == 400, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/locations/%s" % loc9, {"active": False})
+        check("inactivos: desactivar ubicacion ok", s == 200, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/locations/%s" % loc9, {"active": True})
+        check("inactivos: no reactivar ubicacion con almacen inactivo (400)", s == 400, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/warehouses/%s" % wh_este, {"active": True})
+        check("inactivos: reactivar almacen (sucursal activa) ok", s == 200, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/locations/%s" % loc9, {"active": True})
+        check("inactivos: reactivar ubicacion con cadena activa ok", s == 200, (s, j))
+        # Cadena: sucursal inactiva bloquea almacen y ubicaciones aguas abajo.
+        s, j = req(admin, "PATCH", "/api/org/branches/%s" % br_este, {"active": False})
+        check("inactivos: desactivar sucursal Este", s == 200, (s, j))
+        s, j = req(member, "GET", "/api/org/warehouses/%s/locations" % wh_este)
+        check("inactivos: sucursal inactiva corta acceso del member (403)", s == 403, (s, j))
+        s, j = req(admin, "POST", "/api/org/warehouses/%s/locations" % wh_este, {"name": "Y", "code": "PY"})
+        check("inactivos: no crear ubicacion con sucursal inactiva (400)", s == 400, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/warehouses/%s" % wh_este, {"active": False})
+        check("inactivos: desactivar almacen con sucursal inactiva ok (gestion)", s == 200, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/warehouses/%s" % wh_este, {"active": True})
+        check("inactivos: no reactivar almacen con sucursal inactiva (400)", s == 400, (s, j))
+        req(admin, "PATCH", "/api/org/branches/%s" % br_este, {"active": True})
+        s, j = req(admin, "PATCH", "/api/org/warehouses/%s" % wh_este, {"active": True})
+        check("inactivos: reactivar almacen tras reactivar sucursal ok", s == 200, (s, j))
+        s, j = req(member, "GET", "/api/org/warehouses/%s/locations" % wh_este)
+        check("inactivos: control member vuelve a 200 con cadena activa", s == 200, (s, j))
+        # Las rutas administrativas siguen viendo/gestionando inactivos.
+        s, j = req(admin, "GET", "/api/org/warehouses")
+        check("inactivos: admin sigue viendo el almacen en el listado",
+              s == 200 and any(w["id"] == wh_este for w in (j.get("warehouses") or [])), (s, [w.get("id") for w in (j.get("warehouses") or [])]))
+
+        # ---------- booleanos estrictos (solo true/false JSON) ----------
+        s, j = req(admin, "PATCH", "/api/org/branches/%s" % br_este, {"active": "false"})
+        check("bool: active como texto 'false' -> 400 (no se desactiva)", s == 400, (s, j))
+        s, j = req(admin, "GET", "/api/org/branches")
+        check("bool: la sucursal sigue activa tras el intento invalido",
+              any(b["id"] == br_este and b["active"] for b in (j.get("branches") or [])), j)
+        s, j = req(admin, "PATCH", "/api/org/branches/%s" % br_este, {"is_default": "true"})
+        check("bool: is_default como texto -> 400", s == 400, (s, j))
+        s, j = req(admin, "POST", "/api/org/branches", {"name": "Bool", "code": "BOOLX", "is_default": "true"})
+        check("bool: crear sucursal con is_default texto -> 400", s == 400, (s, j))
+        s, j = req(admin, "POST", "/api/org/warehouses", {"branch_id": br_este, "name": "BoolWh", "code": "BW", "is_default": 1})
+        check("bool: crear almacen con is_default entero -> 400", s == 400, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/warehouses/%s" % wh_este, {"active": 0})
+        check("bool: warehouse active entero -> 400", s == 400, (s, j))
+        s, j = req(admin, "PATCH", "/api/org/locations/%s" % loc9, {"active": "false"})
+        check("bool: location active como texto -> 400", s == 400, (s, j))
+
         # ---------- membresia revocada: residual denegado + poda ----------
         tenant_path = os.path.join(work, "tenants", co1 + ".db")
         central_path = os.path.join(work, "erp.db")
@@ -405,6 +463,32 @@ def main():
               tversions(conn).get("core") == 3
               and conn.execute("SELECT COUNT(*) FROM branches WHERE code='CM'").fetchone()[0] == 1)
         conn.close()
+
+        # Helpers operativos a nivel unidad: inactivos y cadena, incluso bypass.
+        _conn = sqlite3.connect(srv.tenant_path("co_fresh")); _conn.row_factory = sqlite3.Row
+        _admin_u = {"id": "u-admin", "role": "admin", "company_id": "co_fresh", "is_super": True}
+        check("helper: can_branch activo (bypass) True", srv._org_can_branch(_conn, _admin_u, "br_default") is True)
+        _conn.execute("UPDATE branches SET active=0 WHERE id='br_default'"); _conn.commit()
+        check("helper: sucursal inactiva -> can_branch False aun bypass",
+              srv._org_can_branch(_conn, _admin_u, "br_default") is False)
+        check("helper: sucursal inactiva corta can_warehouse (cadena)",
+              srv._org_can_warehouse(_conn, _admin_u, "wh_default") is False)
+        _conn.execute("UPDATE branches SET active=1 WHERE id='br_default'")
+        _conn.execute("UPDATE warehouses SET active=0 WHERE id='wh_default'"); _conn.commit()
+        check("helper: almacen inactivo -> can_warehouse False",
+              srv._org_can_warehouse(_conn, _admin_u, "wh_default") is False)
+        _conn.execute("INSERT INTO warehouse_locations (id,warehouse_id,name,code,active,created_at,updated_at) "
+                      "VALUES ('loc_u','wh_default','U','U1',1,'2026-01-01T00:00:00','2026-01-01T00:00:00')")
+        _conn.commit()
+        check("helper: almacen inactivo -> can_location False (cadena)",
+              srv._org_can_location(_conn, _admin_u, "loc_u") is False)
+        _conn.execute("UPDATE warehouses SET active=1 WHERE id='wh_default'"); _conn.commit()
+        check("helper: cadena activa -> can_location True",
+              srv._org_can_location(_conn, _admin_u, "loc_u") is True)
+        _conn.execute("UPDATE warehouse_locations SET active=0 WHERE id='loc_u'"); _conn.commit()
+        check("helper: ubicacion inactiva -> can_location False",
+              srv._org_can_location(_conn, _admin_u, "loc_u") is False)
+        _conn.close()
 
         print("FALLOS:", fails if fails else "ninguno")
         return 1 if fails else 0
