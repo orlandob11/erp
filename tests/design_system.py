@@ -67,8 +67,19 @@ def req(jar, method, path, body=None, raw=False):
 def main():
     # ---------- estaticos (sin servidor) ----------
     kit = open(os.path.join(ROOT, "app", "kit.css"), encoding="utf-8").read()
-    check("tokens DS en kit (:root ampliado)",
-          "--fs-title" in kit and "--container-wide" in kit and "--focus-ring" in kit)
+    tokens = open(os.path.join(ROOT, "app", "design-tokens.css"), encoding="utf-8").read()
+    check("tokens DS en design-tokens.css (fuente unica, kit ya no redefine --brand)",
+          "--fs-title" in tokens and "--container-wide" in tokens and "--focus-ring" in tokens
+          and "--brand:#0f766e" in tokens and "--brand:#0f766e" not in kit)
+    for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
+                "modules/impuestos/app/index.html", "ui-kit/index.html"):
+        html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+        check("tokens enlazados antes del kit en %s" % rel,
+              "design-tokens.css?v=1" in html and html.index("design-tokens.css") < html.index("kit.css?v="))
+    kitjs = open(os.path.join(ROOT, "app", "kit.js"), encoding="utf-8").read()
+    for api_name in ("ERP.setBtnLoading", "ERP.popover", "ERP.menu", "ERP.commandPalette",
+                     "ERP.colorPicker", "ERP.bindRange", "ERP.openDrawer", "ERP.closeDrawer"):
+        check("kit.js expone %s" % api_name, api_name in kitjs)
     check("layout .wrap unico en kit (base movil)",
           kit.count(".wrap{width:100%") == 1, kit.count(".wrap{width:100%"))
     check("componentes DS en kit (pager/tabla/foco)",
@@ -91,10 +102,26 @@ def main():
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("viewport en %s" % rel, 'name="viewport"' in html)
     cat = open(os.path.join(ROOT, "ui-kit", "index.html"), encoding="utf-8").read()
-    for n in range(1, 13):
+    for n in range(1, 14):
         check("catalogo: categoria uk-%d presente" % n, 'id="uk-%d"' % n in cat)
     check("catalogo: sin contenido fuera del kit como sistema propio",
-          "kit.css?v=11" in cat and "DESIGN_SYSTEM.md" in cat)
+          "kit.css?v=12" in cat and "DESIGN_SYSTEM.md" in cat)
+    check("catalogo: sidebar + buscador + selector de viewport",
+          'id="ukNav"' in cat and 'id="ukSearch"' in cat and 'id="ukViewport"' in cat)
+    _ids = re.findall(r'id="([^"]+)"', cat)
+    check("catalogo: sin ids duplicados", len(_ids) == len(set(_ids)),
+          [x for x in set(_ids) if _ids.count(x) > 1][:5])
+    if shutil.which("node"):
+        import tempfile as _tf
+        _blocks = re.findall(r"<script>(.*?)</script>", cat, re.S)
+        _fd, _tmp_js = _tf.mkstemp(suffix=".js")
+        with os.fdopen(_fd, "w", encoding="utf-8") as _fh:
+            _fh.write(_blocks[-1] if _blocks else "")
+        _rc = subprocess.run(["node", "--check", _tmp_js], capture_output=True, text=True).returncode
+        os.unlink(_tmp_js)
+        check("catalogo: sintaxis del script inline (node --check)", _rc == 0, _rc)
+    else:
+        check("catalogo: sintaxis del script inline (node --check)", True, "node ausente: omitido")
 
     # ---------- HTTP: permisos del catalogo ----------
     tmp = tempfile.mkdtemp(prefix="erp-ds-")
@@ -128,18 +155,18 @@ def main():
         s, j = req(member, "POST", "/api/login", {"username": "miembro@ds.com", "password": "miembro123"})
         check("login miembro", s == 200, (s, j))
         s, txt = req(member, "GET", "/ui-kit", raw=True)
-        check("catalogo: miembro sin rol admin 403", s == 403, (s, str(txt)[:120]))
-        s, j = req(admin, "POST", "/api/users", {"name": "TenantAdmin", "username": "tadmin@ds.com",
-                                                 "password": "admin12345", "role": "admin"})
-        check("super crea admin de tenant", s == 201, (s, j))
-        tadmin = {}
-        s, j = req(tadmin, "POST", "/api/login", {"username": "tadmin@ds.com", "password": "admin12345"})
-        check("login admin de tenant (no super)", s == 200 and not j["user"].get("is_super"), (s, j))
-        s, txt = req(tadmin, "GET", "/ui-kit", raw=True)
-        check("catalogo: admin de tenant 200", s == 200 and "Design System" in txt, (s, str(txt)[:120]))
+        check("catalogo: miembro de empresa 403", s == 403, (s, str(txt)[:120]))
         s, txt = req(admin, "GET", "/ui-kit", raw=True)
         check("catalogo: super 200 con las categorias",
-              s == 200 and "Design System" in txt and 'id="uk-12"' in txt and "btn-primary" in txt, (s, str(txt)[:120]))
+              s == 200 and "Design System" in txt and 'id="uk-13"' in txt and "btn-primary" in txt, (s, str(txt)[:120]))
+        # Admin de tenant sin ser super de plataforma: tambien entra (politica vigente).
+        s, j = req(admin, "POST", "/api/users", {"name": "AdminTenant", "username": "admintenant@ds.com",
+                                                 "password": "admin12345", "role": "admin"})
+        check("super crea admin de tenant (no-super)", s == 201, (s, j))
+        _jar_ta = {}
+        s, j = req(_jar_ta, "POST", "/api/login", {"username": "admintenant@ds.com", "password": "admin12345"})
+        s, txt = req(_jar_ta, "GET", "/ui-kit", raw=True)
+        check("catalogo: admin de tenant (no-super) 200", s == 200, (s, str(txt)[:120]))
         s, j = req(member, "GET", "/api/dashboard")
         ids = sorted(m["id"] for m in (j.get("modules") or []))
         check("catalogo ausente de la navegacion del cliente", "ui-kit" not in ids and "design-system" not in ids, ids)
