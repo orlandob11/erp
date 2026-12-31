@@ -3179,7 +3179,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE contact_persons SET is_primary=0 WHERE contact_id=? AND is_primary=1", (cid,))
                 try:
                     conn.execute("INSERT INTO contact_persons (id,contact_id,name,job_title,phone,email,notes,active,is_primary,created_at,updated_at) "
-                                 "VALUES (?,?,?,?,?,?,?,?,1,?,?)",
+                                 "VALUES (?,?,?,?,?,?,?,1,?,?,?)",
                                  (pid, cid, name, clean_str(data.get("job_title"), 80), clean_str(data.get("phone"), 40),
                                   clean_str(data.get("email"), 120), clean_str(data.get("notes"), 300),
                                   1 if _primary else 0, ts, ts))

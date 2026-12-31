@@ -265,13 +265,22 @@ def main():
         # ---------- persona principal unica ----------
         s, j = req(member, "POST", "/api/contacts", {"name": "Con Personas", "roles": ["cliente"]})
         ctp = (j.get("contact") or {}).get("id")
+        s, j = req(member, "POST", "/api/contacts/%s/persons" % ctp, {"name": "Sin Marcar"})
+        _ps = (j.get("contact") or {}).get("persons") or []
+        check("primary: sin is_primary queda false (y activa)",
+              s == 201 and _ps and _ps[-1]["is_primary"] is False and _ps[-1]["active"] is True, (s, _ps))
+        s, j = req(member, "POST", "/api/contacts/%s/persons" % ctp, {"name": "Normal Dos"})
+        _ps = (j.get("contact") or {}).get("persons") or []
+        check("primary: dos personas normales, ninguna principal",
+              s == 201 and len(_ps) == 2 and all(p["is_primary"] is False for p in _ps), (s, _ps))
         s, j = req(member, "POST", "/api/contacts/%s/persons" % ctp, {"name": "Primera", "is_primary": True})
         p1 = ((j.get("contact") or {}).get("persons") or [{}])[-1].get("id")
         check("primary: primera persona principal creada", s == 201 and p1, (s, j))
         s, j = req(member, "POST", "/api/contacts/%s/persons" % ctp, {"name": "Segunda", "is_primary": True})
         _ps = (j.get("contact") or {}).get("persons") or []
         check("primary: al crear otra principal, la anterior se desmarca",
-              s == 201 and [p["is_primary"] for p in _ps].count(True) == 1 and _ps[-1]["is_primary"] is True, (s, _ps))
+              s == 201 and [p["is_primary"] for p in _ps].count(True) == 1
+              and next((p["is_primary"] for p in _ps if p["name"] == "Segunda"), None) is True, (s, _ps))
         p2 = _ps[-1]["id"] if _ps else None
         s, j = req(member, "PATCH", "/api/contacts/%s/persons/%s" % (ctp, p1), {"is_primary": True})
         _ps = (j.get("contact") or {}).get("persons") or []
@@ -280,7 +289,8 @@ def main():
         s, j = req(member, "PATCH", "/api/contacts/%s/persons/%s" % (ctp, p1), {"active": False})
         _ps = (j.get("contact") or {}).get("persons") or []
         check("primary: desactivar la principal deja cero principales (sin auto-promocion)",
-              s == 200 and [p["is_primary"] for p in _ps].count(True) == 0, (s, _ps))
+              s == 200 and [p["is_primary"] for p in _ps].count(True) == 0
+              and next((p["is_primary"] for p in _ps if p["id"] == p1), None) is False, (s, _ps))
         # Concurrencia: dos POST simultaneos marcando principal -> exactamente una.
         import threading as _th
         _results = []

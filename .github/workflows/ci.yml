@@ -11,7 +11,7 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
       - name: Sintaxis Python
-        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/impuestos/module.py modules/_template/module.py
+        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/impuestos/module.py modules/_template/module.py modules/contactos/module.py
       - name: Sintaxis JavaScript
         run: |
           node --check app/script.js
@@ -19,6 +19,7 @@ jobs:
           node --check modules/nomina/app/script.js
           node --check modules/impuestos/app/script.js
           node --check modules/_template/app/script.js
+          node --check modules/contactos/app/script.js
       - name: Smoke test
         run: python tests/smoke.py
       - name: Matriz RBAC (Etapa 1 PR A)
