@@ -109,6 +109,7 @@ function enterApp(r) {
   $("#companyInput").value = company; $("#currencyInput").value = currency;
   refreshLogoPreview();
   $("#superCard").classList.toggle("hidden", !me.is_super);
+  $("#uiKitCard").classList.toggle("hidden", !(me.is_super || me.role === "admin"));
   loadUsers().catch(() => {});
   loadCompanies().catch(() => {});
   loadModulesAdmin().catch(() => {});

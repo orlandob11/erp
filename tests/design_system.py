@@ -104,6 +104,11 @@ def main():
     cat = open(os.path.join(ROOT, "ui-kit", "index.html"), encoding="utf-8").read()
     for n in range(1, 14):
         check("catalogo: categoria uk-%d presente" % n, 'id="uk-%d"' % n in cat)
+    _home_html = open(os.path.join(ROOT, "app", "index.html"), encoding="utf-8").read()
+    _home_js = open(os.path.join(ROOT, "app", "script.js"), encoding="utf-8").read()
+    check("cuenta: enlace al kit presente y solo visible para administradores",
+          'id="uiKitCard"' in _home_html and 'href="/erp/ui-kit"' in _home_html
+          and '$("#uiKitCard").classList.toggle("hidden", !(me.is_super || me.role === "admin"))' in _home_js)
     check("catalogo: sin contenido fuera del kit como sistema propio",
           "kit.css?v=12" in cat and "DESIGN_SYSTEM.md" in cat)
     check("catalogo: sidebar + buscador + selector de viewport",
