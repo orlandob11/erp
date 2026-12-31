@@ -29,6 +29,8 @@ jobs:
         run: python tests/core_contracts.py
       - name: Backups, restauracion y retencion (Etapa 1 PR D)
         run: python tests/backup_restore.py
+      - name: Fundacion organizacional (Etapa 2)
+        run: python tests/organization.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants

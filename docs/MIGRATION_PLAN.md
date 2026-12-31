@@ -53,6 +53,8 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo. **Fluj
 
 ## 5. Etapa 2 — Fundación organizacional (sucursales y almacenes)
 
+**Avance:** implementada en `foundation/organization-domain` — migración formal del Core del tenant v2→v3 (en transacción controlada por el núcleo, reintentable, con defaults idempotentes «Casa Matriz»/«Almacén principal»), tablas `branches`/`warehouses`/`warehouse_locations`/`user_branch_access`/`user_warehouse_access`, helpers centrales `require_branch_access`/`require_warehouse_access`/`require_location_access`, API del Core `/api/org/*` con listados filtrados por permisos y auditoría durable `org.*`, poda auditable de asignaciones sin membresía activa, y administración desde Cuenta → Organización. Los módulos existentes (Gastos, Nómina, Impuestos) **no** se integran retroactivamente: siguen con alcance de tenant completo; su integración por módulo es una etapa explícita posterior. Pruebas en `tests/organization.py` y en CI; pendiente de revisión/fusión a `development`.
+
 **Alcance:** tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`, `user_warehouse_access` (migración aditiva por tenant, numerada).
 
 - Siembra: una sucursal y un almacén por defecto por tenant existente; las tablas operativas actuales **no** reciben FK retroactivas en esta etapa.
