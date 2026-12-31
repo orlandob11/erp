@@ -131,7 +131,17 @@
     else if (e.data.type === "lab-frame-height") { frame.style.height = Math.max(380, Math.min(760, e.data.height + 4)) + "px"; }
     else if (e.data.type === "lab-frame-error") { $id("labDescription").textContent = "Error de demostración: " + e.data.message; }
   });
-  frame.addEventListener("load", () => { state.frameReady = true; send(); });
+  /* Handshake tolerante a orden de carga (Safari/WebKit puede cargar el
+     iframe antes de que este script registre load/message). */
+  function checkFrameReady() {
+    try {
+      if (frame.contentWindow && frame.contentWindow.__LAB_READY) { state.frameReady = true; send(); }
+    } catch (e) { /* noop */ }
+  }
+  frame.addEventListener("load", checkFrameReady);
+  setTimeout(checkFrameReady, 0);
+  setTimeout(checkFrameReady, 250);
+  window.addEventListener("load", checkFrameReady);
   window.addEventListener("hashchange", () => { const id = hashId(); if (id && id !== state.id) select(id, false); });
   window.addEventListener("erp:viewhide", () => { if (state.expanded) expanded(false); if (state.frameReady) frame.contentWindow.postMessage({type: "lab-suspend"}, location.origin); });
   select(hashId() || "button", false);

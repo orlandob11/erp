@@ -217,7 +217,34 @@ def main():
             pm = cm.new_page(); pm.goto(B + "/?view=cuenta", wait_until="networkidle"); pm.wait_for_timeout(500)
             check("Cuenta: tarjeta oculta a miembro", pm.locator("#uiKitCard").is_hidden(), "visible")
             check("miembro: /erp/ui-kit responde 403 en navegador", pm.goto(B + "/ui-kit").status == 403, pm.url)
-            cm.close(); browser.close()
+            cm.close()
+            # Motor WebKit (Safari/iOS): el iframe puede cargar antes que lab.js;
+            # comprobar el handshake de montaje y una interacción real.
+            try:
+                wb = p.webkit.launch()
+            except Exception as e:
+                wb = None
+                print("SKIP webkit (no disponible): " + str(e)[:100])
+            if wb:
+                wc = wb.new_context(viewport={"width": 390, "height": 844}, service_workers="block",
+                    user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1")
+                wc.request.post(B + "/api/login", data={"username": "admin@ui.test", "password": "admin12345"}, headers={"X-ERP-Request": "1"})
+                wp = wc.new_page(); werrs = []
+                wp.on("console", lambda m: werrs.append(m.text[:200]) if m.type == "error" else None)
+                wp.on("pageerror", lambda e: werrs.append(str(e)[:200]))
+                wp.goto(B + "/ui-kit", wait_until="networkidle"); wp.wait_for_timeout(900)
+                wf = wp.frame_locator("#labFrame")
+                check("WebKit/Safari móvil: shell, 40 componentes y frame montado",
+                      wp.locator("#labTitle").inner_text() == "Button Playground" and wp.locator(".lab-nav-item").count() == 40
+                      and wf.locator("[data-main-btn]").count() == 1, (wp.locator("#labTitle").inner_text(), wp.locator(".lab-nav-item").count()))
+                wf.locator("[data-main-btn]").click(); wp.wait_for_timeout(120)
+                check("WebKit/Safari: interacción real dentro del frame", "Acción ejecutada" in wf.locator(".demo-output").inner_text(), wf.locator(".demo-output").inner_text())
+                check("WebKit/Safari: wrap con padding móvil y sin overflow",
+                      wp.eval_on_selector(".lab-shell", "e=>getComputedStyle(e).paddingLeft") == "14px"
+                      and wp.evaluate("document.documentElement.scrollWidth - window.innerWidth") == 0, wp.eval_on_selector(".lab-shell", "e=>getComputedStyle(e).padding"))
+                check("WebKit/Safari: sin errores de consola", not werrs, werrs[:2])
+                wc.close(); wb.close()
+            browser.close()
     finally:
         proc.terminate()
         try:

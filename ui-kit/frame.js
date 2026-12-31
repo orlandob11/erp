@@ -67,6 +67,9 @@
   });
   if (window.ResizeObserver) { const ro = new ResizeObserver(height); ro.observe(root); }
   window.addEventListener("resize", height);
+  /* Bandera para que el shell pueda detectar un frame ya cargado aunque su
+     evento load/mensaje ready haya ocurrido antes de registrar el listener. */
+  window.__LAB_READY = true;
   parent.postMessage({type: "lab-frame-ready"}, location.origin);
   height();
 })();

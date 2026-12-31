@@ -95,7 +95,7 @@ Directorio `docs/ui-kit-evidence/`:
 | `antes/impuestos-606-desktop.png` | Tabla y resumen 606 reales |
 | `antes/nomina-empleados-movil.png` | Nómina móvil |
 | `antes/uikit-oscuro.png` | Catálogo anterior en modo oscuro (referencia del problema CSP/estático) |
-| `despues/*` | Mismas pantallas reales tras los cambios + laboratorio: `lab-button-desktop`, `lab-table-desktop`, `lab-modal-open`, `lab-table-dark`, `lab-button-390`, `lab-table-320`, `lab-mobile`, `cuenta-a-uikit`, `regresion-gastos-spa`, `regresion-606` |
+| `despues/*` | Mismas pantallas reales tras los cambios + laboratorio: `lab-button-desktop`, `lab-table-desktop`, `lab-modal-open`, `lab-table-dark`, `lab-button-390`, `lab-table-320`, `lab-mobile`, `lab-mobile-webkit` (Safari/WebKit), `cuenta-a-uikit`, `regresion-gastos-spa`, `regresion-606` |
 | `matriz-205-pruebas.json` | Inventario completo de 205 comprobaciones con resultado |
 | `pruebas-navegador.txt` | Salida de `tests/ui_kit_browser.py` (40/40 PASS) |
 
