@@ -57,7 +57,7 @@ La matriz completa (205 entradas con componente, acción, resultado esperado, re
 | Color Picker | HEX, RGB, HSL, alpha, muestras, historial temporal, reset, HEX inválido `aria-invalid` | PASS |
 | Sliders | slider simple, número sincronizado, marcas, doble rango sin cruce, disabled | PASS |
 | Modal | abrir, focus trap, `Tab`, Escape, retorno de foco, formulario con validación, grande, fullscreen, scroll, destructivo, `escape=false`, `outside=false` | PASS |
-| Sheets/Drawers | bottom sheet, expandir/contraer, Escape, drawer izquierdo no modal, drawer derecho modal con bloqueo, panel no modal `aria-modal=false` | PASS |
+| Sheets/Drawers | bottom sheet, arrastrar arriba amplía, arrastrar abajo cierra, expandir/contraer, Escape, drawer izquierdo no modal, drawer derecho modal con bloqueo, panel no modal `aria-modal=false` (Chromium y WebKit/Safari) | PASS |
 | Popover/Menús/Tooltip | apertura, re-anclaje del mismo ancla, flechas con `disabled`, Escape, acción interna | PASS |
 | Command palette / Record picker | filtrado, Enter, acción ejecutada, búsqueda y selección de registro | PASS |
 | Loaders | spinner, button loader real, section loader, page loader, loading overlay, transición success/error, reintento | PASS |

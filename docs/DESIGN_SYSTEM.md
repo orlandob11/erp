@@ -28,7 +28,7 @@ D. Patrones      cada módulo sobre A–C  ← Gastos, Impuestos 606, Nómina y 
 E. Catálogo      ui-kit/                 ← laboratorio solo-admin que consume A–C reales.
 ```
 
-- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=13`, `kit-ds.js` tras `kit.js?v=18`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
+- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=13`, `kit-ds.js` tras `kit.js?v=19`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
 - **Los módulos no tienen copias visuales exclusivas del catálogo**: las demos se montan en un iframe aislado del mismo origen que carga las hojas reales del kit y de Gastos/Impuestos. La tabla 606 y las tarjetas de Gastos se preservan tal cual.
 - **CSP:** todo el laboratorio usa scripts externos versionados (sin scripts inline). El servidor sirve `ui-kit/frame.html` con `X-Frame-Options: SAMEORIGIN` y `frame-ancestors 'self'` exclusivamente para permitir el selector de viewport real; `/erp/ui-kit` conserva `X-Frame-Options: DENY` y `frame-ancestors 'none'`.
 
@@ -154,7 +154,7 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 ### JavaScript
 
 **`app/kit.js` (API estable, compatible con consumidores actuales):**
-- `openSheet(id)/closeSheet(id)`, `confirmDialog({title,message,confirmText,cancelText,danger})`, `promptDialog({...})`, `undoableDelete(...)`, `toast(msg, true | {type,ms,actionLabel,onAction})`, `loadingStart()/loadingEnd()`, `api(path, opts)`.
+- `openSheet(id)/closeSheet(id)`, `confirmDialog({title,message,confirmText,cancelText,danger})`, `promptDialog({...})`, `undoableDelete(...)`, `toast(msg, true | {type,ms,actionLabel,onAction})`, `loadingStart()/loadingEnd()`, `api(path, opts)`. `openSheet` enlaza automáticamente el arrastre de sheets creados dinámicamente (asa/título: arrastrar abajo cierra, arriba amplía a pantalla completa; doble clic en el asa alterna).
 - `ERP.setBtnLoading(btn, loading, label?)` — spinner + disabled reales, restaura el HTML previo.
 - `ERP.popover(anchor, html, opts?)`, `ERP.closePopover()`, `ERP.menu(anchor, [{label,danger,disabled,onClick}])`.
 - `ERP.openDrawer(id, {modal?, outside?})/ERP.closeDrawer(id)`; `ERP.commandPalette(items)`.

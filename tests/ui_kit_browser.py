@@ -43,6 +43,16 @@ def req(jar, method, path, body=None):
         return e.code, e.read().decode("utf-8", "replace")[:200]
 
 
+def drag_vertical(page, locator, dy):
+    box = locator.bounding_box()
+    x = box["x"] + box["width"] / 2
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(x, y); page.mouse.down()
+    for i in range(1, 9):
+        page.mouse.move(x, y + dy * i / 8); page.wait_for_timeout(15)
+    page.mouse.up(); page.wait_for_timeout(350)
+
+
 def seed():
     admin, member = {}, {}
     req(admin, "POST", "/erp/api/setup", {"name": "Admin Demos", "username": "admin@ui.test", "password": "admin12345", "company": "Demos SRL"})
@@ -145,6 +155,11 @@ def main():
             f = open_comp("sheets")
             f.locator("[data-sheet]").click(); page.wait_for_timeout(300)
             check("sheet: abre", f.locator("#demo-lab-sheet:not(.hidden)").count() == 1, "oculto")
+            drag_vertical(page, f.locator("#demo-lab-sheet .sheet-grip"), -150)
+            check("bottom sheet: arrastrar arriba amplía", page.frames[1].evaluate("document.querySelector('#demo-lab-sheet .sheet').classList.contains('expanded')"), "no expandió")
+            drag_vertical(page, f.locator("#demo-lab-sheet .sheet-grip"), 180)
+            check("bottom sheet: arrastrar abajo cierra", f.locator("#demo-lab-sheet.hidden").count() == 1, "no cerró")
+            f.locator("[data-sheet]").click(); page.wait_for_timeout(300)
             page.keyboard.press("Escape"); page.wait_for_timeout(150)
             f.locator("[data-left]").click(); page.wait_for_timeout(150)
             check("drawer no modal: no bloquea scroll", not page.frames[1].evaluate("document.body.classList.contains('erp-modal-open')"), "modal-open")
@@ -242,6 +257,13 @@ def main():
                 check("WebKit/Safari: wrap con padding móvil y sin overflow",
                       wp.eval_on_selector(".lab-shell", "e=>getComputedStyle(e).paddingLeft") == "14px"
                       and wp.evaluate("document.documentElement.scrollWidth - window.innerWidth") == 0, wp.eval_on_selector(".lab-shell", "e=>getComputedStyle(e).padding"))
+                wp.goto(B + "/ui-kit#c=sheets", wait_until="domcontentloaded"); wp.wait_for_timeout(900)
+                wfs = wp.frame_locator("#labFrame")
+                wfs.locator("[data-sheet]").click(); wp.wait_for_timeout(350)
+                drag_vertical(wp, wfs.locator("#demo-lab-sheet .sheet-grip"), -150)
+                check("WebKit/Safari: sheet arrastra arriba y amplía", wp.frames[1].evaluate("document.querySelector('#demo-lab-sheet .sheet').classList.contains('expanded')"), "no expandió")
+                drag_vertical(wp, wfs.locator("#demo-lab-sheet .sheet-grip"), 180)
+                check("WebKit/Safari: sheet arrastra abajo y cierra", wfs.locator("#demo-lab-sheet.hidden").count() == 1, "no cerró")
                 check("WebKit/Safari: sin errores de consola", not werrs, werrs[:2])
                 wc.close(); wb.close()
             browser.close()

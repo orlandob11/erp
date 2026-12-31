@@ -303,6 +303,9 @@ function sheetEl(id) {
 function openSheet(id) {
   const bd = sheetEl(id);
   if (!bd) return;
+  /* Los sheets creados dinamicamente (laboratorio, patrones, SPA) pueden
+     insertarse despues del enlace inicial: enlazar su arrastre al abrir. */
+  setupSheetDrag();
   resetSheetTransform(bd);
   bd.classList.remove("hidden");
   const panel = bd.querySelector(".sheet") || bd;

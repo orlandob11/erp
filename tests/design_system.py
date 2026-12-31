@@ -103,7 +103,7 @@ def main():
                 "modules/impuestos/app/index.html", "modules/_template/app/index.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("kit-ds.js cargado tras kit.js en %s" % rel,
-              "kit-ds.js?v=1" in html and html.index("kit.js?v=18") < html.index("kit-ds.js?v=1"))
+              "kit-ds.js?v=1" in html and html.index("kit.js?v=19") < html.index("kit-ds.js?v=1"))
         check("spa.js v16 en %s" % rel, "spa.js?v=16" in html)
     for mod in ("gastos", "nomina", "impuestos", "_template"):
         css = open(os.path.join(ROOT, "modules", mod, "app", "style.css"), encoding="utf-8").read()
