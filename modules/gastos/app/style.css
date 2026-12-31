@@ -34,8 +34,7 @@
 .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.12rem;flex:1;min-width:0}
 .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.wrap{width:100%;max-width:620px;margin:0 auto;padding:16px 14px calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 56px);min-width:0}
-@media(min-width:760px){.wrap{max-width:720px;padding-top:24px}}
+/* .wrap: layout compartido del kit (no redefinir por modulo) */
 
 /* Tabbar flotante tipo pildora de cristal (Liquid Glass) */
 .bottom-nav{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);z-index:30;
@@ -165,7 +164,7 @@ button.sum-card{cursor:pointer}
 .photo-rm{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;border:none;
   background:rgba(185,28,28,.92);color:#fff;font-weight:800;font-size:.8rem;line-height:1}
 .thumb-wrap{position:relative;display:inline-block;flex:none;line-height:0}
-.thumb-count{position:absolute;right:-4px;bottom:-4px;background:var(--brand-dark);color:#fff;
+.thumb-count{position:absolute;right:-4px;bottom:-4px;background:#0b5f59;color:#fff;
   font-size:.68rem;font-weight:800;border-radius:99px;padding:2px 7px;line-height:1.2}
 .paid-progress{margin:.6rem 0 .2rem}
 .pp-bar{height:8px;background:var(--grey-bg);border-radius:99px;overflow:hidden}

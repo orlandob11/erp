@@ -1,0 +1,58 @@
+PASS laboratorio monta sin errores CSP/JS
+PASS catálogo con 40 componentes
+PASS los 40 componentes montan en el frame aislado
+PASS accesibilidad clara: nombres, IDs, ARIA y contraste
+PASS button playground: variante y texto en vivo
+PASS button: acción real
+PASS button: loading real
+PASS color picker: HEX/RGB/HSL
+PASS color picker: alpha
+PASS color picker: restablecer
+PASS slider: valor y número sincronizados
+PASS doble rango: no se cruza
+PASS date picker teclado: Enter abre y enfoca un día
+PASS date picker teclado: Escape cierra y devuelve foco
+PASS date picker: selección actualiza y cierra
+PASS dropdown: abre con foco en item
+PASS dropdown: tras Escape el mismo ancla vuelve a abrir
+PASS dropdown: segundo clic en ancla cierra
+PASS tabs teclado: flecha derecha cambia y enfoca
+PASS modal: foco atrapado
+PASS modal: Escape y retorno de foco
+PASS modal formulario: valida
+PASS modal formulario: guarda y cierra
+PASS sheet: abre
+PASS bottom sheet: arrastrar arriba amplía
+PASS bottom sheet: arrastrar abajo cierra
+PASS drawer no modal: no bloquea scroll
+PASS drawer modal: bloquea y atrapa
+PASS tabla: filtro, orden y paginación
+PASS tabla: selección + acción masiva
+PASS tabla: densidad
+PASS patrón Gastos: reporte local cambia estado
+PASS patrón 606: exento recalcula
+PASS patrón Contactos: alta local
+PASS viewport real 390 en iframe
+PASS comparar variantes
+PASS código de uso visible y real
+PASS restablecer demostración
+PASS favoritos
+PASS vista previa ampliada
+PASS laboratorio responsive 320 sin overflow
+PASS buscador de componentes
+PASS Cuenta: tarjeta UI Kit visible para admin
+PASS Cuenta -> UI Kit por SPA monta laboratorio
+PASS SPA conserva tokens del ERP
+PASS regresión: sheet atrapa foco en Gastos
+PASS regresión: sheet devuelve foco al botón
+PASS sin errores de consola en todo el recorrido
+PASS accesibilidad oscura: contraste y ARIA
+PASS Cuenta: tarjeta oculta a miembro
+PASS miembro: /erp/ui-kit responde 403 en navegador
+PASS WebKit/Safari móvil: shell, 40 componentes y frame montado
+PASS WebKit/Safari: interacción real dentro del frame
+PASS WebKit/Safari: wrap con padding móvil y sin overflow
+PASS WebKit/Safari: sheet arrastra arriba y amplía
+PASS WebKit/Safari: sheet arrastra abajo y cierra
+PASS WebKit/Safari: sin errores de consola
+FALLOS: ninguno

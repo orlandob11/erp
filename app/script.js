@@ -109,6 +109,7 @@ function enterApp(r) {
   $("#companyInput").value = company; $("#currencyInput").value = currency;
   refreshLogoPreview();
   $("#superCard").classList.toggle("hidden", !me.is_super);
+  $("#uiKitCard").classList.toggle("hidden", !(me.is_super || me.role === "admin"));
   loadUsers().catch(() => {});
   loadCompanies().catch(() => {});
   loadModulesAdmin().catch(() => {});
@@ -512,11 +513,11 @@ async function loadOrg() {
     orgUsers = ru.users || [];
     $("#orgUsers").innerHTML = orgUsers.map((u) => {
       const bchecks = orgBranches.map((b) =>
-        '<label class="check-row"><input type="checkbox" data-org-branch="' + u.id + '" value="' + esc(b.id) + '"'
+        '<label class="org-check"><input type="checkbox" data-org-branch="' + u.id + '" value="' + esc(b.id) + '"'
         + (u.branch_access.includes(b.id) ? " checked" : "") + "><span>" + esc(b.name) + "</span></label>").join("");
       const wchecks = orgWarehouses.map((w) => {
         const hasB = u.branch_access.includes(w.branch_id) || u.admin;
-        return '<label class="check-row"><input type="checkbox" data-org-warehouse="' + u.id + '" value="' + esc(w.id) + '"'
+        return '<label class="org-check"><input type="checkbox" data-org-warehouse="' + u.id + '" value="' + esc(w.id) + '"'
           + (u.warehouse_access.includes(w.id) ? " checked" : "") + (hasB ? "" : " disabled")
           + "><span>" + esc(w.name) + " (" + esc(bname(w.branch_id)) + ")" + (hasB ? "" : " — requiere la sucursal") + "</span></label>";
       }).join("");
