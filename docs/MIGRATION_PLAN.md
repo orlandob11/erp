@@ -73,6 +73,8 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo. **Fluj
 - La empresa estrena su `CompanyFiscalProfile` (RNC, régimen; separado de los contactos externos, §2.1 del modelo); Impuestos pasa a leerlo de ahí con fallback a `f606_tax_id` durante una versión (dual-read documentado), y Gastos resuelve vendedores contra contactos cuando el usuario los seleccione (autocompletado actual se mantiene).
 - Empleados de Nómina: se documenta la convergencia (contacto rol empleado) pero **no se migran** en esta etapa salvo que el módulo lo adopte explícitamente.
 
+**Avance:** implementada en `foundation/contacts-domain` — migración core v3→v4 (transacción del núcleo, reintentable, con rollback probado) con `contacts`/`contact_roles`/`contact_addresses`/`contact_persons`/`contact_tax_profiles` y `company_fiscal_profile` (una fila), siembra idempotente desde vendors de Gastos y RNC de emisores/compradores del 606 (nunca el RNC propio ni reescribiendo históricos), API del Core `/api/contacts/*` + `/api/company/fiscal-profile` con auditoría durable, dual-read fiscal en Impuestos (perfil manda, `f606_tax_id` fallback una versión) y convergencia de escritura desde el settings del 606, y Gastos resolviendo proveedores contra contactos (`contact_id` + snapshot canónico; vendors unificados). Los empleados de Nómina **no** se migran (convergencia documentada, sin cambio de módulo). Pruebas en `tests/contacts.py` y en CI; pendiente de revisión/fusión a `development`.
+
 **Criterio de salida:** un mismo proveedor existe una sola vez y es resoluble desde Gastos e Impuestos; el histórico impreso/exportado no cambia ni un byte.
 
 ## 7. Etapa 4 — Catálogo de productos (sin inventario)

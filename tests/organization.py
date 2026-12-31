@@ -383,8 +383,8 @@ def main():
                 c.close()
 
         conn = fresh_tenant("co_fresh")
-        check("migracion fresco: core 3 con defaults unicos",
-              tversions(conn).get("core") == 3
+        check("migracion fresco: core 4 (v3 org + v4 contactos) con defaults unicos",
+              tversions(conn).get("core") == 4
               and conn.execute("SELECT COUNT(*) FROM branches WHERE is_default=1").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM warehouses").fetchone()[0] == 1)
         conn.close()
@@ -406,12 +406,12 @@ def main():
                      "VALUES ('r_v2','202612','Dic',?,?)", (ts, ts))
         for t in ("user_warehouse_access", "user_branch_access", "warehouse_locations", "warehouses", "branches"):
             conn.execute("DROP TABLE IF EXISTS %s" % t)
-        conn.execute("DELETE FROM schema_versions WHERE scope='core' AND version=3")
+        conn.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=3")
         conn.commit(); conn.close()
         conn = sqlite3.connect(srv.tenant_path("co_up")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_up")
-        check("migracion existente: core 3 + datos de modulos intactos",
-              tversions(conn).get("core") == 3
+        check("migracion existente: core 4 + datos de modulos intactos",
+              tversions(conn).get("core") == 4
               and conn.execute("SELECT COUNT(*) FROM pay_employees WHERE id='emp_v2'").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM exp_expenses WHERE id='exp_v2'").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM f606_reports WHERE id='r_v2'").fetchone()[0] == 1
@@ -426,12 +426,12 @@ def main():
         conn.execute("DROP TABLE IF EXISTS user_branch_access")
         conn.execute("DROP TABLE IF EXISTS warehouse_locations")
         conn.execute("DROP TABLE IF EXISTS warehouses")
-        conn.execute("DELETE FROM schema_versions WHERE scope='core' AND version=3")
+        conn.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=3")
         conn.commit(); conn.close()
         conn = sqlite3.connect(srv.tenant_path("co_mid")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_mid")
         check("migracion interrumpida: se completa sin duplicar defaults",
-              tversions(conn).get("core") == 3
+              tversions(conn).get("core") == 4
               and conn.execute("SELECT COUNT(*) FROM branches").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM warehouses WHERE id='wh_default'").fetchone()[0] == 1)
         conn.close()
@@ -444,7 +444,7 @@ def main():
         for t in ("user_warehouse_access", "user_branch_access", "warehouse_locations", "warehouses", "branches"):
             conn.execute("DROP TABLE IF EXISTS %s" % t)
         conn.execute("CREATE VIEW warehouses AS SELECT 1 AS id")
-        conn.execute("DELETE FROM schema_versions WHERE scope='core' AND version=3")
+        conn.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=3")
         conn.commit()
         _raised = False
         try:
@@ -459,8 +459,8 @@ def main():
         conn.commit(); conn.close()
         conn = sqlite3.connect(srv.tenant_path("co_bad")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_bad")
-        check("migracion tras retirar el obstaculo: completa a v3",
-              tversions(conn).get("core") == 3
+        check("migracion tras retirar el obstaculo: completa a v4",
+              tversions(conn).get("core") == 4
               and conn.execute("SELECT COUNT(*) FROM branches WHERE code='CM'").fetchone()[0] == 1)
         conn.close()
 

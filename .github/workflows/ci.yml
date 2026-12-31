@@ -31,6 +31,8 @@ jobs:
         run: python tests/backup_restore.py
       - name: Fundacion organizacional (Etapa 2)
         run: python tests/organization.py
+      - name: Contactos y perfil fiscal (Etapa 3)
+        run: python tests/contacts.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants

@@ -245,7 +245,11 @@ usuario que ejecutó la acción.
 - Organización multi-sucursal (Cuenta → Organización): sucursales, almacenes
   y ubicaciones con permisos por usuario validados en el backend. Por ahora
   Gastos, Nómina e Impuestos operan con alcance de empresa completa; la
-  integración de cada módulo con sucursal/almacén es posterior.
+  integración de cada módulo con sucursal/almacén es posterior. Los
+  **contactos** (clientes/proveedores únicos con roles, direcciones, personas
+  y perfil fiscal) y el **perfil fiscal de la empresa** se administran también
+  desde Cuenta; Gastos resuelve proveedores contra contactos sin cambiar el
+  texto histórico de sus gastos.
 - Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
   actives: la cookie no viajaría por HTTP).
 - Respaldo completo manual: copia `erp.db` (central) + `tenants/` (una BD por
