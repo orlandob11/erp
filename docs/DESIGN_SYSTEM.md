@@ -206,6 +206,7 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 ## 11. Limitaciones conocidas y pendientes
 
 - **Datos y APIs de dominio:** el laboratorio usa fixtures locales; no escribe en la API de Gastos/Impuestos/Contactos ni sustituye sus pruebas de dominio. La rama `foundation/contacts-domain` no se fusionó; su patrón se documenta como referencia visual.
+- **Contactos:** su rama se actualizó con `development` y ya adopta el Design System (tokens v2, `kit.css` v14, `kit-ds.js` con paginador/menú/modal, icono propio); sigue sin fusionarse hasta la auditoría de su módulo.
 - **Contactos:** el alta/roles/estado del fixture son locales; direcciones/personas/perfil fiscal se muestran como lectura de referencia. Al integrar la rama real, su módulo debe adoptar tokens v2, `kit-ds.js` y el mismo patrón de foco/overlays.
 - **Subida real de archivos:** `ERP.fileDrop` demuestra selección/drag&drop/preview/limpieza; la subida y validación de adjuntos pertenece al módulo y su backend (no se simula una API de escritura).
 - **Color picker nativo:** el diálogo del sistema operativo de `<input type="color">` no se puede automatizar en headless; se probaron HEX/RGB/HSL/alpha/muestras/historial/reset y el sincronizado del input nativo.

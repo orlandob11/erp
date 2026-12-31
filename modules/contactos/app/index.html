@@ -2,95 +2,90 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f766e">
 <title>Contactos — ERP</title>
 <link rel="icon" href="/erp/modules/contactos/icon-512.png" type="image/png">
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
-<link rel="stylesheet" href="/erp/app/kit.css?v=9">
-<link rel="stylesheet" href="/erp/modules/contactos/style.css?v=2">
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=2">
+<link rel="stylesheet" href="/erp/app/kit.css?v=14">
+<link rel="stylesheet" href="/erp/modules/contactos/style.css?v=3">
 </head>
 <body>
 <div id="mainView">
   <header class="topbar" data-erp-topbar data-title="Contactos"></header>
   <main class="wrap">
-    <section id="view-contactos">
-      <div class="seg" role="tablist">
-        <button type="button" data-tab-seg="todos" class="active">Todos</button>
-        <button type="button" data-tab-seg="clientes">Clientes</button>
-        <button type="button" data-tab-seg="proveedores">Proveedores</button>
+    <section id="view-contactos" aria-label="Contactos">
+      <div class="seg" role="tablist" aria-label="Filtrar contactos por rol">
+        <button type="button" role="tab" data-tab-seg="todos" class="active" aria-selected="true">Todos</button>
+        <button type="button" role="tab" data-tab-seg="clientes" aria-selected="false">Clientes</button>
+        <button type="button" role="tab" data-tab-seg="proveedores" aria-selected="false">Proveedores</button>
       </div>
-      <div data-tab-panel="todos" id="ctPanelTodos">
+      <div id="ctBanner" class="banner error hidden" role="alert"></div>
+      <div data-tab-panel="todos" id="ctPanelTodos" role="tabpanel">
         <div class="search-row">
           <div class="search-box"><span aria-hidden="true">⌕</span>
-            <input id="ctSearch" type="search" placeholder="Buscar nombre o documento…" autocomplete="off">
+            <input id="ctSearch" type="search" placeholder="Buscar nombre o documento…" autocomplete="off" aria-label="Buscar contactos">
           </div>
           <button type="button" id="btnNewContact" class="btn-primary btn-sm">＋ Nuevo contacto</button>
         </div>
-        <div id="contactList"><p class="hint">Cargando…</p></div>
-        <div class="pager-row">
-          <button type="button" class="btn-ghost btn-sm" data-ct-prev>← Anterior</button>
-          <span class="hint ct-page-info"></span>
-          <button type="button" class="btn-ghost btn-sm" data-ct-next>Siguiente →</button>
-        </div>
+        <div id="contactList" class="ct-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div data-ct-pager="" class="ct-pager"></div>
       </div>
-      <div data-tab-panel="clientes" class="hidden">
+      <div data-tab-panel="clientes" class="hidden" id="ctPanelClientes" role="tabpanel">
         <p class="hint">Contactos con rol cliente (los mismos contactos aparecen también en Todos y, si aplica, en Proveedores).</p>
-        <div id="contactListClientes"></div>
-        <div class="pager-row">
-          <button type="button" class="btn-ghost btn-sm" data-ct-prev>← Anterior</button>
-          <span class="hint ct-page-info"></span>
-          <button type="button" class="btn-ghost btn-sm" data-ct-next>Siguiente →</button>
-        </div>
+        <div id="contactListClientes" class="ct-list" aria-live="polite"></div>
+        <div data-ct-pager="cliente" class="ct-pager"></div>
       </div>
-      <div data-tab-panel="proveedores" class="hidden">
+      <div data-tab-panel="proveedores" class="hidden" id="ctPanelProveedores" role="tabpanel">
         <p class="hint">Contactos con rol proveedor: son los que Gastos sugiere al capturar gastos y a quienes el 606 atribuye RNC emisor.</p>
-        <div id="contactListProveedores"></div>
-        <div class="pager-row">
-          <button type="button" class="btn-ghost btn-sm" data-ct-prev>← Anterior</button>
-          <span class="hint ct-page-info"></span>
-          <button type="button" class="btn-ghost btn-sm" data-ct-next>Siguiente →</button>
-        </div>
+        <div id="contactListProveedores" class="ct-list" aria-live="polite"></div>
+        <div data-ct-pager="proveedor" class="ct-pager"></div>
       </div>
+      <p class="form-err hidden" id="ctErr" role="alert"></p>
+    </section>
+  </main>
+</div>
+
 <div id="contactSheet" class="sheet-backdrop hidden">
-  <div class="sheet" role="dialog" aria-modal="true">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="contactSheetTitle">
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="contactSheetTitle">Nuevo contacto</h3>
     <form id="contactCreateForm">
-      <label>Nombre<input id="ctName" required maxlength="160" placeholder="Ej.: Comercial Pérez SRL"></label>
+      <label>Nombre<input id="ctName" required maxlength="160" placeholder="Ej.: Comercial Pérez SRL" autocomplete="off"></label>
       <label>Tipo<select id="ctType"><option value="company">Empresa</option><option value="person">Persona</option></select></label>
       <label>Tipo de documento<select id="ctDocType"><option value="">Sin documento</option><option value="rnc">RNC</option><option value="cedula">Cédula</option><option value="pasaporte">Pasaporte</option><option value="otro">Otro</option></select></label>
       <label>Documento<input id="ctDoc" maxlength="30" inputmode="numeric" placeholder="RNC 9 o cédula 11 dígitos (con verificador)"></label>
       <label>Rol<select id="ctRole"><option value="proveedor">Proveedor</option><option value="cliente">Cliente</option><option value="empleado">Empleado</option><option value="otro">Otro</option></select></label>
       <label>Régimen fiscal<input id="ctRegime" maxlength="60" placeholder="Ej.: Crédito fiscal"></label>
       <label>Correo<input id="ctEmail" type="email" maxlength="120"></label>
-      <label>Teléfono<input id="ctPhone" maxlength="40"></label>
-      <p class="form-err hidden" id="ctErr"></p>
+      <label>Teléfono<input id="ctPhone" maxlength="40" inputmode="tel"></label>
+      <p class="form-err hidden" id="ctSheetErr" role="alert"></p>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost btn-sm" id="btnCancelContact">Cancelar</button>
         <span class="spacer"></span>
-        <button type="submit" class="btn-primary btn-sm">Crear contacto</button>
+        <button type="submit" class="btn-primary btn-sm" id="btnCreateContact">Crear contacto</button>
       </div>
     </form>
   </div>
 </div>
-    </section>
-  </main>
-</div>
+
 <div id="contactDetailSheet" class="sheet-backdrop hidden">
-  <div class="sheet" role="dialog" aria-modal="true">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="contactDetailTitle">
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     <h3 id="contactDetailTitle">Detalle del contacto</h3>
     <div id="ctDetailBody"><p class="hint">Cargando…</p></div>
   </div>
 </div>
+
 <script src="/erp/app/topbar.js?v=3"></script>
 <script src="/erp/app/tabbar.js?v=7"></script>
-<script src="/erp/app/kit.js?v=16"></script>
-<script src="/erp/app/spa.js?v=15"></script>
-<script src="/erp/modules/contactos/script.js?v=4"></script>
+<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit-ds.js?v=2"></script>
+<script src="/erp/app/spa.js?v=16"></script>
+<script src="/erp/modules/contactos/script.js?v=5"></script>
 </body>
 </html>
