@@ -128,7 +128,15 @@ def main():
         s, j = req(member, "POST", "/api/login", {"username": "miembro@ds.com", "password": "miembro123"})
         check("login miembro", s == 200, (s, j))
         s, txt = req(member, "GET", "/ui-kit", raw=True)
-        check("catalogo: miembro de empresa 403", s == 403, (s, str(txt)[:120]))
+        check("catalogo: miembro sin rol admin 403", s == 403, (s, str(txt)[:120]))
+        s, j = req(admin, "POST", "/api/users", {"name": "TenantAdmin", "username": "tadmin@ds.com",
+                                                 "password": "admin12345", "role": "admin"})
+        check("super crea admin de tenant", s == 201, (s, j))
+        tadmin = {}
+        s, j = req(tadmin, "POST", "/api/login", {"username": "tadmin@ds.com", "password": "admin12345"})
+        check("login admin de tenant (no super)", s == 200 and not j["user"].get("is_super"), (s, j))
+        s, txt = req(tadmin, "GET", "/ui-kit", raw=True)
+        check("catalogo: admin de tenant 200", s == 200 and "Design System" in txt, (s, str(txt)[:120]))
         s, txt = req(admin, "GET", "/ui-kit", raw=True)
         check("catalogo: super 200 con las categorias",
               s == 200 and "Design System" in txt and 'id="uk-12"' in txt and "btn-primary" in txt, (s, str(txt)[:120]))

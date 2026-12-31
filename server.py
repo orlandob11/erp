@@ -2798,14 +2798,15 @@ class Handler(BaseHTTPRequestHandler):
         if self._org_route("GET", path, q):
             return
         if path == "/ui-kit":
-            # Catalogo del Design System: solo plataforma (is_super). No es un
-            # modulo: no aparece en el Home ni en la navegacion de clientes.
+            # Catalogo del Design System: solo administradores (de tenant o de
+            # plataforma/super). No es un modulo: no aparece en el registro de
+            # modulos; los miembros de empresa reciben 403.
             user = self.require_auth()
             if not user:
                 return
-            if not user.get("is_super"):
+            if not (user.get("is_super") or user.get("role") == "admin"):
                 self.audit("ui_kit_denied", user.get("id") or "")
-                return self.json({"error": "catalogo interno: solo plataforma"}, 403)
+                return self.json({"error": "catalogo interno: solo administradores"}, 403)
             return self._serve_static_file(os.path.join(BASE, "ui-kit", "index.html"))
         if path == "/super" or path.startswith("/super/"):
             _fname = path[len("/super/"):].strip("/") or "index.html"

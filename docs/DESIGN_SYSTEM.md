@@ -61,7 +61,7 @@ Nada de lo existente se elimina por simplificar: toda fila marcada REMOVE exigir
 
 ## 4. Catálogo visual interno (`/ui-kit`)
 
-- Ruta del núcleo **`GET /erp/ui-kit`**, servida solo con sesión `is_super` (plataforma/desarrollo): anónimo 401, miembro de empresa **403**. **No es un módulo**: no se registra en `REGISTRY`, no aparece en el Home ni en la navegación de clientes.
+- Ruta del núcleo **`GET /erp/ui-kit`**, servida solo a **administradores** (rol admin del tenant o `is_super` de plataforma): anónimo 401, miembro sin rol admin **403** (auditado). **No es un módulo**: no se registra en `REGISTRY` ni aparece como tile en el Home; se accede por la ruta directa.
 - Organizado en las 12 categorías (tokens, layout, navegación, botones, formularios, tablas, listas/tarjetas, estados/badges, diálogos, notificaciones/paginación, iconografía, patrones completos) con vista previa **real** (mismos componentes del kit), variantes y estados, snippet de uso y decisión KEEP/IMPROVE/REPLACE.
 - Los patrones vivos de Gastos/606/Nómina se enlazan, no se copian: el catálogo no contiene demostraciones desconectadas de la implementación.
 
