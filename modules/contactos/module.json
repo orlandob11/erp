@@ -1,0 +1,15 @@
+{
+  "id": "contactos",
+  "name": "Contactos",
+  "version": "1.0.0",
+  "description": "Contactos compartidos del ERP: clientes y proveedores en una sola entidad, con roles, direcciones, personas de contacto y perfil fiscal de terceros.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 15,
+  "shortcuts": [
+    {"id": "nuevo-contacto", "label": "Nuevo contacto", "icon": "file", "url": "/erp/modules/contactos/?accion=nuevo"},
+    {"id": "clientes", "label": "Clientes", "icon": "users", "url": "/erp/modules/contactos/?accion=clientes"},
+    {"id": "proveedores", "label": "Proveedores", "icon": "receipt", "url": "/erp/modules/contactos/?accion=proveedores"}
+  ]
+}

@@ -189,24 +189,6 @@ body{margin:0}
         </div>
         <p class="form-err hidden" id="orgErr"></p>
       </div>
-      <div class="card" id="contactsCard">
-        <h3>Contactos</h3>
-        <p class="hint">Clientes y proveedores en una sola lista: el mismo contacto puede tener varios roles. Los documentos históricos guardan su propio texto/RNC y no cambian si editas el contacto.</p>
-        <label>Buscar<input id="ctSearch" placeholder="Nombre o documento"></label>
-        <div id="contactList"><p class="hint">Cargando…</p></div>
-        <form id="contactCreateForm">
-          <h4>Nuevo contacto</h4>
-          <label>Nombre<input id="ctName" required maxlength="160" placeholder="Ej.: Comercial Pérez SRL"></label>
-          <label>Tipo de documento<select id="ctDocType"><option value="">Sin documento</option><option value="rnc">RNC</option><option value="cedula">Cédula</option><option value="pasaporte">Pasaporte</option><option value="otro">Otro</option></select></label>
-          <label>Documento<input id="ctDoc" maxlength="30" inputmode="numeric" placeholder="RNC 9 o cédula 11 dígitos"></label>
-          <label>Rol<select id="ctRole"><option value="proveedor">Proveedor</option><option value="cliente">Cliente</option><option value="empleado">Empleado</option><option value="otro">Otro</option></select></label>
-          <label>Régimen fiscal<input id="ctRegime" maxlength="60" placeholder="Ej.: Crédito fiscal"></label>
-          <label>Correo<input id="ctEmail" type="email" maxlength="120"></label>
-          <label>Teléfono<input id="ctPhone" maxlength="40"></label>
-          <button class="btn-primary btn-sm" type="submit">Crear contacto</button>
-        </form>
-        <p class="form-err hidden" id="ctErr"></p>
-      </div>
       <div class="card">
         <h3>Cambiar mi clave</h3>
         <form id="changePassForm">
@@ -288,7 +270,7 @@ body{margin:0}
 <div id="toast" class="toast hidden"></div>
 <script src="/erp/app/homemenu.js?v=1"></script>
 <script src="/erp/app/kit.js?v=16"></script>
-<script src="/erp/app/script.js?v=47"></script>
+<script src="/erp/app/script.js?v=48"></script>
 <script src="/erp/app/spa.js?v=15"></script>
 </body>
 </html>

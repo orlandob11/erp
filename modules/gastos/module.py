@@ -48,7 +48,7 @@ def init_db(conn):
         id TEXT PRIMARY KEY, date TEXT NOT NULL, description TEXT NOT NULL,
         amount_cents INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '',
         vendor TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
-        photo TEXT NOT NULL DEFAULT '', contact_id TEXT NOT NULL DEFAULT '',
+        photo TEXT NOT NULL DEFAULT '', contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
         report_id TEXT REFERENCES exp_reports(id) ON DELETE SET NULL,
         created_by TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
@@ -89,6 +89,56 @@ def migrate_v3(conn):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
 
 
+def _expenses_rebuild_contact_fk(conn, source):
+    """Recrea exp_expenses con FK real contact_id -> contacts(id), copiando
+    desde la tabla indicada. Solo conserva enlaces a contactos existentes
+    (el resto queda '' sin asociar por aproximacion). Reanudable si un
+    intento previo dejo la tabla legacy renombrada."""
+    conn.commit()  # PRAGMA foreign_keys es no-op dentro de una transaccion
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        if source == "exp_expenses":
+            conn.execute("ALTER TABLE exp_expenses RENAME TO exp_expenses_legacy_contact")
+            source = "exp_expenses_legacy_contact"
+        conn.execute("""CREATE TABLE exp_expenses (
+            id TEXT PRIMARY KEY, date TEXT NOT NULL, description TEXT NOT NULL,
+            amount_cents INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '',
+            vendor TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            photo TEXT NOT NULL DEFAULT '', contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+            report_id TEXT REFERENCES exp_reports(id) ON DELETE SET NULL,
+            created_by TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        conn.execute("INSERT INTO exp_expenses (id,date,description,amount_cents,category,vendor,notes,photo,contact_id,report_id,created_by,client_id,created_at,updated_at) "
+                     "SELECT id,date,description,amount_cents,category,vendor,notes,photo,"
+                     "CASE WHEN contact_id<>'' AND EXISTS(SELECT 1 FROM contacts WHERE id=exp_expenses_legacy_contact.contact_id) THEN contact_id ELSE NULL END,"
+                     "report_id,created_by,client_id,created_at,updated_at FROM " + source)
+        conn.execute("DROP TABLE " + source)
+    finally:
+        conn.execute("PRAGMA legacy_alter_table=OFF")
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def migrate_v4(conn):
+    """v3 -> v4 (cierre Etapa 3): contact_id deja de ser texto libre y pasa
+    a FK real hacia contacts. Idempotente y reanudable (patron Nomina)."""
+    if not _has_table(conn, "exp_expenses"):
+        if _has_table(conn, "exp_expenses_legacy_contact"):
+            _expenses_rebuild_contact_fk(conn, "exp_expenses_legacy_contact")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_date ON exp_expenses(date)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_report ON exp_expenses(report_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+        return
+    fks = conn.execute("PRAGMA foreign_key_list(exp_expenses)").fetchall()
+    if any(r[3] == "contact_id" for r in fks):
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+        return
+    _expenses_rebuild_contact_fk(conn, "exp_expenses")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_date ON exp_expenses(date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_report ON exp_expenses(report_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+
+
 def _resolve_contact_vendor(conn, data, vendor):
     """Si el payload trae contact_id (seleccion desde contactos), valida que
     exista y este activo, y el vendor guardado es el nombre del contacto
@@ -98,9 +148,11 @@ def _resolve_contact_vendor(conn, data, vendor):
         return "", vendor, None
     if not _has_table(conn, "contacts"):
         return None, None, "contacto no valido"
-    crow = conn.execute("SELECT * FROM contacts WHERE id=? AND active=1", (cid,)).fetchone()
+    crow = conn.execute(
+        "SELECT c.* FROM contacts c JOIN contact_roles r ON r.contact_id=c.id AND r.role='proveedor' "
+        "WHERE c.id=? AND c.active=1", (cid,)).fetchone()
     if crow is None:
-        return None, None, "contacto no valido"
+        return None, None, "contacto no valido (debe existir, estar activo y tener rol proveedor)"
     return cid, crow["name"], None
 
 
@@ -728,7 +780,7 @@ def post_expense(h, m, q):
         eid, ts = new_id("e_"), now_iso()
         conn.execute("""INSERT INTO exp_expenses (id,date,description,amount_cents,category,vendor,notes,photo,contact_id,report_id,created_by,client_id,created_at,updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)""",
-                     (eid, date_s, desc, cents, cat, vendor, notes, names[0] if names else "", contact_id, user["id"], client_id, ts, ts))
+                     (eid, date_s, desc, cents, cat, vendor, notes, names[0] if names else "", contact_id or None, user["id"], client_id, ts, ts))
         conn.executemany("INSERT INTO exp_photos (expense_id,filename,ord) VALUES (?,?,?)",
                          [(eid, fn, i) for i, fn in enumerate(names)])
         conn.commit()
@@ -778,7 +830,7 @@ def patch_expense(h, m, q):
         if _cerr:
             return h.json({"error": _cerr}, 400)
         conn.execute("""UPDATE exp_expenses SET date=?, description=?, amount_cents=?, category=?, vendor=?, notes=?, photo=?, contact_id=?, updated_at=? WHERE id=?""",
-                     (date_s, desc, cents, cat, vendor, notes, first, contact_id, now_iso(), row["id"]))
+                     (date_s, desc, cents, cat, vendor, notes, first, contact_id or None, now_iso(), row["id"]))
         conn.commit()
         r2 = conn.execute("SELECT * FROM exp_expenses WHERE id=?", (row["id"],)).fetchone()
         h.audit("gastos.expense_update", r2["id"], {"amount_cents": r2["amount_cents"]})
@@ -1238,4 +1290,4 @@ def search(ctx, conn, user, q):
 def register(ctx):
     _CTX[0] = ctx
     return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search,
-            "schema_version": 3, "migrations": {2: migrate_v2, 3: migrate_v3}}
+            "schema_version": 4, "migrations": {2: migrate_v2, 3: migrate_v3, 4: migrate_v4}}

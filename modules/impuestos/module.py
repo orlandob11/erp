@@ -341,21 +341,24 @@ def valid_period(p):
 # ---------------------------------------------------------------------------
 
 def _fiscal_profile_rnc(conn):
-    """RNC del perfil fiscal unico de la empresa (Etapa 3), o '' si la tabla
-    aun no existe en esta BD (bases armadas solo con init_db del modulo)."""
+    """RNC del perfil fiscal unico (Etapa 3). Devuelve None SOLO si la
+    instalacion aun no tiene perfil (sin tabla o sin fila: fallback legado
+    a f606_tax_id). Si el perfil existe, manda su valor tal cual — incluso
+    vacio: nunca se recupera en silencio el f606_tax_id antiguo."""
     try:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_fiscal_profile'").fetchone() is None:
-            return ""
+            return None
         row = conn.execute("SELECT rnc FROM company_fiscal_profile WHERE id='default'").fetchone()
-        return digits(row[0]) if row else ""
+        return digits(row[0]) if row else None
     except Exception:
-        return ""
+        return None
 
 
 def get_cfg(h, conn):
     # Dual-read Etapa 3: manda el CompanyFiscalProfile; fallback legado
     # f606_tax_id durante la transicion (una version).
-    tax_id = _fiscal_profile_rnc(conn) or digits(h.setting(conn, "f606_tax_id", ""))
+    _prof_rnc = _fiscal_profile_rnc(conn)
+    tax_id = _prof_rnc if _prof_rnc is not None else digits(h.setting(conn, "f606_tax_id", ""))
     allow_past = h.setting(conn, "f606_allow_past", "1") not in ("0", "", "false", "False")
     prefixes_raw = clean_str(h.setting(conn, "f606_prefixes", ""), 200)
     prefixes = [p.strip().upper() for p in prefixes_raw.split(",") if p.strip()]

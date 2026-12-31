@@ -170,7 +170,7 @@ function showView(v) {
   $("#modTitle").classList.toggle("hidden", isHome);
   $("#modTitle").textContent = "Cuenta";
   $("#topTitle").textContent = "ERP";
-  if (currentView === "cuenta") { loadModulesAdmin().catch(() => {}); loadOrg().catch(() => {}); loadContacts().catch(() => {}); loadFiscal().catch(() => {}); }
+  if (currentView === "cuenta") { loadModulesAdmin().catch(() => {}); loadOrg().catch(() => {}); loadFiscal().catch(() => {}); }
   window.scrollTo({top: 0});
 }
 $("#btnHome").addEventListener("click", () => { showView("inicio"); loadDashboard().catch(() => {}); });
@@ -181,7 +181,7 @@ $("#tenantSwitch").addEventListener("change", async (e) => {
 });
 $("#btnRefresh").addEventListener("click", () => {
   if (currentView === "inicio") loadDashboard().catch((e) => toast(e.message, true));
-  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); loadOrg().catch(() => {}); loadContacts().catch(() => {}); loadFiscal().catch(() => {}); }
+  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); loadOrg().catch(() => {}); loadFiscal().catch(() => {}); }
 });
 
 /* ================= HOME (apps descubiertas) ================= */
@@ -600,7 +600,6 @@ $("#olWarehouse").addEventListener("change", () => { orgReloadLocations().catch(
 
 /* ================= CONTACTOS Y PERFIL FISCAL (Etapa 3) ================= */
 let fiscalProfile = null;
-function ctShowErr(e) { const p = $("#ctErr"); if (p) { p.textContent = e && e.message ? e.message : String(e || ""); p.classList.toggle("hidden", !e); } }
 async function loadFiscal() {
   const r = await api("/erp/api/company/fiscal-profile");
   fiscalProfile = r.fiscal_profile || {};
@@ -615,128 +614,6 @@ $("#btnSaveFiscal").addEventListener("click", async () => {
     toast("Perfil fiscal guardado.");
   } catch (e) { toast(e.message, true); }
 });
-function ctRoleChips(c) {
-  return (c.roles || []).map((r) =>
-    '<span class="badge">' + esc(r) + (orgIsAdmin() || true
-      ? ' <button type="button" class="btn-mini" data-ct-delrole="' + c.id + ":" + esc(r) + '" title="Quitar rol">×</button>' : "") + "</span>").join(" ");
-}
-async function loadContacts() {
-  ctShowErr(null);
-  const q = ($("#ctSearch").value || "").trim();
-  const r = await api("/erp/api/contacts" + (q ? "?q=" + encodeURIComponent(q) : ""));
-  const admin = orgIsAdmin();
-  const box = $("#contactList");
-  box.innerHTML = (r.contacts || []).map((c) =>
-    '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(c.name)
-    + (c.active ? "" : ' <span class="badge">inactivo</span>') + " " + ctRoleChips(c)
-    + '</div><div class="user-meta">'
-    + (c.doc_number ? esc((c.doc_type || "doc").toUpperCase()) + " " + esc(c.doc_number) + (c.email ? " · " : "") : "")
-    + esc(c.email || "") + (c.phone ? " · " + esc(c.phone) : "")
-    + '</div><div class="ct-detail hidden" id="ctd-' + c.id + '"></div></div>'
-    + '<button type="button" class="btn-mini" data-ct-detail="' + c.id + '">Detalle</button>'
-    + '<button type="button" class="btn-mini" data-ct-edit="' + c.id + '">Editar</button>'
-    + '<button type="button" class="btn-mini" data-ct-role="' + c.id + '">+ Rol</button>'
-    + (admin ? '<button type="button" class="btn-mini" data-ct-active="' + c.id + '">' + (c.active ? "Desactivar" : "Activar") + "</button>" : "")
-    + "</div>").join("") || '<p class="hint">Sin contactos. Crea el primero abajo.</p>';
-  box.querySelectorAll("[data-ct-detail]").forEach((b) => b.addEventListener("click", async () => {
-    const panel = $("#ctd-" + b.dataset.ctDetail);
-    if (!panel.classList.contains("hidden")) { panel.classList.add("hidden"); return; }
-    try {
-      const d = (await api("/erp/api/contacts/" + b.dataset.ctDetail)).contact;
-      const tp = d.tax_profile || {};
-      panel.innerHTML =
-        "<div><strong>Direcciones</strong>"
-        + (d.addresses.map((a) => '<div class="user-meta">' + esc(a.kind) + ": " + esc([a.line1, a.city, a.country].filter(Boolean).join(", ")) + "</div>").join("") || '<p class="hint">Sin direcciones.</p>')
-        + '<div class="row-2"><label>Tipo<select id="cta-kind-' + d.id + '"><option value="fiscal">Fiscal</option><option value="entrega">Entrega</option><option value="fisica">Física</option></select></label>'
-        + '<label>Dirección<input id="cta-line1-' + d.id + '" maxlength="200"></label></div>'
-        + '<button type="button" class="btn-mini" data-cta-add="' + d.id + '">Agregar dirección</button></div>'
-        + "<div><strong>Personas de contacto</strong>"
-        + (d.persons.map((p) => '<div class="user-meta">' + esc(p.name) + (p.job_title ? " · " + esc(p.job_title) : "") + (p.email ? " · " + esc(p.email) : "") + "</div>").join("") || '<p class="hint">Sin personas.</p>')
-        + '<div class="row-2"><label>Nombre<input id="ctp-name-' + d.id + '" maxlength="120"></label>'
-        + '<label>Cargo<input id="ctp-title-' + d.id + '" maxlength="80"></label></div>'
-        + '<button type="button" class="btn-mini" data-ctp-add="' + d.id + '">Agregar persona</button></div>'
-        + "<div><strong>Perfil fiscal</strong>"
-        + '<div class="row-2"><label>RNC/cédula<input id="cttp-rnc-' + d.id + '" maxlength="20" value="' + esc(tp.rnc_cedula || "") + '"></label>'
-        + '<label>Régimen<input id="cttp-regime-' + d.id + '" maxlength="60" value="' + esc(tp.regime || "") + '"></label></div>'
-        + '<label class="check-row"><input type="checkbox" id="cttp-wa-' + d.id + '"' + (tp.withholding_agent ? " checked" : "") + '><span>Agente de retención</span></label>'
-        + '<button type="button" class="btn-mini" data-cttp-save="' + d.id + '">Guardar perfil fiscal</button></div>';
-      panel.classList.remove("hidden");
-      panel.querySelector("[data-cta-add]").addEventListener("click", async () => {
-        try {
-          await api("/erp/api/contacts/" + d.id + "/addresses", {method: "POST", body: {kind: $("#cta-kind-" + d.id).value, line1: $("#cta-line1-" + d.id).value.trim()}});
-          panel.classList.add("hidden"); await loadContacts();
-        } catch (e) { ctShowErr(e); }
-      });
-      panel.querySelector("[data-ctp-add]").addEventListener("click", async () => {
-        try {
-          await api("/erp/api/contacts/" + d.id + "/persons", {method: "POST", body: {name: $("#ctp-name-" + d.id).value.trim(), job_title: $("#ctp-title-" + d.id).value.trim()}});
-          panel.classList.add("hidden"); await loadContacts();
-        } catch (e) { ctShowErr(e); }
-      });
-      panel.querySelector("[data-cttp-save]").addEventListener("click", async () => {
-        try {
-          await api("/erp/api/contacts/" + d.id + "/tax-profile", {method: "PUT", body: {rnc_cedula: $("#cttp-rnc-" + d.id).value.trim(), regime: $("#cttp-regime-" + d.id).value.trim(), withholding_agent: $("#cttp-wa-" + d.id).checked}});
-          toast("Perfil fiscal del contacto guardado."); panel.classList.add("hidden"); await loadContacts();
-        } catch (e) { ctShowErr(e); }
-      });
-    } catch (e) { ctShowErr(e); }
-  }));
-  box.querySelectorAll("[data-ct-edit]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const c = (await api("/erp/api/contacts/" + b.dataset.ctEdit)).contact;
-      const nm = await promptDialog({title: "Editar contacto", label: "Nombre", value: c.name});
-      if (nm === null) return;
-      const dc = await promptDialog({title: "Editar contacto", label: "Documento (RNC/cédula)", value: c.doc_number || ""});
-      if (dc === null) return;
-      const em = await promptDialog({title: "Editar contacto", label: "Correo", value: c.email || ""});
-      if (em === null) return;
-      const body = {name: nm, email: em};
-      if (dc) { body.doc_type = dc.replace(/\D/g, "").length === 9 ? "rnc" : (dc.replace(/\D/g, "").length === 11 ? "cedula" : c.doc_type); body.doc_number = dc; }
-      await api("/erp/api/contacts/" + c.id, {method: "PATCH", body});
-      await loadContacts();
-    } catch (e) { ctShowErr(e); }
-  }));
-  box.querySelectorAll("[data-ct-role]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const role = await promptDialog({title: "Agregar rol", label: "Rol (cliente, proveedor, empleado, otro)"});
-      if (!role) return;
-      await api("/erp/api/contacts/" + b.dataset.ctRole + "/roles", {method: "POST", body: {role: role.trim().toLowerCase()}});
-      await loadContacts();
-    } catch (e) { ctShowErr(e); }
-  }));
-  box.querySelectorAll("[data-ct-delrole]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const [cid, role] = b.dataset.ctDelrole.split(":");
-      await api("/erp/api/contacts/" + cid + "/roles/" + role, {method: "DELETE"});
-      await loadContacts();
-    } catch (e) { ctShowErr(e); }
-  }));
-  box.querySelectorAll("[data-ct-active]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const c = (await api("/erp/api/contacts/" + b.dataset.ctActive)).contact;
-      if (c.active && !await confirmDialog({title: "Desactivar contacto", message: "El contacto dejará de estar activo (sus documentos históricos no cambian).", confirmText: "Desactivar", danger: true})) return;
-      await api("/erp/api/contacts/" + c.id, {method: "PATCH", body: {active: !c.active}});
-      await loadContacts();
-    } catch (e) { ctShowErr(e); }
-  }));
-}
-$("#ctSearch").addEventListener("input", () => { loadContacts().catch((e) => ctShowErr(e)); });
-$("#contactCreateForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const body = {
-      name: $("#ctName").value.trim(), doc_type: $("#ctDocType").value, doc_number: $("#ctDoc").value.trim(),
-      roles: [$("#ctRole").value], email: $("#ctEmail").value.trim(), phone: $("#ctPhone").value.trim(),
-    };
-    const regime = $("#ctRegime").value.trim();
-    if (regime || body.doc_number) body.tax_profile = {regime: regime, rnc_cedula: body.doc_number};
-    await api("/erp/api/contacts", {method: "POST", body});
-    e.target.reset();
-    await loadContacts();
-    toast("Contacto creado.");
-  } catch (err) { ctShowErr(err); }
-});
-
 
 async function loadUsers() {
   const r = await api("/erp/api/users");
