@@ -30,6 +30,8 @@ import sqlite3
 import threading
 import time
 import traceback
+from datetime import date as _date, datetime as _datetime, timezone as _timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -283,6 +285,16 @@ def _init_tenant(conn, cid):
             print("ERP: migracion core v5 fallo en tenant %s: %s" % (cid, e), flush=True)
             raise RuntimeError("tenant %s no listo: migracion core v5 fallo: %s" % (cid, e)) from e
         _record_schema_version(conn, "core", 5)
+        conn.commit()
+    if _schema_version(conn, "core") < 6:
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v6(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v6 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v6 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 6)
         conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
@@ -895,6 +907,286 @@ def _migrate_core_v5(conn):
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_persons_one_primary ON contact_persons(contact_id) WHERE is_primary=1 AND active=1")
     if _cols("contact_addresses"):
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_addresses_one_default_kind ON contact_addresses(contact_id, kind) WHERE is_default=1")
+
+
+def _migrate_core_v6(conn):
+    """Core v5 -> v6 (Etapa 4): catalogo central de productos y servicios.
+
+    Crea product_categories, units_of_measure, price_lists, products,
+    product_variants y product_prices con sus FKs/indices/unicidades, y
+    siembra de forma idempotente unidades base y la lista de precios
+    predeterminada (Minorista). Aditiva y reintentable: solo CREATE/INSERT
+    OR IGNORE, sin tocar datos existentes ni crear tablas de inventario.
+    Sin commit() internos (transaccion del nucleo en _init_tenant)."""
+    ts = now_iso()
+    conn.execute("""CREATE TABLE IF NOT EXISTS product_categories (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+        parent_id TEXT REFERENCES product_categories(id) ON DELETE RESTRICT,
+        active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pcat_parent ON product_categories(parent_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pcat_name ON product_categories(name)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS units_of_measure (
+        id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
+        dimension TEXT NOT NULL DEFAULT '', factor_to_base TEXT NOT NULL DEFAULT '1',
+        active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_uom_dimension ON units_of_measure(dimension)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS price_lists (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, is_default INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pl_one_default ON price_lists(is_default) WHERE is_default=1")
+    conn.execute("""CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+        code TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT 'product'
+        CHECK(type IN ('product','service')),
+        category_id TEXT REFERENCES product_categories(id) ON DELETE RESTRICT,
+        unit_id TEXT NOT NULL REFERENCES units_of_measure(id) ON DELETE RESTRICT,
+        active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_code ON products(code) WHERE code<>''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_products_name ON products(name)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_products_unit ON products(unit_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_products_type ON products(type)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS product_variants (
+        id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+        name TEXT NOT NULL DEFAULT '', sku TEXT NOT NULL DEFAULT '', barcode TEXT NOT NULL DEFAULT '',
+        attributes_json TEXT NOT NULL DEFAULT '{}', is_default INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pvar_sku ON product_variants(sku) WHERE sku<>''")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pvar_barcode ON product_variants(barcode) WHERE barcode<>''")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pvar_default ON product_variants(product_id) WHERE is_default=1")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pvar_attrs ON product_variants(product_id, attributes_json)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pvar_product ON product_variants(product_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS product_prices (
+        id TEXT PRIMARY KEY, variant_id TEXT NOT NULL REFERENCES product_variants(id) ON DELETE RESTRICT,
+        price_list_id TEXT NOT NULL REFERENCES price_lists(id) ON DELETE RESTRICT,
+        price_cents INTEGER NOT NULL CHECK(price_cents >= 0),
+        valid_from TEXT NOT NULL DEFAULT '', valid_to TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pprice_variant_list ON product_prices(variant_id, price_list_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pprice_list ON product_prices(price_list_id)")
+    # Semillas idempotentes de unidades (dimension + factor exacto a la base).
+    # factor_to_base = cuantas unidades base hay en 1 unidad de esta fila.
+    _seed_units = [
+        ("uom_und", "UND", "Unidad", "cantidad", "1"),
+        ("uom_pz", "PZ", "Pieza", "cantidad", "1"),
+        ("uom_cj", "CJ", "Caja", "empaque", "1"),
+        ("uom_pq", "PQ", "Paquete", "empaque", "1"),
+        ("uom_kg", "KG", "Kilogramo", "masa", "1000"),
+        ("uom_g", "G", "Gramo", "masa", "1"),
+        ("uom_l", "L", "Litro", "volumen", "1000"),
+        ("uom_ml", "ML", "Mililitro", "volumen", "1"),
+        ("uom_m", "M", "Metro", "longitud", "1"),
+    ]
+    for uid, code, name, dim, factor in _seed_units:
+        conn.execute("INSERT OR IGNORE INTO units_of_measure (id,code,name,dimension,factor_to_base,active,created_by,created_at,updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (uid, code, name, dim, factor, 1, "system", ts, ts))
+    conn.execute("INSERT OR IGNORE INTO price_lists (id,name,description,active,is_default,created_by,created_at,updated_at) "
+                 "VALUES ('pl_default','Minorista','Lista de precios predeterminada',1,1,'system',?,?)", (ts, ts))
+
+
+def _cat_now():
+    """ISO UTC con microsegundos para control de concurrencia (updated_at)."""
+    return _datetime.now(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _cat_decimal(value, allow_zero=False):
+    """Decimal exacto desde string/int/float JSON; rechaza bool, no finitos,
+    negativos (salvo allow_zero para cantidades 0), precision/scale absurdos."""
+    if value is None or isinstance(value, bool) or isinstance(value, (list, dict)):
+        return None
+    try:
+        d = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, ArithmeticError):
+        return None
+    if not d.is_finite():
+        return None
+    if d < 0 or (d == 0 and not allow_zero):
+        return None
+    _sign, digits, exp = d.as_tuple()
+    if abs(exp) > 12 or len(digits) > 20:
+        return None
+    return d
+
+
+def _cat_decimal_str(d):
+    if d == 0:
+        return "0"
+    s = format(d.normalize(), "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def _cat_date(value):
+    """'' (abierto) o fecha ISO YYYY-MM-DD valida; None si invalida."""
+    s = clean_str(value, 10)
+    if not s:
+        return ""
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return None
+    try:
+        _date.fromisoformat(s)
+    except ValueError:
+        return None
+    return s
+
+
+def _cat_ranges_overlap(af, at, bf, bt):
+    """Vigencias semiabiertas [from, to): from vacio = -inf, to vacio = +inf."""
+    if at and bf and at <= bf:
+        return False
+    if bt and af and bt <= af:
+        return False
+    return True
+
+
+def _cat_attrs_canon(value):
+    """Atributos de variante: objeto JSON plano clave->texto (1..12 claves,
+    claves/valores no vacios). Devuelve JSON canonico (claves ordenadas)."""
+    if value is None:
+        return "{}"
+    if not isinstance(value, dict) or len(value) == 0 or len(value) > 12:
+        return None
+    out = {}
+    for k, v in value.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            return None
+        kk = k.strip()
+        vv = v.strip()
+        if not kk or len(kk) > 40 or not vv or len(vv) > 80:
+            return None
+        if kk in out:
+            return None
+        out[kk] = vv
+    return json.dumps(out, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _cat_price_cents(value):
+    """Precio en unidades menores: entero JSON no negativo (prohibido float/bool)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
+
+
+def _cat_category_public(r):
+    return {"id": r["id"], "name": r["name"], "description": r["description"],
+            "parent_id": r["parent_id"] or "", "active": bool(r["active"]),
+            "created_by": r["created_by"], "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _cat_unit_public(r):
+    return {"id": r["id"], "code": r["code"], "name": r["name"], "dimension": r["dimension"],
+            "factor_to_base": r["factor_to_base"], "active": bool(r["active"]),
+            "created_by": r["created_by"], "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _cat_pricelist_public(r):
+    return {"id": r["id"], "name": r["name"], "description": r["description"],
+            "active": bool(r["active"]), "is_default": bool(r["is_default"]),
+            "created_by": r["created_by"], "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _cat_variant_public(r):
+    try:
+        attrs = json.loads(r["attributes_json"] or "{}")
+        if not isinstance(attrs, dict):
+            attrs = {}
+    except Exception:
+        attrs = {}
+    return {"id": r["id"], "product_id": r["product_id"], "name": r["name"],
+            "sku": r["sku"], "barcode": r["barcode"], "attributes": attrs,
+            "is_default": bool(r["is_default"]), "active": bool(r["active"]),
+            "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _cat_price_public(r):
+    d = {"id": r["id"], "variant_id": r["variant_id"], "price_list_id": r["price_list_id"],
+         "price_cents": r["price_cents"], "valid_from": r["valid_from"], "valid_to": r["valid_to"],
+         "active": bool(r["active"]), "created_by": r["created_by"],
+         "created_at": r["created_at"], "updated_at": r["updated_at"]}
+    keys = set(r.keys()) if hasattr(r, "keys") else set()
+    if "list_name" in keys:
+        d["list_name"] = r["list_name"]
+    if "list_is_default" in keys:
+        d["list_is_default"] = bool(r["list_is_default"])
+    if "list_active" in keys:
+        d["list_active"] = bool(r["list_active"])
+    return d
+
+
+def _cat_product_public(r):
+    return {"id": r["id"], "name": r["name"], "description": r["description"], "code": r["code"],
+            "type": r["type"], "category_id": r["category_id"] or "", "unit_id": r["unit_id"],
+            "active": bool(r["active"]), "created_by": r["created_by"],
+            "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _cat_product_detail(conn, pid):
+    row = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+    if row is None:
+        return None
+    d = _cat_product_public(row)
+    if d["category_id"]:
+        c = conn.execute("SELECT * FROM product_categories WHERE id=?", (d["category_id"],)).fetchone()
+        d["category"] = _cat_category_public(c) if c else None
+    else:
+        d["category"] = None
+    u = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (d["unit_id"],)).fetchone()
+    d["unit"] = _cat_unit_public(u) if u else None
+    variants = []
+    for v in conn.execute("SELECT * FROM product_variants WHERE product_id=? "
+                          "ORDER BY is_default DESC, name COLLATE NOCASE, id", (pid,)).fetchall():
+        vd = _cat_variant_public(v)
+        prices = conn.execute(
+            "SELECT pp.*, pl.name AS list_name, pl.is_default AS list_is_default, pl.active AS list_active "
+            "FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id "
+            "WHERE pp.variant_id=? ORDER BY pl.name COLLATE NOCASE, pp.valid_from, pp.id", (v["id"],)).fetchall()
+        vd["prices"] = [_cat_price_public(p) for p in prices]
+        variants.append(vd)
+    d["variants"] = variants
+    return d
+
+
+def _cat_category_descendants(conn, root_id):
+    out = [root_id]
+    frontier = [root_id]
+    while frontier:
+        marks = ",".join("?" * len(frontier))
+        nxt = [r[0] for r in conn.execute(
+            "SELECT id FROM product_categories WHERE parent_id IN (%s)" % marks, frontier).fetchall()]
+        frontier = [x for x in nxt if x not in out]
+        out.extend(frontier)
+    return out
+
+
+def _cat_price_overlap(conn, variant_id, price_list_id, vf, vt, exclude_id=""):
+    rows = conn.execute(
+        "SELECT id, valid_from, valid_to FROM product_prices "
+        "WHERE variant_id=? AND price_list_id=? AND active=1 AND id<>?",
+        (variant_id, price_list_id, exclude_id)).fetchall()
+    for r in rows:
+        if _cat_ranges_overlap(vf, vt, r["valid_from"], r["valid_to"]):
+            return r["id"]
+    return None
+
+
+def _cat_variant_detail(conn, vid):
+    row = conn.execute("SELECT * FROM product_variants WHERE id=?", (vid,)).fetchone()
+    if row is None:
+        return None
+    d = _cat_variant_public(row)
+    prices = conn.execute(
+        "SELECT pp.*, pl.name AS list_name, pl.is_default AS list_is_default, pl.active AS list_active "
+        "FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id "
+        "WHERE pp.variant_id=? ORDER BY pl.name COLLATE NOCASE, pp.valid_from, pp.id", (vid,)).fetchall()
+    d["prices"] = [_cat_price_public(p) for p in prices]
+    return d
+
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -3251,6 +3543,1213 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _catalog_admin(self, resource):
+        user = self.require_admin()
+        if not user:
+            self.audit("products.admin_denied", resource)
+            return None
+        return user
+
+    def _products_route(self, method, path, q):
+        """Rutas del dominio central de Productos (/api/products/*).
+
+        Lectura: cualquier sesion autenticada del tenant. Mutaciones: solo
+        administradores (el backend manda). Todo vive en la BD del tenant;
+        los IDs se resuelven siempre dentro de esa BD."""
+        def qp(name, default=""):
+            return clean_str((q.get(name) or [default])[0], 80)
+
+        # ---------------- categorias -> /api/products/categories ----------------
+        if path == "/api/products/categories":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    rows = conn.execute("SELECT * FROM product_categories ORDER BY name COLLATE NOCASE, id").fetchall()
+                    self.json({"categories": [_cat_category_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._catalog_admin("products:category_create")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 120)
+                if not name:
+                    self.json({"error": "nombre requerido"}, 400)
+                    return True
+                description = clean_str(data.get("description"), 400)
+                parent_id = clean_str(data.get("parent_id"), 64) or None
+                okb, active = _org_bool(data, "active", 1)
+                if not okb:
+                    self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    if parent_id:
+                        prow = conn.execute("SELECT * FROM product_categories WHERE id=?", (parent_id,)).fetchone()
+                        if not prow:
+                            conn.rollback()
+                            self.json({"error": "categoria padre no encontrada"}, 404)
+                            return True
+                        if not prow["active"]:
+                            conn.rollback()
+                            self.json({"error": "la categoria padre esta inactiva"}, 400)
+                            return True
+                    if conn.execute("SELECT 1 FROM product_categories WHERE parent_id IS ? AND name=? COLLATE NOCASE",
+                                    (parent_id, name)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una categoria con ese nombre en el mismo nivel"}, 409)
+                        return True
+                    ts = _cat_now()
+                    cid = new_id("pcat_")
+                    conn.execute("INSERT INTO product_categories (id,name,description,parent_id,active,created_by,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?,?)",
+                                 (cid, name, description, parent_id, active, user["id"], ts, ts))
+                    conn.commit()
+                    row = conn.execute("SELECT * FROM product_categories WHERE id=?", (cid,)).fetchone()
+                    self.audit("products.category_create", cid, {"name": name, "parent_id": parent_id or ""})
+                    self.json({"category": _cat_category_public(row)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/products/categories/([A-Za-z0-9_]+)$", path)
+        if m:
+            cid = m.group(1)
+            if method == "PATCH":
+                user = self._catalog_admin("products:category_update:" + cid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM product_categories WHERE id=?", (cid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "categoria no encontrada"}, 404)
+                        return True
+                    base = clean_str(data.get("base_updated_at"), 40)
+                    if base and base != row["updated_at"]:
+                        conn.rollback()
+                        self.json({"error": "conflicto: la categoria cambio en el servidor", "code": "conflict",
+                                   "current": _cat_category_public(row)}, 409)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 120)
+                    if not name:
+                        conn.rollback()
+                        self.json({"error": "nombre requerido"}, 400)
+                        return True
+                    description = clean_str(data.get("description", row["description"]), 400)
+                    parent_id = row["parent_id"] or None
+                    if "parent_id" in data:
+                        parent_id = clean_str(data.get("parent_id"), 64) or None
+                    if parent_id:
+                        if parent_id == cid:
+                            conn.rollback()
+                            self.json({"error": "una categoria no puede ser su propia categoria padre"}, 400)
+                            return True
+                        prow = conn.execute("SELECT * FROM product_categories WHERE id=?", (parent_id,)).fetchone()
+                        if not prow:
+                            conn.rollback()
+                            self.json({"error": "categoria padre no encontrada"}, 404)
+                            return True
+                        if not prow["active"]:
+                            conn.rollback()
+                            self.json({"error": "la categoria padre esta inactiva"}, 400)
+                            return True
+                        # Prevencion de ciclos: el nuevo padre no puede ser descendiente de esta categoria.
+                        walk = parent_id
+                        seen = set()
+                        while walk and walk not in seen:
+                            if walk == cid:
+                                conn.rollback()
+                                self.json({"error": "ciclo jerarquico: la categoria padre seria descendiente de si misma"}, 400)
+                                return True
+                            seen.add(walk)
+                            pr = conn.execute("SELECT parent_id FROM product_categories WHERE id=?", (walk,)).fetchone()
+                            walk = (pr["parent_id"] or None) if pr else None
+                    if conn.execute("SELECT 1 FROM product_categories WHERE parent_id IS ? AND name=? COLLATE NOCASE AND id<>?",
+                                    (parent_id, name, cid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una categoria con ese nombre en el mismo nivel"}, 409)
+                        return True
+                    okb, active = _org_bool(data, "active", row["active"])
+                    if not okb:
+                        conn.rollback()
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    conn.execute("UPDATE product_categories SET name=?, description=?, parent_id=?, active=?, updated_at=? WHERE id=?",
+                                 (name, description, parent_id, active, _cat_now(), cid))
+                    conn.commit()
+                    out = conn.execute("SELECT * FROM product_categories WHERE id=?", (cid,)).fetchone()
+                    if active != row["active"]:
+                        self.audit("products.category_activate" if active else "products.category_deactivate", cid, {"name": name})
+                    else:
+                        self.audit("products.category_update", cid, {"name": name})
+                    self.json({"category": _cat_category_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:category_delete:" + cid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM product_categories WHERE id=?", (cid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "categoria no encontrada"}, 404)
+                        return True
+                    if conn.execute("SELECT 1 FROM product_categories WHERE parent_id=?", (cid,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "la categoria tiene subcategorias: no se elimina fisicamente (desactivala)"}, 409)
+                        return True
+                    if conn.execute("SELECT 1 FROM products WHERE category_id=?", (cid,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "la categoria esta en uso por productos: no se elimina fisicamente (desactivala)"}, 409)
+                        return True
+                    conn.execute("DELETE FROM product_categories WHERE id=?", (cid,))
+                    conn.commit()
+                    self.audit("products.category_delete", cid, {"name": row["name"]})
+                    self.json({"ok": True})
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        # ---------------- unidades -> /api/products/units ----------------
+        if path == "/api/products/units/convert":
+            if method in ("GET", "POST"):
+                user = self.require_auth()
+                if not user:
+                    return True
+                if method == "POST":
+                    data = self.body()
+                    if data is None:
+                        self.json({"error": "datos invalidos"}, 400)
+                        return True
+                else:
+                    data = {"from": qp("from"), "to": qp("to"), "quantity": qp("quantity", qp("qty"))}
+                from_ref = clean_str(data.get("from"), 40)
+                to_ref = clean_str(data.get("to"), 40)
+                qty = _cat_decimal(data.get("quantity", data.get("qty")), allow_zero=True)
+                if not from_ref or not to_ref:
+                    self.json({"error": "indica unidad de origen y destino"}, 400)
+                    return True
+                if qty is None:
+                    self.json({"error": "cantidad invalida (decimal no negativo)"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    def _unit(ref):
+                        return conn.execute("SELECT * FROM units_of_measure WHERE id=? OR UPPER(code)=?", (ref, ref.upper())).fetchone()
+                    fu = _unit(from_ref)
+                    tu = _unit(to_ref)
+                    if not fu or not tu:
+                        self.json({"error": "unidad no encontrada"}, 404)
+                        return True
+                    if fu["dimension"] != tu["dimension"]:
+                        self.json({"error": "unidades incompatibles: distinta dimension (%s vs %s)" % (fu["dimension"], tu["dimension"])}, 400)
+                        return True
+                    with localcontext() as ctx:
+                        ctx.prec = 28
+                        val = qty * Decimal(fu["factor_to_base"]) / Decimal(tu["factor_to_base"])
+                    if val != val.to_integral_value() and -val.as_tuple().exponent > 12:
+                        val = val.quantize(Decimal("0.000000000001"), rounding=ROUND_HALF_UP)
+                    self.json({"from": fu["code"], "to": tu["code"], "dimension": fu["dimension"],
+                               "quantity": _cat_decimal_str(qty), "result": _cat_decimal_str(val)})
+                finally:
+                    conn.close()
+                return True
+            return False
+        if path == "/api/products/units":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    dim = qp("dimension").lower()
+                    if dim:
+                        rows = conn.execute("SELECT * FROM units_of_measure WHERE dimension=? ORDER BY name COLLATE NOCASE, code", (dim,)).fetchall()
+                    else:
+                        rows = conn.execute("SELECT * FROM units_of_measure ORDER BY dimension, name COLLATE NOCASE, code").fetchall()
+                    self.json({"units": [_cat_unit_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._catalog_admin("products:unit_create")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                code = clean_str(data.get("code"), 20).upper()
+                if not re.match(r"^[A-Z0-9][A-Z0-9._-]{0,19}$", code):
+                    self.json({"error": "codigo de unidad invalido"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 80)
+                if not name:
+                    self.json({"error": "nombre requerido"}, 400)
+                    return True
+                dimension = clean_str(data.get("dimension"), 40).lower()
+                if not re.match(r"^[a-z][a-z0-9_-]{1,39}$", dimension):
+                    self.json({"error": "dimension invalida"}, 400)
+                    return True
+                factor = _cat_decimal(data.get("factor_to_base"))
+                if factor is None:
+                    self.json({"error": "factor_to_base invalido (decimal exacto > 0)"}, 400)
+                    return True
+                factor_s = _cat_decimal_str(factor)
+                okb, active = _org_bool(data, "active", 1)
+                if not okb:
+                    self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    if conn.execute("SELECT 1 FROM units_of_measure WHERE UPPER(code)=?", (code,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una unidad con ese codigo"}, 409)
+                        return True
+                    ts = _cat_now()
+                    uid = new_id("uom_")
+                    conn.execute("INSERT INTO units_of_measure (id,code,name,dimension,factor_to_base,active,created_by,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?)",
+                                 (uid, code, name, dimension, factor_s, active, user["id"], ts, ts))
+                    conn.commit()
+                    row = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (uid,)).fetchone()
+                    self.audit("products.unit_create", uid, {"code": code, "dimension": dimension, "factor": factor_s})
+                    self.json({"unit": _cat_unit_public(row)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/products/units/([A-Za-z0-9_]+)$", path)
+        if m:
+            uid = m.group(1)
+            if method == "PATCH":
+                user = self._catalog_admin("products:unit_update:" + uid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (uid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "unidad no encontrada"}, 404)
+                        return True
+                    base = clean_str(data.get("base_updated_at"), 40)
+                    if base and base != row["updated_at"]:
+                        conn.rollback()
+                        self.json({"error": "conflicto: la unidad cambio en el servidor", "code": "conflict",
+                                   "current": _cat_unit_public(row)}, 409)
+                        return True
+                    if "dimension" in data and clean_str(data.get("dimension"), 40).lower() != row["dimension"]:
+                        conn.rollback()
+                        self.json({"error": "la dimension de una unidad no se puede cambiar; crea una unidad nueva"}, 400)
+                        return True
+                    if "factor_to_base" in data:
+                        factor = _cat_decimal(data.get("factor_to_base"))
+                        if factor is None or _cat_decimal_str(factor) != row["factor_to_base"]:
+                            conn.rollback()
+                            self.json({"error": "el factor de conversion es inmutable para no alterar documentos/movimientos; crea una unidad nueva"}, 400)
+                            return True
+                    code = clean_str(data.get("code", row["code"]), 20).upper()
+                    if not re.match(r"^[A-Z0-9][A-Z0-9._-]{0,19}$", code):
+                        conn.rollback()
+                        self.json({"error": "codigo de unidad invalido"}, 400)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 80)
+                    if not name:
+                        conn.rollback()
+                        self.json({"error": "nombre requerido"}, 400)
+                        return True
+                    okb, active = _org_bool(data, "active", row["active"])
+                    if not okb:
+                        conn.rollback()
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    if conn.execute("SELECT 1 FROM units_of_measure WHERE UPPER(code)=? AND id<>?", (code, uid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una unidad con ese codigo"}, 409)
+                        return True
+                    conn.execute("UPDATE units_of_measure SET code=?, name=?, active=?, updated_at=? WHERE id=?",
+                                 (code, name, active, _cat_now(), uid))
+                    conn.commit()
+                    out = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (uid,)).fetchone()
+                    if active != row["active"]:
+                        self.audit("products.unit_activate" if active else "products.unit_deactivate", uid, {"code": code})
+                    else:
+                        self.audit("products.unit_update", uid, {"code": code})
+                    self.json({"unit": _cat_unit_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:unit_delete:" + uid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (uid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "unidad no encontrada"}, 404)
+                        return True
+                    if conn.execute("SELECT 1 FROM products WHERE unit_id=?", (uid,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "la unidad esta en uso por productos: no se elimina fisicamente (desactivala)"}, 409)
+                        return True
+                    conn.execute("DELETE FROM units_of_measure WHERE id=?", (uid,))
+                    conn.commit()
+                    self.audit("products.unit_delete", uid, {"code": row["code"]})
+                    self.json({"ok": True})
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        # ---------------- listas de precios -> /api/products/price-lists ----------------
+        if path == "/api/products/price-lists":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    rows = conn.execute("SELECT * FROM price_lists ORDER BY is_default DESC, name COLLATE NOCASE, id").fetchall()
+                    self.json({"price_lists": [_cat_pricelist_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._catalog_admin("products:pricelist_create")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 80)
+                if not name:
+                    self.json({"error": "nombre requerido"}, 400)
+                    return True
+                description = clean_str(data.get("description"), 300)
+                okb, active = _org_bool(data, "active", 1)
+                okd, is_def = _org_bool(data, "is_default", 0)
+                if not okb or not okd:
+                    self.json({"error": "active/is_default deben ser booleanos (true/false)"}, 400)
+                    return True
+                if is_def and not active:
+                    self.json({"error": "una lista predeterminada debe estar activa"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    if conn.execute("SELECT 1 FROM price_lists WHERE name=? COLLATE NOCASE", (name,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una lista de precios con ese nombre"}, 409)
+                        return True
+                    ts = _cat_now()
+                    plid = new_id("pl_")
+                    if is_def:
+                        conn.execute("UPDATE price_lists SET is_default=0 WHERE is_default=1")
+                    conn.execute("INSERT INTO price_lists (id,name,description,active,is_default,created_by,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?,?)",
+                                 (plid, name, description, active, is_def, user["id"], ts, ts))
+                    conn.commit()
+                    row = conn.execute("SELECT * FROM price_lists WHERE id=?", (plid,)).fetchone()
+                    self.audit("products.pricelist_create", plid, {"name": name, "is_default": bool(is_def)})
+                    self.json({"price_list": _cat_pricelist_public(row)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/products/price-lists/([A-Za-z0-9_]+)$", path)
+        if m:
+            plid = m.group(1)
+            if method == "PATCH":
+                user = self._catalog_admin("products:pricelist_update:" + plid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM price_lists WHERE id=?", (plid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "lista de precios no encontrada"}, 404)
+                        return True
+                    base = clean_str(data.get("base_updated_at"), 40)
+                    if base and base != row["updated_at"]:
+                        conn.rollback()
+                        self.json({"error": "conflicto: la lista cambio en el servidor", "code": "conflict",
+                                   "current": _cat_pricelist_public(row)}, 409)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 80)
+                    if not name:
+                        conn.rollback()
+                        self.json({"error": "nombre requerido"}, 400)
+                        return True
+                    description = clean_str(data.get("description", row["description"]), 300)
+                    okb, active = _org_bool(data, "active", row["active"])
+                    okd, is_def = _org_bool(data, "is_default", row["is_default"])
+                    if not okb or not okd:
+                        conn.rollback()
+                        self.json({"error": "active/is_default deben ser booleanos (true/false)"}, 400)
+                        return True
+                    if is_def and not active:
+                        conn.rollback()
+                        self.json({"error": "una lista predeterminada debe estar activa"}, 400)
+                        return True
+                    if row["is_default"] and not is_def:
+                        conn.rollback()
+                        self.json({"error": "debe existir una lista predeterminada; marca primero otra lista"}, 400)
+                        return True
+                    if row["is_default"] and not active:
+                        conn.rollback()
+                        self.json({"error": "una lista predeterminada no puede desactivarse; elige otra predeterminada primero"}, 400)
+                        return True
+                    if conn.execute("SELECT 1 FROM price_lists WHERE name=? COLLATE NOCASE AND id<>?", (name, plid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una lista de precios con ese nombre"}, 409)
+                        return True
+                    if is_def:
+                        conn.execute("UPDATE price_lists SET is_default=0 WHERE is_default=1 AND id<>?", (plid,))
+                    conn.execute("UPDATE price_lists SET name=?, description=?, active=?, is_default=?, updated_at=? WHERE id=?",
+                                 (name, description, active, is_def, _cat_now(), plid))
+                    conn.commit()
+                    out = conn.execute("SELECT * FROM price_lists WHERE id=?", (plid,)).fetchone()
+                    if active != row["active"]:
+                        self.audit("products.pricelist_activate" if active else "products.pricelist_deactivate", plid, {"name": name})
+                    else:
+                        self.audit("products.pricelist_update", plid, {"name": name, "is_default": bool(is_def)})
+                    self.json({"price_list": _cat_pricelist_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:pricelist_delete:" + plid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM price_lists WHERE id=?", (plid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "lista de precios no encontrada"}, 404)
+                        return True
+                    if row["is_default"]:
+                        conn.rollback()
+                        self.json({"error": "la lista predeterminada no se elimina; elige otra predeterminada primero"}, 409)
+                        return True
+                    if conn.execute("SELECT 1 FROM product_prices WHERE price_list_id=?", (plid,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "la lista tiene precios: no se elimina fisicamente (desactivala)"}, 409)
+                        return True
+                    conn.execute("DELETE FROM price_lists WHERE id=?", (plid,))
+                    conn.commit()
+                    self.audit("products.pricelist_delete", plid, {"name": row["name"]})
+                    self.json({"ok": True})
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        # ---------------- precios -> /api/products/prices ----------------
+        if path == "/api/products/prices":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    vid_f = qp("variant_id")
+                    pl_f = qp("price_list_id")
+                    sql = ("SELECT pp.*, pl.name AS list_name, pl.is_default AS list_is_default, pl.active AS list_active "
+                           "FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id WHERE 1=1")
+                    params = []
+                    if vid_f:
+                        sql += " AND pp.variant_id=?"
+                        params.append(vid_f)
+                    if pl_f:
+                        sql += " AND pp.price_list_id=?"
+                        params.append(pl_f)
+                    sql += " ORDER BY pp.variant_id, pl.name COLLATE NOCASE, pp.valid_from, pp.id"
+                    rows = conn.execute(sql, params).fetchall()
+                    self.json({"prices": [_cat_price_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._catalog_admin("products:price_set")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                variant_id = clean_str(data.get("variant_id"), 64)
+                price_list_id = clean_str(data.get("price_list_id"), 64)
+                cents = _cat_price_cents(data.get("price_cents"))
+                if not variant_id or not price_list_id:
+                    self.json({"error": "variant_id y price_list_id son requeridos"}, 400)
+                    return True
+                if cents is None:
+                    self.json({"error": "price_cents debe ser un entero no negativo (sin decimales)"}, 400)
+                    return True
+                vf = _cat_date(data.get("valid_from", ""))
+                vt = _cat_date(data.get("valid_to", ""))
+                if vf is None or vt is None:
+                    self.json({"error": "fechas de vigencia invalidas (AAAA-MM-DD)"}, 400)
+                    return True
+                if vf and vt and vf >= vt:
+                    self.json({"error": "valid_to debe ser posterior a valid_from (intervalo semiabierto)"}, 400)
+                    return True
+                okb, active = _org_bool(data, "active", 1)
+                if not okb:
+                    self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    vrow = conn.execute("SELECT * FROM product_variants WHERE id=?", (variant_id,)).fetchone()
+                    if not vrow:
+                        conn.rollback()
+                        self.json({"error": "variante no encontrada"}, 404)
+                        return True
+                    prow = conn.execute("SELECT * FROM products WHERE id=?", (vrow["product_id"],)).fetchone()
+                    lrow = conn.execute("SELECT * FROM price_lists WHERE id=?", (price_list_id,)).fetchone()
+                    if not lrow:
+                        conn.rollback()
+                        self.json({"error": "lista de precios no encontrada"}, 404)
+                        return True
+                    if active:
+                        if not vrow["active"] or (prow and not prow["active"]):
+                            conn.rollback()
+                            self.json({"error": "no se asigna precio a una variante/producto inactivo"}, 400)
+                            return True
+                        if not lrow["active"]:
+                            conn.rollback()
+                            self.json({"error": "la lista de precios esta inactiva"}, 400)
+                            return True
+                    if _cat_price_overlap(conn, variant_id, price_list_id, vf, vt):
+                        conn.rollback()
+                        self.json({"error": "la vigencia se solapa con otro precio activo de la misma variante y lista"}, 409)
+                        return True
+                    ts = _cat_now()
+                    pid = new_id("ppr_")
+                    conn.execute("INSERT INTO product_prices (id,variant_id,price_list_id,price_cents,valid_from,valid_to,active,created_by,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                 (pid, variant_id, price_list_id, cents, vf, vt, active, user["id"], ts, ts))
+                    conn.commit()
+                    out = conn.execute("SELECT pp.*, pl.name AS list_name, pl.is_default AS list_is_default, pl.active AS list_active "
+                                       "FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id WHERE pp.id=?", (pid,)).fetchone()
+                    self.audit("products.price_set", pid, {"variant_id": variant_id, "price_list_id": price_list_id,
+                                                           "price_cents": cents, "valid_from": vf, "valid_to": vt})
+                    self.json({"price": _cat_price_public(out)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/products/prices/([A-Za-z0-9_]+)$", path)
+        if m:
+            pid = m.group(1)
+            if method == "PATCH":
+                user = self._catalog_admin("products:price_update:" + pid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM product_prices WHERE id=?", (pid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "precio no encontrado"}, 404)
+                        return True
+                    base = clean_str(data.get("base_updated_at"), 40)
+                    if base and base != row["updated_at"]:
+                        conn.rollback()
+                        self.json({"error": "conflicto: el precio cambio en el servidor", "code": "conflict",
+                                   "current": _cat_price_public(row)}, 409)
+                        return True
+                    cents = row["price_cents"]
+                    if "price_cents" in data:
+                        cents = _cat_price_cents(data.get("price_cents"))
+                        if cents is None:
+                            conn.rollback()
+                            self.json({"error": "price_cents debe ser un entero no negativo (sin decimales)"}, 400)
+                            return True
+                    vf = _cat_date(data.get("valid_from", row["valid_from"]))
+                    vt = _cat_date(data.get("valid_to", row["valid_to"]))
+                    if vf is None or vt is None:
+                        conn.rollback()
+                        self.json({"error": "fechas de vigencia invalidas (AAAA-MM-DD)"}, 400)
+                        return True
+                    if vf and vt and vf >= vt:
+                        conn.rollback()
+                        self.json({"error": "valid_to debe ser posterior a valid_from (intervalo semiabierto)"}, 400)
+                        return True
+                    okb, active = _org_bool(data, "active", row["active"])
+                    if not okb:
+                        conn.rollback()
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    if active:
+                        vrow = conn.execute("SELECT * FROM product_variants WHERE id=?", (row["variant_id"],)).fetchone()
+                        prow = conn.execute("SELECT * FROM products WHERE id=?", (vrow["product_id"],)).fetchone() if vrow else None
+                        lrow = conn.execute("SELECT * FROM price_lists WHERE id=?", (row["price_list_id"],)).fetchone()
+                        if not vrow or not vrow["active"] or (prow and not prow["active"]):
+                            conn.rollback()
+                            self.json({"error": "no se activa precio de una variante/producto inactivo"}, 400)
+                            return True
+                        if not lrow or not lrow["active"]:
+                            conn.rollback()
+                            self.json({"error": "la lista de precios esta inactiva"}, 400)
+                            return True
+                        if _cat_price_overlap(conn, row["variant_id"], row["price_list_id"], vf, vt, exclude_id=pid):
+                            conn.rollback()
+                            self.json({"error": "la vigencia se solapa con otro precio activo de la misma variante y lista"}, 409)
+                            return True
+                    conn.execute("UPDATE product_prices SET price_cents=?, valid_from=?, valid_to=?, active=?, updated_at=? WHERE id=?",
+                                 (cents, vf, vt, active, _cat_now(), pid))
+                    conn.commit()
+                    out = conn.execute("SELECT pp.*, pl.name AS list_name, pl.is_default AS list_is_default, pl.active AS list_active "
+                                       "FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id WHERE pp.id=?", (pid,)).fetchone()
+                    self.audit("products.price_update", pid, {"price_cents": cents, "valid_from": vf, "valid_to": vt,
+                                                              "active": bool(active)})
+                    self.json({"price": _cat_price_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:price_delete:" + pid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    row = conn.execute("SELECT * FROM product_prices WHERE id=?", (pid,)).fetchone()
+                    self.json({"error": "el precio es historial: no se elimina fisicamente (desactivalo)"}, 409 if row else 404)
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        # ---------------- variantes -> /api/products/{pid}/variants[/{vid}] ----------------
+        m = re.match(r"^/api/products/([A-Za-z0-9_]+)/variants$", path)
+        if m and method == "POST":
+            pid = m.group(1)
+            user = self._catalog_admin("products:variant_create:" + pid)
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            if "is_default" in data:
+                self.json({"error": "is_default es interno: la variante predeterminada se crea con el producto"}, 400)
+                return True
+            attrs_json = _cat_attrs_canon(data.get("attributes"))
+            if attrs_json is None or attrs_json == "{}":
+                self.json({"error": "attributes debe ser un objeto JSON {atributo: valor} no vacio"}, 400)
+                return True
+            try:
+                attrs = json.loads(attrs_json)
+            except Exception:
+                attrs = {}
+            name = clean_str(data.get("name"), 160) or " / ".join("%s: %s" % (k, attrs[k]) for k in sorted(attrs))
+            sku = clean_str(data.get("sku"), 60)
+            barcode = clean_str(data.get("barcode"), 60)
+            okb, active = _org_bool(data, "active", 1)
+            if not okb:
+                self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                return True
+            conn = self.db()
+            try:
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError:
+                    pass
+                prow = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+                if not prow:
+                    conn.rollback()
+                    self.json({"error": "producto no encontrado"}, 404)
+                    return True
+                if not prow["active"]:
+                    conn.rollback()
+                    self.json({"error": "el producto esta inactivo: no acepta variantes nuevas"}, 400)
+                    return True
+                if sku and conn.execute("SELECT 1 FROM product_variants WHERE sku=? COLLATE NOCASE", (sku,)).fetchone():
+                    conn.rollback()
+                    self.json({"error": "ya existe una variante con ese SKU"}, 409)
+                    return True
+                if barcode and conn.execute("SELECT 1 FROM product_variants WHERE barcode=? COLLATE NOCASE", (barcode,)).fetchone():
+                    conn.rollback()
+                    self.json({"error": "ya existe una variante con ese codigo de barras"}, 409)
+                    return True
+                if conn.execute("SELECT 1 FROM product_variants WHERE product_id=? AND attributes_json=?",
+                                (pid, attrs_json)).fetchone():
+                    conn.rollback()
+                    self.json({"error": "ya existe una variante con esos atributos en el producto"}, 409)
+                    return True
+                ts = _cat_now()
+                vid = new_id("pvr_")
+                conn.execute("INSERT INTO product_variants (id,product_id,name,sku,barcode,attributes_json,is_default,active,created_at,updated_at) "
+                             "VALUES (?,?,?,?,?,?,0,?,?,?)",
+                             (vid, pid, name, sku, barcode, attrs_json, active, ts, ts))
+                conn.commit()
+                self.audit("products.variant_create", vid, {"product_id": pid, "name": name, "sku": sku})
+                self.json({"variant": _cat_variant_detail(conn, vid)}, 201)
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/products/([A-Za-z0-9_]+)/variants/([A-Za-z0-9_]+)$", path)
+        if m:
+            pid, vid = m.group(1), m.group(2)
+            if method == "PATCH":
+                user = self._catalog_admin("products:variant_update:" + vid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM product_variants WHERE id=? AND product_id=?", (vid, pid)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "variante no encontrada"}, 404)
+                        return True
+                    base = clean_str(data.get("base_updated_at"), 40)
+                    if base and base != row["updated_at"]:
+                        conn.rollback()
+                        self.json({"error": "conflicto: la variante cambio en el servidor", "code": "conflict",
+                                   "current": _cat_variant_public(row)}, 409)
+                        return True
+                    if "product_id" in data and clean_str(data.get("product_id"), 64) not in ("", pid):
+                        conn.rollback()
+                        self.json({"error": "una variante no puede moverse a otro producto"}, 400)
+                        return True
+                    if "is_default" in data:
+                        okd, is_def_in = _org_bool(data, "is_default", row["is_default"])
+                        if not okd or is_def_in != row["is_default"]:
+                            conn.rollback()
+                            self.json({"error": "is_default es interno y no se modifica por la API"}, 400)
+                            return True
+                    name = clean_str(data.get("name", row["name"]), 160) or row["name"]
+                    if not name:
+                        conn.rollback()
+                        self.json({"error": "nombre requerido"}, 400)
+                        return True
+                    sku = clean_str(data.get("sku", row["sku"]), 60)
+                    barcode = clean_str(data.get("barcode", row["barcode"]), 60)
+                    attrs_json = row["attributes_json"]
+                    if "attributes" in data:
+                        new_attrs = _cat_attrs_canon(data.get("attributes"))
+                        if new_attrs is None:
+                            conn.rollback()
+                            self.json({"error": "attributes invalido"}, 400)
+                            return True
+                        if row["is_default"] and new_attrs != "{}":
+                            conn.rollback()
+                            self.json({"error": "la variante predeterminada no lleva atributos"}, 400)
+                            return True
+                        if not row["is_default"] and new_attrs == "{}":
+                            conn.rollback()
+                            self.json({"error": "attributes debe ser un objeto JSON {atributo: valor} no vacio"}, 400)
+                            return True
+                        attrs_json = new_attrs
+                    okb, active = _org_bool(data, "active", row["active"])
+                    if not okb:
+                        conn.rollback()
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    if not active and row["is_default"]:
+                        conn.rollback()
+                        self.json({"error": "la variante predeterminada no puede desactivarse (desactiva el producto)"}, 400)
+                        return True
+                    if active and not row["active"]:
+                        prow = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+                        if not prow or not prow["active"]:
+                            conn.rollback()
+                            self.json({"error": "no se reactiva una variante de un producto inactivo"}, 400)
+                            return True
+                    if sku and conn.execute("SELECT 1 FROM product_variants WHERE sku=? COLLATE NOCASE AND id<>?", (sku, vid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una variante con ese SKU"}, 409)
+                        return True
+                    if barcode and conn.execute("SELECT 1 FROM product_variants WHERE barcode=? COLLATE NOCASE AND id<>?", (barcode, vid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una variante con ese codigo de barras"}, 409)
+                        return True
+                    if attrs_json != row["attributes_json"] and conn.execute(
+                            "SELECT 1 FROM product_variants WHERE product_id=? AND attributes_json=? AND id<>?",
+                            (pid, attrs_json, vid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe una variante con esos atributos en el producto"}, 409)
+                        return True
+                    conn.execute("UPDATE product_variants SET name=?, sku=?, barcode=?, attributes_json=?, active=?, updated_at=? WHERE id=?",
+                                 (name, sku, barcode, attrs_json, active, _cat_now(), vid))
+                    conn.commit()
+                    self.audit("products.variant_update", vid,
+                               {"product_id": pid, "name": name, "sku": sku, "active": bool(active)})
+                    self.json({"variant": _cat_variant_detail(conn, vid)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:variant_delete:" + vid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    row = conn.execute("SELECT * FROM product_variants WHERE id=? AND product_id=?", (vid, pid)).fetchone()
+                    self.json({"error": "la variante se conserva por historial: no se elimina fisicamente (desactivala)"},
+                              409 if row else 404)
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        # ---------------- productos -> /api/products y /api/products/{id} ----------------
+        if path == "/api/products":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                try:
+                    limit = int(qp("limit", "100"))
+                    offset = int(qp("offset", "0"))
+                except ValueError:
+                    self.json({"error": "limit/offset invalidos"}, 400)
+                    return True
+                if not (1 <= limit <= 200) or offset < 0:
+                    self.json({"error": "limit debe estar entre 1 y 200 y offset >= 0"}, 400)
+                    return True
+                term = qp("q")
+                ptype = qp("type").lower()
+                if ptype and ptype not in ("product", "service"):
+                    self.json({"error": "type invalido (product/service)"}, 400)
+                    return True
+                cat_f = qp("category_id")
+                act_raw = qp("active").lower()
+                if act_raw in ("", "todos", "all"):
+                    act_f = None
+                elif act_raw in ("1", "true"):
+                    act_f = 1
+                elif act_raw in ("0", "false"):
+                    act_f = 0
+                else:
+                    self.json({"error": "active invalido (true/false)"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    where = []
+                    params = []
+                    if ptype:
+                        where.append("p.type=?")
+                        params.append(ptype)
+                    if cat_f:
+                        if not conn.execute("SELECT 1 FROM product_categories WHERE id=?", (cat_f,)).fetchone():
+                            self.json({"error": "categoria no encontrada"}, 404)
+                            return True
+                        ids = _cat_category_descendants(conn, cat_f)
+                        where.append("p.category_id IN (%s)" % ",".join("?" * len(ids)))
+                        params.extend(ids)
+                    if act_f is not None:
+                        where.append("p.active=?")
+                        params.append(act_f)
+                    if term:
+                        like = "%" + term + "%"
+                        where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE OR EXISTS ("
+                                     "SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND "
+                                     "(v.sku LIKE ? COLLATE NOCASE OR v.barcode LIKE ? COLLATE NOCASE OR v.name LIKE ? COLLATE NOCASE)))")
+                        params.extend([like, like, like, like, like])
+                    wsql = (" WHERE " + " AND ".join(where)) if where else ""
+                    total = conn.execute("SELECT COUNT(*) FROM products p" + wsql, params).fetchone()[0]
+                    rows = conn.execute("SELECT p.* FROM products p" + wsql +
+                                        " ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?",
+                                        params + [limit, offset]).fetchall()
+                    cats = {r["id"]: r for r in conn.execute("SELECT * FROM product_categories").fetchall()}
+                    units = {r["id"]: r for r in conn.execute("SELECT * FROM units_of_measure").fetchall()}
+                    out = []
+                    for r in rows:
+                        d = _cat_product_public(r)
+                        c = cats.get(d["category_id"])
+                        u = units.get(d["unit_id"])
+                        d["category_name"] = c["name"] if c else ""
+                        d["unit_name"] = u["name"] if u else ""
+                        d["unit_code"] = u["code"] if u else ""
+                        d["variants_count"] = conn.execute("SELECT COUNT(*) FROM product_variants WHERE product_id=?", (r["id"],)).fetchone()[0]
+                        dv = conn.execute("SELECT id,name,sku,barcode,is_default FROM product_variants WHERE product_id=? "
+                                          "ORDER BY is_default DESC, name COLLATE NOCASE, id LIMIT 1", (r["id"],)).fetchone()
+                        d["default_variant"] = ({"id": dv["id"], "name": dv["name"], "sku": dv["sku"],
+                                                 "barcode": dv["barcode"], "is_default": bool(dv["is_default"])} if dv else None)
+                        out.append(d)
+                    self.json({"products": out, "pagination": {"total": total, "limit": limit, "offset": offset,
+                                                              "has_more": offset + len(out) < total}})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._catalog_admin("products:product_create")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 160)
+                if not name:
+                    self.json({"error": "nombre requerido"}, 400)
+                    return True
+                description = clean_str(data.get("description"), 600)
+                code = clean_str(data.get("code"), 60)
+                ptype = clean_str(data.get("type") or "product", 20).lower()
+                if ptype not in ("product", "service"):
+                    self.json({"error": "type invalido (product/service)"}, 400)
+                    return True
+                category_id = clean_str(data.get("category_id"), 64) or None
+                unit_id = clean_str(data.get("unit_id"), 64)
+                if not unit_id:
+                    self.json({"error": "unit_id (unidad de medida base) requerido"}, 400)
+                    return True
+                okb, active = _org_bool(data, "active", 1)
+                if not okb:
+                    self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    if category_id:
+                        crow = conn.execute("SELECT * FROM product_categories WHERE id=?", (category_id,)).fetchone()
+                        if not crow:
+                            conn.rollback()
+                            self.json({"error": "categoria no encontrada"}, 404)
+                            return True
+                        if not crow["active"]:
+                            conn.rollback()
+                            self.json({"error": "la categoria esta inactiva"}, 400)
+                            return True
+                    urow = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (unit_id,)).fetchone()
+                    if not urow:
+                        conn.rollback()
+                        self.json({"error": "unidad de medida no encontrada"}, 404)
+                        return True
+                    if not urow["active"]:
+                        conn.rollback()
+                        self.json({"error": "la unidad de medida esta inactiva"}, 400)
+                        return True
+                    if code and conn.execute("SELECT 1 FROM products WHERE code=? COLLATE NOCASE", (code,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe un producto con ese codigo"}, 409)
+                        return True
+                    ts = _cat_now()
+                    pid = new_id("prd_")
+                    conn.execute("INSERT INTO products (id,name,description,code,type,category_id,unit_id,active,created_by,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                 (pid, name, description, code, ptype, category_id, unit_id, active, user["id"], ts, ts))
+                    conn.execute("INSERT INTO product_variants (id,product_id,name,sku,barcode,attributes_json,is_default,active,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,1,1,?,?)",
+                                 (new_id("pvr_"), pid, "Predeterminada", "", "", "{}", ts, ts))
+                    conn.commit()
+                    self.audit("products.product_create", pid, {"name": name, "type": ptype, "code": code})
+                    self.json({"product": _cat_product_detail(conn, pid)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/products/([A-Za-z0-9_]+)$", path)
+        if m:
+            pid = m.group(1)
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    d = _cat_product_detail(conn, pid)
+                    if d is None:
+                        self.json({"error": "producto no encontrado"}, 404)
+                        return True
+                    self.json({"product": d})
+                finally:
+                    conn.close()
+                return True
+            if method == "PATCH":
+                user = self._catalog_admin("products:product_update:" + pid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "producto no encontrado"}, 404)
+                        return True
+                    base = clean_str(data.get("base_updated_at"), 40)
+                    if base and base != row["updated_at"]:
+                        conn.rollback()
+                        self.json({"error": "conflicto: el producto cambio en el servidor", "code": "conflict",
+                                   "current": _cat_product_public(row)}, 409)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 160)
+                    if not name:
+                        conn.rollback()
+                        self.json({"error": "nombre requerido"}, 400)
+                        return True
+                    description = clean_str(data.get("description", row["description"]), 600)
+                    code = clean_str(data.get("code", row["code"]), 60)
+                    ptype = clean_str(data.get("type", row["type"]), 20).lower()
+                    if ptype not in ("product", "service"):
+                        conn.rollback()
+                        self.json({"error": "type invalido (product/service)"}, 400)
+                        return True
+                    category_id = row["category_id"] or None
+                    if "category_id" in data:
+                        category_id = clean_str(data.get("category_id"), 64) or None
+                        if category_id:
+                            crow = conn.execute("SELECT * FROM product_categories WHERE id=?", (category_id,)).fetchone()
+                            if not crow:
+                                conn.rollback()
+                                self.json({"error": "categoria no encontrada"}, 404)
+                                return True
+                            if category_id != (row["category_id"] or None) and not crow["active"]:
+                                conn.rollback()
+                                self.json({"error": "la categoria esta inactiva"}, 400)
+                                return True
+                    unit_id = clean_str(data.get("unit_id", row["unit_id"]), 64)
+                    if not unit_id:
+                        conn.rollback()
+                        self.json({"error": "unit_id (unidad de medida base) requerido"}, 400)
+                        return True
+                    if unit_id != row["unit_id"]:
+                        urow = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (unit_id,)).fetchone()
+                        if not urow:
+                            conn.rollback()
+                            self.json({"error": "unidad de medida no encontrada"}, 404)
+                            return True
+                        if not urow["active"]:
+                            conn.rollback()
+                            self.json({"error": "la unidad de medida esta inactiva"}, 400)
+                            return True
+                    okb, active = _org_bool(data, "active", row["active"])
+                    if not okb:
+                        conn.rollback()
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    if code and conn.execute("SELECT 1 FROM products WHERE code=? COLLATE NOCASE AND id<>?", (code, pid)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "ya existe un producto con ese codigo"}, 409)
+                        return True
+                    conn.execute("UPDATE products SET name=?, description=?, code=?, type=?, category_id=?, unit_id=?, active=?, updated_at=? WHERE id=?",
+                                 (name, description, code, ptype, category_id, unit_id, active, _cat_now(), pid))
+                    conn.commit()
+                    if active != row["active"]:
+                        self.audit("products.product_activate" if active else "products.product_deactivate", pid, {"name": name})
+                    else:
+                        self.audit("products.product_update", pid, {"name": name, "type": ptype, "code": code})
+                    self.json({"product": _cat_product_detail(conn, pid)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:product_delete:" + pid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    row = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+                    self.json({"error": "el producto se conserva por historial: no se elimina fisicamente (desactivalo)"},
+                              409 if row else 404)
+                finally:
+                    conn.close()
+                return True
+            return False
+        return False
+
+
     def require_super(self):
         user = self.require_auth()
         if not user:
@@ -3590,7 +5089,8 @@ class Handler(BaseHTTPRequestHandler):
             if _fname and os.path.splitext(_fname)[1] in STATIC_EXTS:
                 return self._serve_static_file(os.path.join(LANDING_DIR, _fname))
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
-        if self._org_route("GET", path, q) or self._contacts_route("GET", path, q):
+        if (self._org_route("GET", path, q) or self._contacts_route("GET", path, q)
+                or self._products_route("GET", path, q)):
             return
         if path == "/ui-kit" or path.startswith("/ui-kit/"):
             # Laboratorio y sus assets: la MISMA guardia para HTML, JS y CSS.
@@ -3961,7 +5461,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_POST(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
-        if self._org_route("POST", path, q) or self._contacts_route("POST", path, q):
+        if (self._org_route("POST", path, q) or self._contacts_route("POST", path, q)
+                or self._products_route("POST", path, q)):
             return
 
         if path == "/api/track":
@@ -4548,7 +6049,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
-        if self._org_route("PATCH", path, q) or self._contacts_route("PATCH", path, q):
+        if (self._org_route("PATCH", path, q) or self._contacts_route("PATCH", path, q)
+                or self._products_route("PATCH", path, q)):
             return
         m = re.match(r"^/api/super/plans/([A-Za-z0-9_]+)$", path)
         if m:
@@ -4689,7 +6191,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_DELETE(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
-        if self._org_route("DELETE", path, q) or self._contacts_route("DELETE", path, q):
+        if (self._org_route("DELETE", path, q) or self._contacts_route("DELETE", path, q)
+                or self._products_route("DELETE", path, q)):
             return
         if path == "/api/ai/history":
             user = self.require_auth()
