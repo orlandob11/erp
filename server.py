@@ -2672,7 +2672,7 @@ class Handler(BaseHTTPRequestHandler):
             _ai_end(user["id"], _req_id, _ev)
             conn.close()
 
-    def _serve_static_file(self, fpath):
+    def _serve_static_file(self, fpath, security_override=None):
         if not os.path.isfile(fpath):
             self.json({"error": "no encontrado"}, 404)
             return
@@ -2688,7 +2688,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(304)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", cache_ctl)
-            for k, v in self._security_headers().items():
+            for k, v in {**self._security_headers(), **(security_override or {})}.items():
                 self.send_header(k, v)
             self.end_headers()
             return
@@ -2708,7 +2708,7 @@ class Handler(BaseHTTPRequestHandler):
         if gz:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
-        for k, v in self._security_headers().items():
+        for k, v in {**self._security_headers(), **(security_override or {})}.items():
             self.send_header(k, v)
         self.send_header("Cache-Control", cache_ctl)
         self.end_headers()
@@ -2797,17 +2797,26 @@ class Handler(BaseHTTPRequestHandler):
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
         if self._org_route("GET", path, q):
             return
-        if path == "/ui-kit":
-            # Catalogo del Design System: solo administradores (de tenant o de
-            # plataforma/super). No es un modulo: no aparece en el registro de
-            # modulos; los miembros de empresa reciben 403.
+        if path == "/ui-kit" or path.startswith("/ui-kit/"):
+            # Laboratorio y sus assets: la MISMA guardia para HTML, JS y CSS.
+            # Solo admin de tenant o super; no es un modulo comercial.
             user = self.require_auth()
             if not user:
                 return
             if not (user.get("is_super") or user.get("role") == "admin"):
                 self.audit("ui_kit_denied", user.get("id") or "")
                 return self.json({"error": "catalogo interno: solo administradores"}, 403)
-            return self._serve_static_file(os.path.join(BASE, "ui-kit", "index.html"))
+            fname = path[len("/ui-kit/"):].strip("/") if path != "/ui-kit" else "index.html"
+            if not fname or "/" in fname or fname.startswith(".") or os.path.splitext(fname)[1] not in STATIC_EXTS:
+                return self.json({"error": "no encontrado"}, 404)
+            # Solo el frame de preview puede incrustarse y exclusivamente en el
+            # mismo origen (el selector de viewport usa media queries reales).
+            # El resto del laboratorio conserva DENY/frame-ancestors 'none'.
+            override = None
+            if fname == "frame.html":
+                csp = self._security_headers()["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+                override = {"Content-Security-Policy": csp, "X-Frame-Options": "SAMEORIGIN"}
+            return self._serve_static_file(os.path.join(BASE, "ui-kit", fname), security_override=override)
         if path == "/super" or path.startswith("/super/"):
             _fname = path[len("/super/"):].strip("/") or "index.html"
             if "/" in _fname or os.path.splitext(_fname)[1] not in STATIC_EXTS:

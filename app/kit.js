@@ -134,18 +134,94 @@ function toast(msg, optsOrErr, onAction) {
     if (btn) btn.addEventListener("click", () => { clearTimeout(toast._timer); hide(); action(); });
   }
 }
+/* Capas modales/no modales compartidas. Un solo gestor para dialogos, sheets,
+   drawers y popovers: Escape cierra SOLO la capa superior, Tab queda atrapado
+   en modales y el foco vuelve al disparador. La API queda disponible para los
+   componentes nuevos de kit-ds.js sin duplicar la logica de foco. */
+var _erpLayers = [];
+function _layerFocusables(panel) {
+  return Array.from(panel.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+    .filter((el) => el.getClientRects().length && el.getAttribute("aria-hidden") !== "true");
+}
+function _layerRecord(bd) { return _erpLayers.find((r) => r.bd === bd || r.panel === bd); }
+function _layerClose(record, value) {
+  if (!record || record.closed) return;
+  const idx = _erpLayers.indexOf(record);
+  if (idx > -1) _erpLayers.splice(idx, 1);
+  record.closed = true;
+  if (record.removeOnClose) record.bd.remove();
+  else record.bd.classList.add("hidden");
+  if (record.modal) {
+    const anyModal = _erpLayers.some((r) => r.modal);
+    document.body.classList.toggle("erp-modal-open", anyModal);
+  }
+  if (record.onClose) { try { record.onClose(value); } catch (e) { console.error(e); } }
+  const opener = record.opener;
+  if (opener && opener.isConnected && opener.getClientRects().length) {
+    setTimeout(() => { try { opener.focus({preventScroll: true}); } catch (e) {} }, 0);
+  }
+}
+function _layerPush(bd, panel, opts) {
+  opts = opts || {};
+  const old = _layerRecord(bd);
+  if (old) _layerClose(old, null);
+  const record = {
+    bd: bd, panel: panel, opener: opts.opener || document.activeElement,
+    modal: opts.modal !== false, outside: opts.outside !== false,
+    escape: opts.escape !== false, removeOnClose: !!opts.removeOnClose,
+    onClose: opts.onClose || null, anchor: opts.anchor || null, closed: false,
+  };
+  _erpLayers.push(record);
+  if (record.modal) document.body.classList.add("erp-modal-open");
+  if (opts.initialFocus !== false) {
+    setTimeout(() => {
+      if (record.closed) return;
+      const target = opts.initialFocus || panel.querySelector("[autofocus]") || _layerFocusables(panel)[0] || panel;
+      try { target.focus({preventScroll: true}); } catch (e) {}
+    }, 35);
+  }
+  return record;
+}
+ERP._layers = {
+  push: _layerPush,
+  close: _layerClose,
+  forElement: _layerRecord,
+  closeElement: (el, value) => { const r = _layerRecord(el); if (r) _layerClose(r, value); },
+  top: () => _erpLayers[_erpLayers.length - 1] || null,
+  closeAll: () => { _erpLayers.slice().reverse().forEach((r) => _layerClose(r, null)); },
+  focusables: _layerFocusables,
+};
+document.addEventListener("keydown", (e) => {
+  const top = ERP._layers.top();
+  if (!top || top.closed) {
+    if (e.key === "Escape" && typeof window.closeCalendar === "function") { try { window.closeCalendar(); } catch (err) { /* noop */ } }
+    return;
+  }
+  if (e.key === "Escape" && top.escape && !e.defaultPrevented) {
+    e.preventDefault(); e.stopPropagation(); _layerClose(top, null); return;
+  }
+  if (e.key === "Tab" && top.modal) {
+    const items = _layerFocusables(top.panel);
+    if (!items.length) { e.preventDefault(); try { top.panel.focus(); } catch (err) {} return; }
+    const first = items[0], last = items[items.length - 1];
+    if (!top.panel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+}, true);
 function _dialog(html, onMount) {
   const root = $("#dialogRoot");
   if (!root) return Promise.resolve(null);
   return new Promise((resolve) => {
-    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true">' + html + "</div></div>";
+    root.innerHTML = '<div class="dialog-backdrop"><div class="dialog" role="dialog" aria-modal="true" tabindex="-1">' + html + "</div></div>";
     const bd = root.firstElementChild;
-    const close = (v) => { root.innerHTML = ""; document.removeEventListener("keydown", onKey); resolve(v); };
-    const onKey = (e) => { if (e.key === "Escape") close(null); };
-    document.addEventListener("keydown", onKey);
-    bd.addEventListener("click", (e) => { if (e.target === bd) close(null); });
+    const panel = bd.querySelector(".dialog");
+    let record;
+    const close = (v) => _layerClose(record, v);
+    record = _layerPush(bd, panel, {removeOnClose: true, onClose: resolve});
+    bd.addEventListener("click", (e) => { if (e.target === bd && ERP._layers.top() === record) close(null); });
     root._close = close;
-    if (onMount) onMount(root.querySelector(".dialog"), close);
+    if (onMount) onMount(panel, close);
   });
 }
 function confirmDialog(opts) {
@@ -229,14 +305,17 @@ function openSheet(id) {
   if (!bd) return;
   resetSheetTransform(bd);
   bd.classList.remove("hidden");
+  const panel = bd.querySelector(".sheet") || bd;
+  panel.setAttribute("tabindex", "-1");
   const f = bd.querySelector("input:not([type=hidden]), select, textarea");
-  if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 60);
+  _layerPush(bd, panel, {initialFocus: f || undefined, modal: panel.getAttribute("aria-modal") !== "false"});
 }
 function closeSheet(id) {
   const bd = sheetEl(id);
   if (!bd) return;
   resetSheetTransform(bd);
-  bd.classList.add("hidden");
+  if (_layerRecord(bd)) _layerClose(_layerRecord(bd), null);
+  else bd.classList.add("hidden");
 }
 function setupSheetDrag() {
   document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
@@ -256,7 +335,7 @@ function setupSheetDrag() {
       if (commit && (dy > 100 || (dy > 45 && velocity > 0.45))) {
         sheet.style.transition = "transform .22s ease-in";
         sheet.style.transform = "translateY(105%)";
-        setTimeout(() => { backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
+        setTimeout(() => { if (_layerRecord(backdrop)) _layerClose(_layerRecord(backdrop), null); else backdrop.classList.add("hidden"); resetSheetTransform(backdrop); }, 210);
       } else if (commit && (dy < -80 || (dy < -45 && velocity < -0.45))) {
         sheet.classList.add("expanded"); // arrastrar hacia arriba: pantalla completa
         sheet.style.transition = "transform .25s ease-out";
@@ -351,9 +430,18 @@ ensureChatDom();
 window.ERP = window.ERP || {};
 window.ERP.setupSheetDrag = setupSheetDrag;
 setupSheetDrag();
-document.addEventListener("click", (e) => { const b = e.target.closest("[data-sheet-close]"); if (b) { const bd = b.closest(".sheet-backdrop"); if (bd) { resetSheetTransform(bd); bd.classList.add("hidden"); } } });
-document.addEventListener("click", (e) => { if (e.target.classList && e.target.classList.contains("sheet-backdrop")) e.target.classList.add("hidden"); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $$(".sheet-backdrop:not(.hidden)").forEach((bd) => { resetSheetTransform(bd); bd.classList.add("hidden"); }); if (window.closeCalendar) { try { window.closeCalendar(); } catch (err) { /* noop */ } } } });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sheet-close]");
+  if (b) {
+    const bd = b.closest(".sheet-backdrop");
+    if (bd) { resetSheetTransform(bd); ERP._layers.closeElement(bd); }
+  }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.classList || !e.target.classList.contains("sheet-backdrop")) return;
+  const r = _layerRecord(e.target);
+  if (r && r === ERP._layers.top() && r.outside) { resetSheetTransform(e.target); _layerClose(r, null); }
+});
 function showErr(id, err) { const el = $("#" + id); if (!el) return; el.textContent = err ? err.message : ""; el.classList.toggle("hidden", !err); }
 function todayISO() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function dmy(iso) { if (!iso) return ""; const p = String(iso).slice(0, 10).split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(iso); }
@@ -1133,87 +1221,109 @@ ERP.setBtnLoading = function (btn, loading, label) {
     if (btn._dsOrigHtml !== undefined) btn.innerHTML = btn._dsOrigHtml;
   }
 };
-var _dsPopEl = null;
-function _dsPopOutside(e) { if (_dsPopEl && !_dsPopEl.contains(e.target)) ERP.closePopover(); }
-function _dsPopKey(e) { if (e.key === "Escape") ERP.closePopover(); }
-ERP.closePopover = function () {
+var _dsPopEl = null, _dsPopRecord = null, _dsPopAnchor = null;
+function _dsPopOutside(e) {
   if (!_dsPopEl) return;
-  _dsPopEl.remove();
-  _dsPopEl = null;
-  document.removeEventListener("click", _dsPopOutside, true);
-  document.removeEventListener("keydown", _dsPopKey);
+  if (_dsPopEl.contains(e.target) || (_dsPopAnchor && _dsPopAnchor.contains(e.target))) return;
+  ERP.closePopover();
+}
+ERP.closePopover = function () {
+  if (_dsPopRecord) _layerClose(_dsPopRecord, null);
+  else if (_dsPopEl) _dsPopEl.remove();
+  _dsPopEl = null; _dsPopRecord = null; _dsPopAnchor = null;
+  document.removeEventListener("pointerdown", _dsPopOutside, true);
 };
-ERP.popover = function (anchor, html) {
+ERP.popover = function (anchor, html, opts) {
+  opts = opts || {};
+  if (_dsPopAnchor === anchor && _dsPopEl) { ERP.closePopover(); return null; }
   ERP.closePopover();
   const el = document.createElement("div");
   el.className = "popover";
-  el.setAttribute("role", "dialog");
+  el.setAttribute("role", (opts && opts.role) || "dialog");
+  el.setAttribute("tabindex", "-1");
   el.innerHTML = html;
   document.body.appendChild(el);
-  const r = anchor.getBoundingClientRect();
-  el.style.top = Math.min(window.innerHeight - el.offsetHeight - 8, r.bottom + 6) + "px";
-  el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + "px";
-  _dsPopEl = el;
-  setTimeout(() => {
-    document.addEventListener("click", _dsPopOutside, true);
-    document.addEventListener("keydown", _dsPopKey);
-  }, 0);
+  const place = () => {
+    if (!el.isConnected) return;
+    const r = anchor.getBoundingClientRect();
+    const h = el.offsetHeight, w = el.offsetWidth;
+    let top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    el.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + "px";
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+  };
+  place();
+  _dsPopEl = el; _dsPopAnchor = anchor;
+  _dsPopRecord = _layerPush(el, el, {modal: false, removeOnClose: true, anchor: anchor,
+    initialFocus: opts.initialFocus === false ? false : undefined, onClose: opts.onClose});
+  setTimeout(() => { if (_dsPopEl === el) document.addEventListener("pointerdown", _dsPopOutside, true); }, 0);
+  window.addEventListener("resize", place, {once: true});
   return el;
 };
 ERP.menu = function (anchor, items) {
   const html = items.map((it, i) =>
     '<button type="button" role="menuitem" class="menu-item' + (it.danger ? " danger" : "") + '" data-mi="' + i + '">' + esc(it.label) + "</button>").join("");
-  const el = ERP.popover(anchor, html);
-  el.setAttribute("role", "menu");
-  el.querySelectorAll(".menu-item").forEach((b) => b.addEventListener("click", () => {
+  const el = ERP.popover(anchor, html, {role: "menu", initialFocus: false});
+  if (!el) return null;
+  const buttons = Array.from(el.querySelectorAll(".menu-item:not([disabled])"));
+  buttons.forEach((b) => b.addEventListener("click", () => {
     const it = items[+b.dataset.mi];
     ERP.closePopover();
     if (it && it.onClick) it.onClick();
   }));
-  const first = el.querySelector(".menu-item");
-  if (first) first.focus();
+  el.addEventListener("keydown", (e) => {
+    const i = buttons.indexOf(document.activeElement);
+    if (!buttons.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = e.key === "ArrowDown" ? (i + 1) % buttons.length : (i <= 0 ? buttons.length - 1 : i - 1);
+      buttons[n].focus();
+    } else if (e.key === "Home") { e.preventDefault(); buttons[0].focus(); }
+    else if (e.key === "End") { e.preventDefault(); buttons[buttons.length - 1].focus(); }
+  });
+  if (buttons[0]) buttons[0].focus();
   return el;
 };
-ERP.openDrawer = function (id) {
+ERP.openDrawer = function (id, opts) {
   const bd = document.getElementById(id);
   if (!bd) return;
+  opts = opts || {};
   bd.classList.remove("hidden");
-  const f = bd.querySelector("button, [href], input, select, textarea, [tabindex]");
-  if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 30);
+  const panel = bd.querySelector(".drawer") || bd;
+  panel.setAttribute("tabindex", "-1");
+  _layerPush(bd, panel, {modal: opts.modal === true || panel.getAttribute("aria-modal") === "true",
+    outside: opts.outside, initialFocus: opts.initialFocus});
 };
 ERP.closeDrawer = function (id) {
   const bd = document.getElementById(id);
-  if (bd) bd.classList.add("hidden");
+  if (bd) ERP._layers.closeElement(bd);
 };
 document.addEventListener("click", (e) => {
   const c = e.target.closest ? e.target.closest("[data-drawer-close]") : null;
   if (c) {
     const bd = c.closest(".drawer-backdrop");
-    if (bd) bd.classList.add("hidden");
+    if (bd) ERP._layers.closeElement(bd);
     return;
   }
-  if (e.target.classList && e.target.classList.contains("drawer-backdrop")) e.target.classList.add("hidden");
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  document.querySelectorAll(".drawer-backdrop:not(.hidden)").forEach((b) => b.classList.add("hidden"));
+  if (e.target.classList && e.target.classList.contains("drawer-backdrop")) {
+    const r = _layerRecord(e.target);
+    if (r && r === ERP._layers.top() && r.outside) _layerClose(r, null);
+  }
 });
 ERP.commandPalette = function (items) {
   items = items || [];
   const bd = document.createElement("div");
   bd.className = "dialog-backdrop";
   bd.innerHTML = '<div class="dialog cmdk" role="dialog" aria-modal="true" aria-label="Buscador de acciones">'
-    + '<input class="cmdk-input" type="search" placeholder="Buscar acción…" aria-label="Buscar acción">'
+    + '<input class="cmdk-input" type="search" placeholder="Buscar acción…" aria-label="Buscar acción" role="combobox" aria-autocomplete="list" aria-expanded="true">'
     + '<div class="cmdk-list" role="listbox"></div></div>';
   document.body.appendChild(bd);
   const input = bd.querySelector(".cmdk-input");
   const list = bd.querySelector(".cmdk-list");
   let filtered = items.slice();
   let sel = 0;
-  function close() {
-    bd.remove();
-    document.removeEventListener("keydown", onKey, true);
-  }
+  const record = _layerPush(bd, bd.querySelector(".dialog"), {removeOnClose: true, initialFocus: input});
+  function close() { _layerClose(record, null); }
   function render() {
     list.innerHTML = filtered.length
       ? filtered.map((it, i) => '<button type="button" role="option" aria-selected="' + (i === sel) + '" class="cmdk-item' + (i === sel ? " sel" : "") + '" data-ci="' + i + '">' + esc(it.label) + (it.sub ? '<span class="cmdk-sub">' + esc(it.sub) + "</span>" : "") + "</button>").join("")
@@ -1225,22 +1335,19 @@ ERP.commandPalette = function (items) {
     close();
     if (it && it.onSelect) it.onSelect();
   }
-  function onKey(e) {
-    if (e.key === "Escape") { e.preventDefault(); close(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(filtered.length - 1, sel + 1); render(); }
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(filtered.length - 1, sel + 1); render(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
     else if (e.key === "Enter") { e.preventDefault(); choose(sel); }
-  }
+  });
   input.addEventListener("input", () => {
     const q = input.value.trim().toLowerCase();
     filtered = q ? items.filter((it) => (it.label + " " + (it.sub || "")).toLowerCase().includes(q)) : items.slice();
     sel = 0;
     render();
   });
-  bd.addEventListener("click", (e) => { if (e.target === bd) close(); });
-  document.addEventListener("keydown", onKey, true);
+  bd.addEventListener("click", (e) => { if (e.target === bd && ERP._layers.top() === record) close(); });
   render();
-  setTimeout(() => { try { input.focus(); } catch (e) {} }, 30);
   return { close: close };
 };
 ERP.bindRange = function (input, output, fmt) {
@@ -1256,61 +1363,9 @@ ERP.bindRange = function (input, output, fmt) {
   upd();
   return function () { input.removeEventListener("input", upd); };
 };
+/* API publica estable; la implementacion ampliada (alpha/RGB/HSL/historial)
+   vive en kit-ds.js y se carga inmediatamente despues de este archivo. */
 ERP.colorPicker = function (el, opts) {
-  opts = opts || {};
-  const norm = (h) => {
-    h = String(h || "").trim();
-    if (h[0] !== "#") h = "#" + h;
-    return /^#[0-9a-f]{6}$/i.test(h) ? h.toLowerCase() : null;
-  };
-  const rgbOf = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-  const hslOf = (r, g, b) => {
-    r /= 255; g /= 255; b /= 255;
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    let h = 0, s = 0; const l = (mx + mn) / 2;
-    if (mx !== mn) {
-      const d = mx - mn;
-      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
-      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
-      else if (mx === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
-      h *= 60;
-    }
-    return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
-  };
-  let val = norm(opts.value) || "#0f766e";
-  const initial = val;
-  const swatches = opts.swatches || ["#0f766e", "#0b5f59", "#15803d", "#b45309", "#b91c1c", "#0369a1", "#16201d", "#5b6b66", "#e2e8e5", "#ffffff"];
-  el.innerHTML =
-    '<div class="cp-wrap"><input type="color" class="cp-native" value="' + val + '" aria-label="Color">'
-    + '<input type="text" class="cp-hex" spellcheck="false" aria-label="Valor hexadecimal">'
-    + '<button type="button" class="btn-mini cp-copy">Copiar</button>'
-    + '<button type="button" class="btn-mini cp-reset">Restablecer</button></div>'
-    + '<div class="cp-readout" aria-live="polite"></div>'
-    + '<div class="cp-swatches">' + swatches.map((c) => '<button type="button" class="cp-swatch" data-cp="' + c + '" style="background:' + c + '" aria-label="Color ' + c + '"></button>').join("") + "</div>";
-  const native = el.querySelector(".cp-native");
-  const hex = el.querySelector(".cp-hex");
-  const readout = el.querySelector(".cp-readout");
-  function sync(fromHex) {
-    native.value = val;
-    if (!fromHex) hex.value = val;
-    hex.classList.remove("invalid");
-    const rgb = rgbOf(val), hsl = hslOf(rgb[0], rgb[1], rgb[2]);
-    readout.textContent = val + " · rgb(" + rgb.join(", ") + ") · hsl(" + hsl[0] + ", " + hsl[1] + "%, " + hsl[2] + "%)";
-    if (opts.onChange) opts.onChange(val);
-  }
-  native.addEventListener("input", () => { val = norm(native.value) || val; sync(false); });
-  hex.addEventListener("change", () => {
-    const v = norm(hex.value);
-    if (v) { val = v; sync(false); }
-    else hex.classList.add("invalid");
-  });
-  el.querySelectorAll(".cp-swatch").forEach((b) => b.addEventListener("click", () => { val = norm(b.dataset.cp); sync(false); }));
-  el.querySelector(".cp-reset").addEventListener("click", () => { val = initial; sync(false); });
-  el.querySelector(".cp-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(val); toast("Color copiado: " + val); }
-    catch (e) { hex.select(); toast("Copia el valor: " + val); }
-  });
-  sync(false);
-  return { get: () => val, set: (v) => { const nv = norm(v); if (nv) { val = nv; sync(false); } } };
+  if (!ERP.createColorPicker) throw new Error("Carga /erp/app/kit-ds.js despues de kit.js");
+  return ERP.createColorPicker(el, opts);
 };

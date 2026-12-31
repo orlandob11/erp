@@ -70,7 +70,7 @@ Lo que **no** vive en la central (sorpresa frecuente, verificado): `settings`, `
 
 ## 5. Base de datos del tenant
 
-El sistema visual compartido (tokens, layout `.wrap` único, componentes del kit y catálogo interno) se define en `docs/DESIGN_SYSTEM.md` y se consume igual desde el Home y desde cada módulo.
+El sistema visual compartido (tokens v2, layout `.wrap` único, componentes del kit en `app/kit.css`/`app/kit.js`/`app/kit-ds.js` y laboratorio interno en `ui-kit/`) se define en `docs/DESIGN_SYSTEM.md` y se consume igual desde el Home y desde cada módulo. La ruta `/erp/ui-kit` y todos sus assets (HTML/JS/CSS y el frame de vista previa) están protegidos por backend para administradores de tenant o super; el frame de vista previa es el único recurso que permite `frame-ancestors 'self'` para las media queries reales del selector de viewport. La SPA comparte `design-tokens.css` entre vistas y ordena los scripts de página al montar.
 
 Cada empresa opera sobre su propio archivo SQLite. Contenido:
 

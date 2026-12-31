@@ -15,6 +15,14 @@ jobs:
       - name: Sintaxis JavaScript
         run: |
           node --check app/script.js
+          node --check app/kit.js
+          node --check app/kit-ds.js
+          node --check app/spa.js
+          node --check ui-kit/registry.js
+          node --check ui-kit/demos.js
+          node --check ui-kit/patterns.js
+          node --check ui-kit/lab.js
+          node --check ui-kit/frame.js
           node --check modules/gastos/app/script.js
           node --check modules/nomina/app/script.js
           node --check modules/impuestos/app/script.js

@@ -1,0 +1,1437 @@
+[
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /ui-kit/lab.js anónimo",
+    "expected": "401",
+    "actual": "401",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /ui-kit/frame.html anónimo",
+    "expected": "401",
+    "actual": "401",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit miembro",
+    "expected": "403",
+    "actual": "403",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit admin",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit/lab.js miembro",
+    "expected": "403",
+    "actual": "403",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit/lab.js admin",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit/frame.html miembro",
+    "expected": "403",
+    "actual": "403",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit/frame.html admin",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit/lab.css miembro",
+    "expected": "403",
+    "actual": "403",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta/backend",
+    "action": "GET /erp/ui-kit/lab.css admin",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "component": "Laboratorio",
+    "action": "registro de componentes",
+    "expected": "40 componentes en 14 categorías",
+    "actual": "40",
+    "status": "PASS"
+  },
+  {
+    "component": "Colores y paleta semántica",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Marca y texto\\n--brand\\n#0f766e\\n--brand-dark\\n#0b5f59\\n--brand-soft\\n#e6f4f1\\n--ink\\n#1')",
+    "status": "PASS"
+  },
+  {
+    "component": "Tipografía, escala y pesos",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Cuentas claras, decisiones rápidas\\nDisplay\\n--fs-display\\nTitle\\n--fs-title\\nHeading')",
+    "status": "PASS"
+  },
+  {
+    "component": "Espaciado, radios, sombras y bordes",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Espaciado\\n--space-2xs\\n.2rem\\n--space-xs\\n.35rem\\n--space-sm\\n.6rem\\n--space-md\\n1rem\\n-')",
+    "status": "PASS"
+  },
+  {
+    "component": "Contenedores, grid, flex y separadores",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Celda 1\\nminmax(0, 1fr)\\nCelda 2\\nminmax(0, 1fr)\\nCelda 3\\nminmax(0, 1fr)\\nCelda 4\\nmin')",
+    "status": "PASS"
+  },
+  {
+    "component": "Iconos, avatares y estados",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'alert\\narrowLeft\\nban\\nbanknote\\nbulb\\ncalendar\\ncamera\\nchat\\ncheck\\ncheck-square\\ncheckl')",
+    "status": "PASS"
+  },
+  {
+    "component": "Estados, foco y motion tokens",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Default\\nHover\\nActive\\nFocus\\nSelected\\nDisabled\\nLoading\\nInteracción y capas\\n--tap\\n4')",
+    "status": "PASS"
+  },
+  {
+    "component": "Button Playground",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Guardar cambios\\nPulsa el botón para ejecutar una acción local.')",
+    "status": "PASS"
+  },
+  {
+    "component": "Grupos, split, FAB y acciones contextuales",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Crear\\nEditar\\nExportar\\nGuardar\\n▾\\nEliminar con confirmación\\nText button\\nLink butto')",
+    "status": "PASS"
+  },
+  {
+    "component": "Campos de texto y validación",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Texto\\nNombre visible del contacto.\\nEmail\\nSe valida al enviar.\\nPassword\\nMostrar\\nN')",
+    "status": "PASS"
+  },
+  {
+    "component": "Select, multi-select y autocomplete",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Select\\nProveedor\\nCliente\\nEmpleado\\nMulti-select\\nCliente\\nProveedor\\nEmpleado\\nOtro\\nC')",
+    "status": "PASS"
+  },
+  {
+    "component": "Checkbox, radio, toggle y segmented",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Checkbox group\\nCliente\\nPuede recibir facturas\\nProveedor\\nPuede emitir gastos\\nEmpl')",
+    "status": "PASS"
+  },
+  {
+    "component": "Moneda, porcentaje, teléfono y stepper",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Moneda\\nRD$\\nAl salir: formato con 2 decimales.\\nPorcentaje\\n%\\nTeléfono\\n+1\\nCantidad\\n')",
+    "status": "PASS"
+  },
+  {
+    "component": "Fecha, hora y rango de fechas",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Fecha nativa\\nHora\\nDesde (picker)\\nHasta (picker)\\nCalendario de rango (selecciona ')",
+    "status": "PASS"
+  },
+  {
+    "component": "File input, drag & drop e image preview",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Arrastra archivos o pulsa para elegir\\nDemo local: no se envía ningún archivo.\\n0 ')",
+    "status": "PASS"
+  },
+  {
+    "component": "Color Picker Playground",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'HEX\\nRGB\\nHSL\\nAlpha\\n100%\\nHEX\\nRGB\\nHSL\\nCopiar\\nRestablecer\\n#0f766e\\n\\nEl historial vive')",
+    "status": "PASS"
+  },
+  {
+    "component": "Slider Playground",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Valor deslizante y numérico\\n40\\n0\\n50\\n100')",
+    "status": "PASS"
+  },
+  {
+    "component": "Doble rango",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Rango de importe RD$\\n2000 – 7500\\n0\\n10000')",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal Playground",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Abrir modal\\nProbar retorno de foco\\nEl modal bloquea el fondo y atrapa Tab; al ce')",
+    "status": "PASS"
+  },
+  {
+    "component": "Sheets y drawers",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Bottom sheet\\nDrawer izquierdo\\nDrawer derecho modal\\nPanel no modal\\nSheet: arrastr')",
+    "status": "PASS"
+  },
+  {
+    "component": "Popover, dropdown, context menu y tooltip",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Popover\\nDropdown ▾\\nMenú contextual (clic derecho)\\nTooltip hover/focus\\nEscape cie')",
+    "status": "PASS"
+  },
+  {
+    "component": "Command palette y selector de registros",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Command palette (Ctrl+K)\\nSelector de registros\\nNinguna selección todavía.')",
+    "status": "PASS"
+  },
+  {
+    "component": "Spinners y simulación de carga",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Spinner inline\\nButton loader\\nSection loader\\nPage loader\\nLoading overlay\\nSección ')",
+    "status": "PASS"
+  },
+  {
+    "component": "Progreso lineal y circular",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Iniciar progreso\\n0%')",
+    "status": "PASS"
+  },
+  {
+    "component": "Skeletons y carga prolongada",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Simular carga prolongada\\nCargando…')",
+    "status": "PASS"
+  },
+  {
+    "component": "Toasts",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Mostrar toast\\nMostrar persistente\\nDescartar\\nLos toasts quedan por encima de los ')",
+    "status": "PASS"
+  },
+  {
+    "component": "Alertas, banners y estados de página",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', '▤\\nAún no hay registros\\n\\nCrea el primero para comenzar.\\n\\nCrear registro\\nFeedback ')",
+    "status": "PASS"
+  },
+  {
+    "component": "Animaciones y motion",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Fade\\nScale\\nSlide\\nBackdrop\\nModal\\nDrawer\\nBottom sheet\\nPopover/dropdown\\nToast\\nCaja ')",
+    "status": "PASS"
+  },
+  {
+    "component": "Accordion y collapsible",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Datos generales\\n⌄\\n\\nNombre, documento y moneda del registro.\\n\\nInformación fiscal\\n')",
+    "status": "PASS"
+  },
+  {
+    "component": "Badges, tags, chips y search filters",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Pagado\\nPendiente\\nVencido\\nImportado\\nBorrador\\nEn línea\\nTodos\\nPagados\\nPendientes\\nEs')",
+    "status": "PASS"
+  },
+  {
+    "component": "Progress steps y timeline",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Borrador\\nRevisión\\nConfirmación\\nExportado\\n← Anterior\\nSiguiente →\\nPaso 1 de 4: Bor')",
+    "status": "PASS"
+  },
+  {
+    "component": "Paginación, tabs y breadcrumbs",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'ERP\\n›\\nImpuestos\\n›\\n606\\nTodos 24\\nPendientes 7\\nPagados 17\\n\\n24 documentos del period')",
+    "status": "PASS"
+  },
+  {
+    "component": "Calendario mensual y rango",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', '‹\\nDiciembre De 2026\\n›\\nLUN\\nMAR\\nMIÉ\\nJUE\\nVIE\\nSÁB\\nDOM\\n1\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\n9\\n10\\n11\\n12\\n13\\n')",
+    "status": "PASS"
+  },
+  {
+    "component": "Data Table Playground",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', '⌕\\nColumnas\\nSimular carga\\n\\tDOCUMENTO\\tCONTACTO\\tFECHA\\tTOTAL\\tESTADO\\tACCIONES\\n\\tB01100')",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla especializada 606",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', '⌕\\nExportar CSV\\nDatos\\nLoading\\nEmpty\\n\\tRNC EMISOR\\tE-NCF\\tFECHA EMISIÓN\\tMONTO TOTAL\\tI')",
+    "status": "PASS"
+  },
+  {
+    "component": "Tarjetas financieras y de registros",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'POR REPORTAR\\nRD$ 10,170.75\\n3 gastos\\nPOR COBRAR\\nRD$ 6,250.50\\nReportes enviados\\nYA')",
+    "status": "PASS"
+  },
+  {
+    "component": "Listas compactas, avatar, estados y grid",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'CM\\nCarlos Méndez\\nNómina · RD$ 42,000.00\\nActivo\\nSC\\nSuplidor Central\\nProveedor · R')",
+    "status": "PASS"
+  },
+  {
+    "component": "Topbar, sidebar, tabbar y navegación",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'Inicio\\nMódulo demo\\nO\\nUI Kit\\n▦ Resumen\\n24\\n▤ Registros\\n7\\n⚙ Ajustes\\nResumen del mód')",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Gastos: resumen, selección y reporte",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'POR REPORTAR\\nRD$ 10,170.75\\nPOR COBRAR\\nRD$ 6,250.50\\nYA PAGADO\\nRD$ 4,200.00\\n⌕\\nSele')",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Impuestos 606",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', 'FACTURAS\\n18\\ndiciembre 2026\\nTOTAL FACTURADO\\nRD$ 164,662.20\\nITBIS\\nRD$ 21,575.11\\n⌕\\n')",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Contactos: lista, detalle y roles",
+    "action": "montaje inicial",
+    "expected": "demo montada",
+    "actual": "('ok', '⌕\\n＋ Nuevo contacto\\nTodos\\nClientes\\nProveedores\\nSC\\nSuplidor Central SRL\\nEmpresa · ')",
+    "status": "PASS"
+  },
+  {
+    "component": "Colores",
+    "action": "valor computado del token",
+    "expected": "color no vacío",
+    "actual": "#0f766e",
+    "status": "PASS"
+  },
+  {
+    "component": "Tipografía",
+    "action": "configuración tamaño en vivo",
+    "expected": "23.2px",
+    "actual": "23.2px",
+    "status": "PASS"
+  },
+  {
+    "component": "Espaciado/radios",
+    "action": "tokens inspeccionables",
+    "expected": ">=10 tokens",
+    "actual": "13",
+    "status": "PASS"
+  },
+  {
+    "component": "Grid/Flex",
+    "action": "columnas configurables",
+    "expected": "2 columnas",
+    "actual": "2",
+    "status": "PASS"
+  },
+  {
+    "component": "Iconos/Avatar",
+    "action": "set de iconos y avatares",
+    "expected": "iconos + grupo",
+    "actual": "44",
+    "status": "PASS"
+  },
+  {
+    "component": "Estados/Focus",
+    "action": "estados forzados visibles",
+    "expected": "estados",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Botón",
+    "action": "variante aplicada al DOM real",
+    "expected": "btn-danger",
+    "actual": "btn-danger",
+    "status": "PASS"
+  },
+  {
+    "component": "Botón",
+    "action": "acción real del botón",
+    "expected": "output actualizado",
+    "actual": "Acción ejecutada: Eliminar factura",
+    "status": "PASS"
+  },
+  {
+    "component": "Botón",
+    "action": "estado loading",
+    "expected": "disabled + spinner",
+    "actual": "Guardando…",
+    "status": "PASS"
+  },
+  {
+    "component": "Acciones",
+    "action": "split button abre menú",
+    "expected": "menú visible",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Acciones",
+    "action": "acción del menú ejecutada",
+    "expected": "Duplicado local",
+    "actual": "Duplicado local",
+    "status": "PASS"
+  },
+  {
+    "component": "Confirmación",
+    "action": "diálogo de confirmación abre",
+    "expected": "dialog visible",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Confirmación",
+    "action": "Escape cierra y devuelve foco",
+    "expected": "cerrado + foco",
+    "actual": "True",
+    "status": "PASS"
+  },
+  {
+    "component": "Formulario texto",
+    "action": "validación email requerido",
+    "expected": "error visible",
+    "actual": "Completa el nombre y un correo válido.",
+    "status": "PASS"
+  },
+  {
+    "component": "Formulario texto",
+    "action": "validación exitosa",
+    "expected": "válido",
+    "actual": "Formulario válido ✓",
+    "status": "PASS"
+  },
+  {
+    "component": "Formulario texto",
+    "action": "búsqueda filtra en vivo",
+    "expected": "1 tag",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Formulario texto",
+    "action": "mostrar/ocultar clave",
+    "expected": "type=text",
+    "actual": "text",
+    "status": "PASS"
+  },
+  {
+    "component": "Combobox",
+    "action": "filtra y selecciona con Enter",
+    "expected": "Suplidor Central SRL",
+    "actual": "(1, 'Suplidor Central SRL')",
+    "status": "PASS"
+  },
+  {
+    "component": "Multi-select",
+    "action": "selección múltiple",
+    "expected": "Cliente, Empleado",
+    "actual": "Rol: Proveedor · Multi: Cliente, Empleado",
+    "status": "PASS"
+  },
+  {
+    "component": "Check/Radio/Toggle",
+    "action": "todos los estados sincronizan",
+    "expected": "valores completos",
+    "actual": "Roles: cliente, proveedor, empleado · Tipo: person · Toggle: false · Periodo: Semana",
+    "status": "PASS"
+  },
+  {
+    "component": "Número/Moneda",
+    "action": "stepper y formatos",
+    "expected": "Cantidad 1 · 1,234.50 · 829-555-1234",
+    "actual": "Cantidad 1 · Monto 1,234.50 · Porcentaje 18 · Teléfono 829-555-1234",
+    "status": "PASS"
+  },
+  {
+    "component": "Date picker",
+    "action": "abre calendario anclado",
+    "expected": "calendario visible",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Date picker",
+    "action": "selección actualiza input",
+    "expected": "2026-12-10",
+    "actual": "2026-12-10",
+    "status": "PASS"
+  },
+  {
+    "component": "Rango de fechas",
+    "action": "seleccionar inicio y fin",
+    "expected": "rango completo",
+    "actual": "Calendario: 2026-12-03 → 2026-12-09 ✓",
+    "status": "PASS"
+  },
+  {
+    "component": "File drop/preview",
+    "action": "archivo local y vista previa",
+    "expected": "chip + imagen",
+    "actual": "sample.png\n1 KB",
+    "status": "PASS"
+  },
+  {
+    "component": "File drop/preview",
+    "action": "quitar archivo limpia preview",
+    "expected": "0 archivos",
+    "actual": "0",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "HEX editable actualiza RGB/HSL",
+    "expected": "#15803d · rgb(21, 128, 61)",
+    "actual": "#15803d · rgb(21, 128, 61) · hsl(142, 72%, 29%)",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "RGB editable",
+    "expected": "#0a141e",
+    "actual": "#0a141e",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "HSL editable",
+    "expected": "#rrggbb",
+    "actual": "#4095bf",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "alpha incluido en HEX y preview",
+    "expected": "#rrggbbaa + rgba",
+    "actual": "#4095bf80",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "muestra predefinida",
+    "expected": "#b45309",
+    "actual": "#b4530980",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "historial temporal",
+    "expected": ">=2",
+    "actual": "5",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "restablecer al inicial",
+    "expected": "#0f766e",
+    "actual": "#0f766e",
+    "status": "PASS"
+  },
+  {
+    "component": "Color picker",
+    "action": "HEX inválido marcado",
+    "expected": "aria-invalid=true",
+    "actual": "true",
+    "status": "PASS"
+  },
+  {
+    "component": "Slider",
+    "action": "range actualiza número y salida",
+    "expected": "75",
+    "actual": "75",
+    "status": "PASS"
+  },
+  {
+    "component": "Slider",
+    "action": "número sincroniza range",
+    "expected": "20",
+    "actual": "20",
+    "status": "PASS"
+  },
+  {
+    "component": "Slider",
+    "action": "marca aplica valor",
+    "expected": "100",
+    "actual": "100",
+    "status": "PASS"
+  },
+  {
+    "component": "Doble rango",
+    "action": "extremos no se cruzan",
+    "expected": "desde <= hasta",
+    "actual": "['7500', '7500']",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal",
+    "action": "abre y atrapa foco",
+    "expected": "abierto + foco dentro",
+    "actual": "sheet-close modal-x",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal",
+    "action": "Tab permanece dentro",
+    "expected": "foco dentro",
+    "actual": "BUTTON",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal",
+    "action": "Escape cierra y devuelve foco",
+    "expected": "cerrado + foco ancla",
+    "actual": "True",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal formulario",
+    "action": "validación antes de guardar",
+    "expected": "error visible",
+    "actual": "El concepto es obligatorio.",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal formulario",
+    "action": "guarda y cierra",
+    "expected": "resultado devuelto",
+    "actual": "Resultado: {\"concept\":\"Compra de prueba\",\"amount\":\"1250\"} · foco devuelto al disparador",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal grande",
+    "action": "clase modal-lg",
+    "expected": "modal-lg",
+    "actual": "dialog modal-lg",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal fullscreen",
+    "action": "clase modal-full",
+    "expected": "modal-full",
+    "actual": "dialog modal-full",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal con scroll",
+    "action": "body desplazable",
+    "expected": "scroll interno",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal destructivo",
+    "action": "botón danger",
+    "expected": "btn-danger",
+    "actual": "Eliminar",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal",
+    "action": "escape=false no cierra",
+    "expected": "sigue abierto",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Modal",
+    "action": "outside=false no cierra",
+    "expected": "sigue abierto",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Sheet",
+    "action": "bottom sheet abre",
+    "expected": "visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Sheet",
+    "action": "sheet expandible",
+    "expected": "expanded",
+    "actual": "True",
+    "status": "PASS"
+  },
+  {
+    "component": "Sheet",
+    "action": "Escape cierra sheet",
+    "expected": "oculto",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Drawer",
+    "action": "drawer izquierdo abre no modal",
+    "expected": "no modal",
+    "actual": "lab-frame-body",
+    "status": "PASS"
+  },
+  {
+    "component": "Drawer",
+    "action": "Escape cierra drawer",
+    "expected": "oculto",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Drawer modal",
+    "action": "drawer derecho modal atrapa",
+    "expected": "modal abierto",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Drawer modal",
+    "action": "cierra y libera scroll",
+    "expected": "cerrado",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Panel no modal",
+    "action": "aria-modal=false y sin bloqueo",
+    "expected": "no modal",
+    "actual": "false",
+    "status": "PASS"
+  },
+  {
+    "component": "Dropdown",
+    "action": "menú abre con primer item enfocado",
+    "expected": "4 items + foco",
+    "actual": "4",
+    "status": "PASS"
+  },
+  {
+    "component": "Dropdown",
+    "action": "pulsar ancla de nuevo cierra",
+    "expected": "cerrado",
+    "actual": "0",
+    "status": "PASS"
+  },
+  {
+    "component": "Dropdown",
+    "action": "navegación con flechas respeta disabled",
+    "expected": "Eliminación simulada",
+    "actual": "Eliminación simulada",
+    "status": "PASS"
+  },
+  {
+    "component": "Context menu",
+    "action": "clic derecho abre",
+    "expected": "visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Popover",
+    "action": "acción interna y cierre",
+    "expected": "acción + cierre",
+    "actual": "Marcado revisado",
+    "status": "PASS"
+  },
+  {
+    "component": "Command palette",
+    "action": "filtra y ejecuta con Enter",
+    "expected": "acción ejecutada",
+    "actual": "Resumen: 24 registros · RD$ 48,250.00",
+    "status": "PASS"
+  },
+  {
+    "component": "Selector de registros",
+    "action": "búsqueda y selección",
+    "expected": "Comercial Pérez",
+    "actual": "Contacto seleccionado: Comercial Pérez",
+    "status": "PASS"
+  },
+  {
+    "component": "Loaders",
+    "action": "button loader real",
+    "expected": "spinner",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Loaders",
+    "action": "estado posterior y toast",
+    "expected": "success",
+    "actual": "Carga de botón finalizada: success",
+    "status": "PASS"
+  },
+  {
+    "component": "Loaders",
+    "action": "section loader",
+    "expected": "loader visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Loaders",
+    "action": "sección recupera contenido",
+    "expected": "contenido + estado",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Progreso",
+    "action": "avanza aria-valuenow",
+    "expected": "valor intermedio",
+    "actual": "12",
+    "status": "PASS"
+  },
+  {
+    "component": "Progreso",
+    "action": "llega a 100 con estado",
+    "expected": "100 success",
+    "actual": "100",
+    "status": "PASS"
+  },
+  {
+    "component": "Skeletons",
+    "action": "carga → error recuperable",
+    "expected": "botón Reintentar",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Skeletons",
+    "action": "reintento vuelve a cargar",
+    "expected": "skeleton visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Toast",
+    "action": "tipo warning y mensaje",
+    "expected": "warning visible",
+    "actual": "toast warning",
+    "status": "PASS"
+  },
+  {
+    "component": "Toast",
+    "action": "persistente no se cierra",
+    "expected": "sigue visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Toast",
+    "action": "descartar",
+    "expected": "oculto",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Alertas/estados",
+    "action": "todos los estados activables",
+    "expected": "5 estados",
+    "actual": "[True, True, True, True, True]",
+    "status": "PASS"
+  },
+  {
+    "component": "Alertas/estados",
+    "action": "acción limpiar filtro",
+    "expected": "restablecido",
+    "actual": "Filtro restablecido\n24 registros disponibles",
+    "status": "PASS"
+  },
+  {
+    "component": "Motion",
+    "action": "aplicar clase de animación",
+    "expected": "anim-fade",
+    "actual": "demo-motion-box anim-hover anim-press anim-fade",
+    "status": "PASS"
+  },
+  {
+    "component": "Motion",
+    "action": "duración/easing configurables",
+    "expected": "0.5s + spring",
+    "actual": "('0.5s', 'cubic-bezier(.34,1.4,.64,1)')",
+    "status": "PASS"
+  },
+  {
+    "component": "Motion",
+    "action": "drawer animado abierto",
+    "expected": "visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Motion",
+    "action": "list enter",
+    "expected": "1 item",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Motion",
+    "action": "list exit",
+    "expected": "0 items",
+    "actual": "0",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "paginación y filas",
+    "expected": "6 filas / 28",
+    "actual": "1–6 de 28",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "orden ascendente por total",
+    "expected": "RD$ 320.00",
+    "actual": "RD$ 320.00",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "filtro de texto",
+    "expected": "coincide Vega",
+    "actual": "\tE31100000148\tImportadora Vega\t05/12/2026\tRD$ 1,989.40\tPagad",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "selección y barra masiva",
+    "expected": "1 seleccionada",
+    "actual": "1 seleccionada(s)\nAcción masiva\nCancelar",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "acción masiva real",
+    "expected": "acción ejecutada",
+    "actual": "1 filas marcadas como revisadas (demo): RD$ 320.00",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "columnas configurables",
+    "expected": "5 columnas + acciones",
+    "actual": "6",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "densidad aplicada",
+    "expected": "tbl dense",
+    "actual": "tbl dense",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "columna fijada",
+    "expected": "sticky",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "estado loading",
+    "expected": "loader",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "estado vacío",
+    "expected": "empty",
+    "actual": "Sin resultados para este filtro.",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "paginación siguiente",
+    "expected": "7–12 de 28",
+    "actual": "7–12 de 28",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabla",
+    "action": "acciones por fila",
+    "expected": "3 acciones",
+    "actual": "3",
+    "status": "PASS"
+  },
+  {
+    "component": "Tarjetas",
+    "action": "tarjeta seleccionable",
+    "expected": "aria-checked=true",
+    "actual": "Seleccionada",
+    "status": "PASS"
+  },
+  {
+    "component": "Tarjetas",
+    "action": "detalle de gasto (card real)",
+    "expected": "modal detalle",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Tarjetas",
+    "action": "contact card abre ficha lateral",
+    "expected": "drawer detalle",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Listas",
+    "action": "cambio a grid cards",
+    "expected": "grid",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Listas",
+    "action": "acción contextual elimina local",
+    "expected": "3 items",
+    "actual": "3",
+    "status": "PASS"
+  },
+  {
+    "component": "Navegación",
+    "action": "tabbar cambia panel",
+    "expected": "panel 2",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Navegación",
+    "action": "sidebar activa item",
+    "expected": "Ajustes",
+    "actual": "Navegación secundaria: Ajustes",
+    "status": "PASS"
+  },
+  {
+    "component": "Navegación",
+    "action": "topbar acción real",
+    "expected": "toast",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Accordion",
+    "action": "modo single cierra el anterior",
+    "expected": "un solo abierto",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Collapsible",
+    "action": "panel independiente",
+    "expected": "visible",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Filtros/chips",
+    "action": "filtra resultados",
+    "expected": "2 pagados",
+    "actual": "2",
+    "status": "PASS"
+  },
+  {
+    "component": "Filtros/chips",
+    "action": "tag removible",
+    "expected": "1 tag",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Steps/Timeline",
+    "action": "avanza paso",
+    "expected": "Paso 2 de 4",
+    "actual": "Paso 2 de 4: Revisión",
+    "status": "PASS"
+  },
+  {
+    "component": "Tabs",
+    "action": "cambio de tab",
+    "expected": "panel pending",
+    "actual": "7 documentos por revisar.",
+    "status": "PASS"
+  },
+  {
+    "component": "Paginador",
+    "action": "página siguiente",
+    "expected": "Página 2",
+    "actual": "Página 2 de 10 · 47 registros",
+    "status": "PASS"
+  },
+  {
+    "component": "Calendario",
+    "action": "selecciona día",
+    "expected": "2026-12-20",
+    "actual": "Fecha: 2026-12-20",
+    "status": "PASS"
+  },
+  {
+    "component": "Calendario",
+    "action": "rango inicial visible",
+    "expected": "rango 05–20 marcado",
+    "actual": "2",
+    "status": "PASS"
+  },
+  {
+    "component": "Calendario",
+    "action": "rango inicia selección",
+    "expected": "inicio seleccionado",
+    "actual": "Rango: 2026-12-12 →",
+    "status": "PASS"
+  },
+  {
+    "component": "Calendario",
+    "action": "modo rango completo",
+    "expected": "rango normalizado",
+    "actual": "Rango: 2026-12-12 → 2026-12-18 ✓",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Gastos",
+    "action": "fixtures y resumen",
+    "expected": "3 resumen + 3 por reportar",
+    "actual": "3",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Gastos",
+    "action": "modal crear reporte",
+    "expected": "modal",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Gastos",
+    "action": "reporte local cambia estado",
+    "expected": "gasto pasa a enviado",
+    "actual": "2",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Gastos",
+    "action": "búsqueda local",
+    "expected": "1 coincidencia",
+    "actual": "15\nDIC\nPeaje y parqueo\nRD Vial\nSin asignar\nRD$ 340",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "resumen fiscal",
+    "expected": "6 filas + total",
+    "actual": "RD$ 164,662.20",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "exento recalcula ITBIS local",
+    "expected": "total ITBIS cambia",
+    "actual": "('RD$ 21,575.11', 'RD$ 21,252.12')",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "selección y barra masiva",
+    "expected": "1 seleccionada",
+    "actual": "1 seleccionadas · RD$ 1,180.00",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "acción masiva",
+    "expected": "revisión local",
+    "actual": "1 facturas marcadas como revisadas en memoria.",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "acciones por fila",
+    "expected": "2 acciones",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "datos 606 en modal",
+    "expected": "modal",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón 606",
+    "action": "paginación",
+    "expected": "página 2",
+    "actual": "18 facturas · página 2/3",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Contactos",
+    "action": "validación alta",
+    "expected": "error",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Contactos",
+    "action": "crear contacto en fixture",
+    "expected": "9 contactos",
+    "actual": "1–5 de 9",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Contactos",
+    "action": "filtro por rol",
+    "expected": "solo clientes",
+    "actual": "1–3 de 3",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Contactos",
+    "action": "detalle en drawer",
+    "expected": "drawer",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Patrón Contactos",
+    "action": "agregar rol",
+    "expected": "roles visibles",
+    "actual": "Roles: proveedor\n×\n cliente\n×",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "buscador global filtra",
+    "expected": "solo coincidencias",
+    "actual": "2",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "favoritos se marcan",
+    "expected": "1 favorito",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "vista favoritos",
+    "expected": "1 componentes",
+    "actual": "1",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "recientes registrados",
+    "expected": "modal reciente",
+    "actual": "Modal PlaygroundButton PlaygroundPatrón Contactos: lista, detalle y rolesPatrón Impuestos 606Patrón Gastos: resumen, selección y reporteCalendario mensual y rango",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "viewport 390 aplica al iframe",
+    "expected": "390px",
+    "actual": "390",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "todos los viewports aplican",
+    "expected": "320/360/430/768/1024/1280/1440",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "densidad compacta en frame",
+    "expected": "compact",
+    "actual": "compact",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "comparar variantes",
+    "expected": "grid comparativo",
+    "actual": "3",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "panel de código válido",
+    "expected": "código visible",
+    "actual": "const modal = ERP.modal({   title: \"Revisar operación\",   me",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "restablecer demo",
+    "expected": "valor inicial",
+    "actual": "Revisar operación",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "vista previa ampliada",
+    "expected": "expandida",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "Escape cierra ampliada",
+    "expected": "normal",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Shell",
+    "action": "ocultar panel configuración",
+    "expected": "oculto",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Responsive laboratorio",
+    "action": "sin desbordamiento 320–768",
+    "expected": "0px",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Responsive laboratorio",
+    "action": "navegación móvil accesible",
+    "expected": "sidebar abierta",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Responsive laboratorio",
+    "action": "cerrar navegación móvil",
+    "expected": "cerrada",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Regresión SPA",
+    "action": "tokens presentes tras navegar Home→Gastos",
+    "expected": "#0f766e",
+    "actual": "#0f766e",
+    "status": "PASS"
+  },
+  {
+    "component": "Regresión overlays",
+    "action": "sheet atrapa foco",
+    "expected": "foco dentro",
+    "actual": "True",
+    "status": "PASS"
+  },
+  {
+    "component": "Regresión overlays",
+    "action": "sheet devuelve foco al botón",
+    "expected": "btnNewExpense",
+    "actual": "btnNewExpense",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta",
+    "action": "tarjeta UI Kit visible admin",
+    "expected": "visible",
+    "actual": "Design System (UI Kit)",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta→UI Kit",
+    "action": "navegación SPA y laboratorio operativo",
+    "expected": "lab montado",
+    "actual": "('http://127.0.0.1:18301/erp/ui-kit', 'Button Playground')",
+    "status": "PASS"
+  },
+  {
+    "component": "Regresión 606",
+    "action": "tabla fiscal del módulo intacta",
+    "expected": "filas + tokens",
+    "actual": "4",
+    "status": "PASS"
+  },
+  {
+    "component": "Regresión Nómina",
+    "action": "módulo carga sin errores",
+    "expected": "resumen presente",
+    "actual": "ok",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta",
+    "action": "tarjeta UI Kit oculta a miembro",
+    "expected": "oculta",
+    "actual": "hidden",
+    "status": "PASS"
+  },
+  {
+    "component": "Cuenta",
+    "action": "miembro recibe 403 en UI Kit",
+    "expected": "403",
+    "actual": "403",
+    "status": "PASS"
+  }
+]

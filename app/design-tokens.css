@@ -43,3 +43,24 @@
 @media (prefers-reduced-motion:reduce){
   :root{--dur-fast:.01s;--dur:.01s;--dur-slow:.01s}
 }
+/* Contrato DS v2: aliases y estados, siempre derivados de la paleta actual.
+   No introduce un tema alternativo; los valores heredados arriba no cambian. */
+:root{
+  --fw-normal:400; --fw-medium:600; --fw-bold:700; --fw-heavy:800;
+  --fs-xs:.75rem; --lh-body:1.45; --lh-title:1.2;
+  --space-2xs:.2rem; --space-xl:2rem; --space-2xl:3rem;
+  --control-h:44px; --control-h-sm:40px; --control-h-lg:52px;
+  --container-xl:1280px; --container-max:1440px;
+  --brand-hover:var(--brand-dark); --brand-active:var(--brand-dark);
+  --state-hover:rgba(15,118,110,.07); --state-active:rgba(15,118,110,.13);
+  --state-selected:var(--brand-soft); --state-disabled:.5; --state-loading:.75;
+  --border-focus:2px solid var(--brand); --shadow-overlay:0 18px 44px rgba(16,40,36,.25);
+  --shadow-popover:0 8px 24px rgba(16,40,36,.14);
+  --ease-standard:cubic-bezier(.32,.72,.28,1); --ease-spring:cubic-bezier(.34,1.4,.64,1);
+  --dur-instant:.01s;
+  /* Breakpoints (documentados; CSS no permite variables en @media):
+     320/360/390/430 compacto, 768 tablet, 1024 escritorio, 1280/1440 ancho. */
+}
+body.erp-modal-open{overflow:hidden}
+:root[data-density="compact"]{--control-h:36px;--control-h-sm:32px;--tap:36px}
+@media (pointer:coarse){:root[data-density="compact"]{--control-h:44px;--control-h-sm:40px;--tap:44px}}

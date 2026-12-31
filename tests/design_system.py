@@ -72,18 +72,39 @@ def main():
           "--fs-title" in tokens and "--container-wide" in tokens and "--focus-ring" in tokens
           and "--brand:#0f766e" in tokens and "--brand:#0f766e" not in kit)
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
-                "modules/impuestos/app/index.html", "ui-kit/index.html"):
+                "modules/impuestos/app/index.html", "modules/_template/app/index.html",
+                "ui-kit/index.html", "ui-kit/frame.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("tokens enlazados antes del kit en %s" % rel,
-              "design-tokens.css?v=1" in html and html.index("design-tokens.css") < html.index("kit.css?v="))
+              "design-tokens.css?v=2" in html and html.index("design-tokens.css") < html.index("kit.css?v="))
+    check("tokens v2: estados, controles, motion y modal-open",
+          all(t in tokens for t in ("--control-h", "--state-hover", "--state-selected", "--state-disabled",
+                                    "--ease-standard", "--ease-spring", "--fw-bold", "--space-2xl",
+                                    "body.erp-modal-open", "data-density")))
     kitjs = open(os.path.join(ROOT, "app", "kit.js"), encoding="utf-8").read()
+    kitds = open(os.path.join(ROOT, "app", "kit-ds.js"), encoding="utf-8").read()
     for api_name in ("ERP.setBtnLoading", "ERP.popover", "ERP.menu", "ERP.commandPalette",
-                     "ERP.colorPicker", "ERP.bindRange", "ERP.openDrawer", "ERP.closeDrawer"):
+                     "ERP.colorPicker", "ERP.bindRange", "ERP.openDrawer", "ERP.closeDrawer",
+                     "ERP._layers"):
         check("kit.js expone %s" % api_name, api_name in kitjs)
+    for api_name in ("ERP.modal", "ERP.drawer", "ERP.combobox", "ERP.slider", "ERP.rangeSlider",
+                     "ERP.calendar", "ERP.datePicker", "ERP.dateRange", "ERP.accordion", "ERP.tabs",
+                     "ERP.paginator", "ERP.fileDrop", "ERP.recordPicker", "ERP.createColorPicker",
+                     "ERP.decimalInput", "ERP.dataTable"):
+        check("kit-ds.js expone %s" % api_name, api_name in kitds or ("DS." + api_name.replace("ERP.", "")) in kitds)
     check("layout .wrap unico en kit (base movil)",
           kit.count(".wrap{width:100%") == 1, kit.count(".wrap{width:100%"))
     check("componentes DS en kit (pager/tabla/foco)",
           ".pager-row" in kit and ".tbl-wrap" in kit and ".tbl{" in kit and ":focus-visible" in kit)
+    check("componentes DS v2 en kit (overlays, sliders, color, archivos, estados)",
+          all(c in kit for c in (".ds-slider", ".cal-inline", ".loading-overlay", ".file-drop",
+                                  ".ds-color-picker", ".steps", ".timeline", ".record-pick", ".modal-full")))
+    for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
+                "modules/impuestos/app/index.html", "modules/_template/app/index.html"):
+        html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+        check("kit-ds.js cargado tras kit.js en %s" % rel,
+              "kit-ds.js?v=1" in html and html.index("kit.js?v=18") < html.index("kit-ds.js?v=1"))
+        check("spa.js v16 en %s" % rel, "spa.js?v=16" in html)
     for mod in ("gastos", "nomina", "impuestos", "_template"):
         css = open(os.path.join(ROOT, "modules", mod, "app", "style.css"), encoding="utf-8").read()
         check("sin .wrap base propio en %s (overrides de escritorio permitidos)" % mod,
@@ -98,35 +119,56 @@ def main():
         app_dir = man.get("app_dir") or "app"
         check("icono de %s existe (%s)" % (d, icon), os.path.isfile(os.path.join(mods_root, d, app_dir, icon)))
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
-                "modules/impuestos/app/index.html", "ui-kit/index.html"):
+                "modules/impuestos/app/index.html", "ui-kit/index.html", "ui-kit/frame.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("viewport en %s" % rel, 'name="viewport"' in html)
     cat = open(os.path.join(ROOT, "ui-kit", "index.html"), encoding="utf-8").read()
-    for n in range(1, 14):
-        check("catalogo: categoria uk-%d presente" % n, 'id="uk-%d"' % n in cat)
+    registry = open(os.path.join(ROOT, "ui-kit", "registry.js"), encoding="utf-8").read()
+    demos = open(os.path.join(ROOT, "ui-kit", "demos.js"), encoding="utf-8").read()
+    patterns = open(os.path.join(ROOT, "ui-kit", "patterns.js"), encoding="utf-8").read()
+    frame = open(os.path.join(ROOT, "ui-kit", "frame.html"), encoding="utf-8").read()
+    labjs = open(os.path.join(ROOT, "ui-kit", "lab.js"), encoding="utf-8").read()
+    for cid in ("foundations", "buttons", "forms", "color", "sliders", "overlays", "loaders",
+                "notifications", "tables", "cards", "navigation", "motion", "additional", "patterns"):
+        check("catalogo: categoria %s presente" % cid, ('id: "%s"' % cid) in registry)
+    check("catalogo: 40 componentes definidos", len(re.findall(r'\bD\("', demos + patterns)) == 40,
+          len(re.findall(r'\bD\("', demos + patterns)))
+    for cid in ("button", "text", "picker", "single", "modal", "spinner", "toasts", "data", "606",
+                "gastos", "impuestos", "contactos", "catalog"):
+        check("catalogo: componente %s presente" % cid, ('D("' in demos + patterns) and ('"%s"' % cid) in (demos + patterns))
     _home_html = open(os.path.join(ROOT, "app", "index.html"), encoding="utf-8").read()
     _home_js = open(os.path.join(ROOT, "app", "script.js"), encoding="utf-8").read()
     check("cuenta: enlace al kit presente y solo visible para administradores",
           'id="uiKitCard"' in _home_html and 'href="/erp/ui-kit"' in _home_html
           and '$("#uiKitCard").classList.toggle("hidden", !(me.is_super || me.role === "admin"))' in _home_js)
     check("catalogo: sin contenido fuera del kit como sistema propio",
-          "kit.css?v=12" in cat and "DESIGN_SYSTEM.md" in cat)
-    check("catalogo: sidebar + buscador + selector de viewport",
-          'id="ukNav"' in cat and 'id="ukSearch"' in cat and 'id="ukViewport"' in cat)
+          "kit.css?v=13" in cat and "DESIGN_SYSTEM.md" in cat and "ui-kit/lab.js" in cat)
+    check("catalogo: sidebar + buscador + selector de viewport + frame",
+          all(i in cat for i in ('id="labNav"', 'id="labSearch"', 'id="labViewport"', 'id="labFrame"',
+                                 'id="labConfig"', 'id="labCompare"', 'id="labCodePanel"')))
+    check("catalogo: frame aislado con las hojas reales y kit-ds",
+          "design-tokens.css?v=2" in frame and "kit.css?v=13" in frame and "kit-ds.js?v=1" in frame
+          and "modules/gastos/style.css" in frame and "modules/impuestos/style.css" in frame)
+    check("catalogo: sin scripts inline (compatible con CSP)",
+          not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", cat)
+          and not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", frame))
+    check("catalogo: frame se comunica por origen exacto y limpia recursos",
+          "e.origin !== location.origin" in labjs and "frame.contentWindow.postMessage" in labjs
+          and "lab-suspend" in labjs)
     _ids = re.findall(r'id="([^"]+)"', cat)
     check("catalogo: sin ids duplicados", len(_ids) == len(set(_ids)),
           [x for x in set(_ids) if _ids.count(x) > 1][:5])
     if shutil.which("node"):
-        import tempfile as _tf
-        _blocks = re.findall(r"<script>(.*?)</script>", cat, re.S)
-        _fd, _tmp_js = _tf.mkstemp(suffix=".js")
-        with os.fdopen(_fd, "w", encoding="utf-8") as _fh:
-            _fh.write(_blocks[-1] if _blocks else "")
-        _rc = subprocess.run(["node", "--check", _tmp_js], capture_output=True, text=True).returncode
-        os.unlink(_tmp_js)
-        check("catalogo: sintaxis del script inline (node --check)", _rc == 0, _rc)
+        rc_all = 0
+        for rel in ("app/kit.js", "app/kit-ds.js", "app/spa.js", "ui-kit/registry.js", "ui-kit/demos.js",
+                    "ui-kit/patterns.js", "ui-kit/lab.js", "ui-kit/frame.js"):
+            rc = subprocess.run(["node", "--check", os.path.join(ROOT, rel)], capture_output=True, text=True).returncode
+            if rc != 0:
+                rc_all = rc
+                check("sintaxis JS %s" % rel, False, rc)
+        check("catalogo: sintaxis JS de kit y laboratorio (node --check)", rc_all == 0, rc_all)
     else:
-        check("catalogo: sintaxis del script inline (node --check)", True, "node ausente: omitido")
+        check("catalogo: sintaxis JS de kit y laboratorio (node --check)", True, "node ausente: omitido")
 
     # ---------- HTTP: permisos del catalogo ----------
     tmp = tempfile.mkdtemp(prefix="erp-ds-")
@@ -149,8 +191,9 @@ def main():
         else:
             check("arranque", False, "sin respuesta")
             return 1
-        s, _ = req(anon, "GET", "/ui-kit", raw=True)
-        check("catalogo: anonimo 401", s == 401, s)
+        for asset_path in ("/ui-kit", "/ui-kit/lab.js", "/ui-kit/lab.css", "/ui-kit/frame.html"):
+            s, _ = req(anon, "GET", asset_path, raw=True)
+            check("catalogo: anonimo 401 en %s" % asset_path, s == 401, s)
         s, j = req(admin, "POST", "/api/setup", {"name": "Super", "username": "super@ds.com",
                                                  "password": "admin12345", "company": "Ds SRL"})
         check("setup super (plataforma)", s == 201, (s, j))
@@ -159,11 +202,30 @@ def main():
         check("super crea miembro", s == 201, (s, j))
         s, j = req(member, "POST", "/api/login", {"username": "miembro@ds.com", "password": "miembro123"})
         check("login miembro", s == 200, (s, j))
-        s, txt = req(member, "GET", "/ui-kit", raw=True)
-        check("catalogo: miembro de empresa 403", s == 403, (s, str(txt)[:120]))
+        for asset_path in ("/ui-kit", "/ui-kit/lab.js", "/ui-kit/frame.html"):
+            s, txt = req(member, "GET", asset_path, raw=True)
+            check("catalogo: miembro de empresa 403 en %s" % asset_path, s == 403, (s, str(txt)[:120]))
         s, txt = req(admin, "GET", "/ui-kit", raw=True)
-        check("catalogo: super 200 con las categorias",
-              s == 200 and "Design System" in txt and 'id="uk-13"' in txt and "btn-primary" in txt, (s, str(txt)[:120]))
+        check("catalogo: super 200 con laboratorio",
+              s == 200 and "UI/UX Laboratory" in txt and 'id="labNav"' in txt and "ui-kit/lab.js" in txt, (s, str(txt)[:120]))
+        for asset_path in ("/ui-kit/lab.js", "/ui-kit/lab.css", "/ui-kit/frame.html"):
+            s, txt = req(admin, "GET", asset_path, raw=True)
+            check("catalogo: super 200 en %s" % asset_path, s == 200, (s, str(txt)[:120]))
+        # CSP del frame de vista previa: solo same-origin puede incrustarlo;
+        # el laboratorio principal conserva DENY.
+        def _fetch_headers(jar, path):
+            r = urllib.request.Request(BASE + path)
+            r.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in jar.items()))
+            with urllib.request.urlopen(r) as resp:
+                return resp.status, resp.headers
+        st, hdrs = _fetch_headers(admin, "/ui-kit/frame.html")
+        check("catalogo: frame permite solo mismo origen",
+              st == 200 and hdrs.get("X-Frame-Options") == "SAMEORIGIN" and "frame-ancestors 'self'" in (hdrs.get("Content-Security-Policy") or ""),
+              dict(hdrs))
+        st, hdrs = _fetch_headers(admin, "/ui-kit")
+        check("catalogo: pagina principal mantiene DENY/frame-ancestors none",
+              st == 200 and hdrs.get("X-Frame-Options") == "DENY" and "frame-ancestors 'none'" in (hdrs.get("Content-Security-Policy") or ""),
+              dict(hdrs))
         # Admin de tenant sin ser super de plataforma: tambien entra (politica vigente).
         s, j = req(admin, "POST", "/api/users", {"name": "AdminTenant", "username": "admintenant@ds.com",
                                                  "password": "admin12345", "role": "admin"})

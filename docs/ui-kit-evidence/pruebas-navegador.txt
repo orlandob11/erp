@@ -1,0 +1,41 @@
+PASS laboratorio monta sin errores CSP/JS
+PASS catálogo con 40 componentes
+PASS los 40 componentes montan en el frame aislado
+PASS button playground: variante y texto en vivo
+PASS button: acción real
+PASS button: loading real
+PASS color picker: HEX/RGB/HSL
+PASS color picker: alpha
+PASS color picker: restablecer
+PASS slider: valor y número sincronizados
+PASS doble rango: no se cruza
+PASS modal: foco atrapado
+PASS modal: Escape y retorno de foco
+PASS modal formulario: valida
+PASS modal formulario: guarda y cierra
+PASS sheet: abre
+PASS drawer no modal: no bloquea scroll
+PASS drawer modal: bloquea y atrapa
+PASS tabla: filtro, orden y paginación
+PASS tabla: selección + acción masiva
+PASS tabla: densidad
+PASS patrón Gastos: reporte local cambia estado
+PASS patrón 606: exento recalcula
+PASS patrón Contactos: alta local
+PASS viewport real 390 en iframe
+PASS comparar variantes
+PASS código de uso visible y real
+PASS restablecer demostración
+PASS favoritos
+PASS vista previa ampliada
+PASS laboratorio responsive 320 sin overflow
+PASS buscador de componentes
+PASS Cuenta: tarjeta UI Kit visible para admin
+PASS Cuenta -> UI Kit por SPA monta laboratorio
+PASS SPA conserva tokens del ERP
+PASS regresión: sheet atrapa foco en Gastos
+PASS regresión: sheet devuelve foco al botón
+PASS sin errores de consola en todo el recorrido
+PASS Cuenta: tarjeta oculta a miembro
+PASS miembro: /erp/ui-kit responde 403 en navegador
+FALLOS: ninguno
