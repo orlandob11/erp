@@ -13,8 +13,12 @@
     ["--dur", "--ease-out", "--motion-intensity"].forEach((p) => root.style.removeProperty(p));
   }
   function height() {
-    const h = Math.max(document.documentElement.scrollHeight, root.scrollHeight, 380);
-    parent.postMessage({type: "lab-frame-height", height: Math.ceil(h)}, location.origin);
+    /* Medir el contenido real, nunca documentElement.scrollHeight (incluye el
+       alto del propio iframe y realimentaba el bucle hasta el tope de 760px). */
+    const bodyStyle = getComputedStyle(document.body);
+    const pad = (parseFloat(bodyStyle.paddingTop) || 0) + (parseFloat(bodyStyle.paddingBottom) || 0);
+    const content = Math.max(root.scrollHeight, root.getBoundingClientRect().height, 0);
+    parent.postMessage({type: "lab-frame-height", height: Math.ceil(content + pad + 2)}, location.origin);
   }
   function mountOne(demo, cfg, host) {
     host.innerHTML = demo.render(cfg);
