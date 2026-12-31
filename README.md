@@ -250,7 +250,8 @@ usuario que ejecutó la acción.
   integración de cada módulo con sucursal/almacén es posterior. Los
   Los **contactos** (clientes/proveedores únicos con roles, direcciones,
   personas y perfil fiscal de terceros) son un **módulo principal propio**
-  (`modules/contactos/`, visible en el Home), no una sección de Cuenta; el
+  (`modules/contactos/`, visible en el Home; en su rama ya sobre Design System,
+  pendiente de auditoría y fusión a `development`), no una sección de Cuenta; el
   **perfil fiscal de la propia empresa** sí vive en Cuenta (Configuración
   empresarial). Gastos resuelve proveedores contra contactos sin cambiar el
   texto histórico de sus gastos.

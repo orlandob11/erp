@@ -104,7 +104,8 @@ let ctRowsById = {};
 async function ctOpenDetail(cid) {
   const panel = $("#ctDetailBody");
   panel.innerHTML = '<p class="hint">Cargando…</p>';
-  openSheet("contactDetailSheet");
+  const sheet = $("#contactDetailSheet");
+  if (sheet && sheet.classList.contains("hidden")) openSheet("contactDetailSheet");
   const d = (await api("/erp/api/contacts/" + cid)).contact;
   $("#contactDetailTitle").textContent = d.name || "Detalle del contacto";
   const tp = d.tax_profile || {};
@@ -197,7 +198,7 @@ function ctOpenEdit(c) {
     + '<label>Correo<input name="email" type="email" maxlength="120" value="' + esc(c.email || "") + '"></label>'
     + '<label>Teléfono<input name="phone" maxlength="40" value="' + esc(c.phone || "") + '"></label>'
     + '<p class="form-err hidden" data-ct-edit-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-modal-x>Cancelar</button><span class="spacer"></span>'
+    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-ct-edit-cancel>Cancelar</button><span class="spacer"></span>'
     + '<button type="submit" class="btn-primary btn-sm" data-ct-edit-save>Guardar</button></div></form>';
   ERP.modal({
     title: "Editar contacto",
@@ -207,7 +208,8 @@ function ctOpenEdit(c) {
       const form = panel.querySelector("#ctEditForm");
       const errP = panel.querySelector("[data-ct-edit-err]");
       const saveBtn = panel.querySelector("[data-ct-edit-save]");
-      panel.querySelector("[data-modal-x]").addEventListener("click", () => close(null));
+      const cancelBtn = panel.querySelector("[data-ct-edit-cancel]");
+      if (cancelBtn) cancelBtn.addEventListener("click", () => close(null));
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         errP.classList.add("hidden");
@@ -314,17 +316,24 @@ function ctInitPagers() {
     location.href = "/erp/"; return;
   }
   ctInitPagers();
+  const roleForTab = (id) => id === "clientes" ? "cliente" : id === "proveedores" ? "proveedor" : "";
+  let ctTabReady = false;
   ERP.initModuleTabs({
     tabs: [
       {id: "todos", label: "Todos", icon: "users", go: () => ctSetFilter("")},
       {id: "clientes", label: "Clientes", icon: "users", go: () => ctSetFilter("cliente")},
       {id: "proveedores", label: "Proveedores", icon: "receipt", go: () => ctSetFilter("proveedor")},
     ],
+    /* `.seg` conmuta paneles via onTab (go solo aplica a la tabbar inferior). */
+    onTab: (id) => {
+      const role = roleForTab(id);
+      if (!ctTabReady || role !== ctFilter) { ctTabReady = true; ctSetFilter(role); }
+    },
   });
   const accion = new URLSearchParams(location.search).get("accion") || "";
-  if (accion === "clientes") setTimeout(() => { ctSetFilter("cliente"); ERP.setActiveTab && ERP.setActiveTab("clientes"); }, 150);
-  else if (accion === "proveedores") setTimeout(() => { ctSetFilter("proveedor"); ERP.setActiveTab && ERP.setActiveTab("proveedores"); }, 150);
+  if (accion === "clientes") setTimeout(() => { ERP.setActiveTab ? ERP.setActiveTab("clientes") : ctSetFilter("cliente"); }, 150);
+  else if (accion === "proveedores") setTimeout(() => { ERP.setActiveTab ? ERP.setActiveTab("proveedores") : ctSetFilter("proveedor"); }, 150);
   else if (accion === "nuevo") setTimeout(() => $("#btnNewContact").click(), 350);
-  await loadContacts().catch((e) => ctShowErr(e));
+  if (!ctTabReady) { ctTabReady = true; await loadContacts().catch((e) => ctShowErr(e)); }
 })();
 window.__erpMount = () => { loadContacts().catch(() => {}); };

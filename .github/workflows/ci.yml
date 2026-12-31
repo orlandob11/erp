@@ -66,3 +66,5 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Pruebas de navegador del UI Kit (Chromium)
         run: python tests/ui_kit_browser.py
+      - name: Pruebas de navegador de Contactos (Chromium)
+        run: python tests/contacts_browser.py
