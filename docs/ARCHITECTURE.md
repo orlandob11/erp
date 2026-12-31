@@ -1,6 +1,6 @@
 # Arquitectura del ERP
 
-- **Estado:** vigente (describe el sistema real sobre `main` @ `cffa174` y la arquitectura objetivo aprobada en este documento).
+- **Estado:** vigente (describe el sistema real sobre `development` @ `a2e79cb` — Etapas 1 y 2 fusionadas — y la arquitectura objetivo aprobada en este documento; `main` @ `8934084` sigue siendo la última versión entregable hasta la primera promoción etiquetada).
 - **Modelo de dominio:** aprobado y fusionado a `main` (`505f887`); ver `CORE_DOMAIN_MODEL.md`.
 - Este documento reemplaza la propuesta anterior (FastAPI/PostgreSQL como destino). La decisión de persistencia vigente es la contraria y queda cerrada en §2.
 
@@ -77,7 +77,7 @@ Cada empresa opera sobre su propio archivo SQLite. Contenido:
 - **Datos de módulos**: tablas con prefijo inequívoco por módulo (§7).
 - **Datos de trabajo del núcleo en el tenant**: conversaciones/pendientes IA, logo de empresa en `uploads/<tenant>/`.
 
-### 5.1 Modelo organizacional objetivo (diseño cerrado, implementación posterior)
+### 5.1 Modelo organizacional (implementado en la Etapa 2, core v3)
 
 Jerarquía obligatoria para el dominio operativo — **sin crear una segunda entidad Company dentro del tenant**: la empresa del Core es la raíz y el archivo del tenant es su base operativa.
 
@@ -98,11 +98,11 @@ Reglas:
 - Una empresa puede tener múltiples sucursales; una sucursal, múltiples almacenes; un almacén pertenece a una sola sucursal. `WarehouseLocation` (ubicación dentro del almacén) completa la jerarquía.
 - Toda fila operativa pertenece al tenant por aislamiento físico (§2); las relaciones entre entidades del tenant usan el `company_id` central solo como referencia lógica cuando se expone fuera (p. ej. auditoría), nunca como columna duplicativa en cada tabla de módulo.
 - Una empresa puede operar con una sucursal y un almacén (caso por defecto semilla); la multiplicidad no se exige a ningún cliente.
-- **No todos los usuarios tienen acceso a todo**: `user_branch_access` / `user_warehouse_access` acotan qué sucursales/almacenes puede operar cada usuario. Sin fila de acceso = sin acceso a esa sucursal/almacén (salvo admin/super del tenant, según se defina en las reglas de autorización); la comprobación es **siempre en backend**. Esas tablas viven en la BD del tenant pero referencian usuarios del Core central: SQLite no puede declarar FKs entre archivos, así que la integridad es **de aplicación** (validar membresía activa al escribir y al autorizar, revocar en cascada al perder membresía, filas huérfanas siempre denegadas) — detalle en `CORE_DOMAIN_MODEL.md` §2.
+- **No todos los usuarios tienen acceso a todo**: `user_branch_access` / `user_warehouse_access` acotan qué sucursales/almacenes puede operar cada usuario. Sin fila de acceso = sin acceso a esa sucursal/almacén (salvo admin/super del tenant, según se defina en las reglas de autorización); la comprobación es **siempre en backend**. Esas tablas viven en la BD del tenant pero referencian usuarios del Core central: SQLite no puede declarar FKs entre archivos, así que la integridad es **de aplicación** (validar membresía activa al escribir y al autorizar — la fila residual deniega siempre sin membresía activa — y podar las filas obsoletas de forma idempotente y auditable) — detalle en `CORE_DOMAIN_MODEL.md` §2.
 - **Perfil fiscal propio separado de contactos**: la identidad fiscal de la propia empresa (razón legal, RNC, régimen) es un `CompanyFiscalProfile` único del tenant, distinto de los `ContactTaxProfile` de clientes/proveedores externos (`CORE_DOMAIN_MODEL.md` §2.1).
 - El inventario se controlará por producto, variante y almacén (§8 y modelo de dominio).
 
-Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access` y `user_warehouse_access` **no existen aún**: son diseño objetivo de esta fase documental. No se crean hasta la fase de implementación aprobada.
+Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access` y `user_warehouse_access` **ya existen** (migración core v3 de la Etapa 2, fusionada a `development` en `a2e79cb`): siembra idempotente de Casa Matriz/CM y Almacén principal/AP, helpers operativos que rechazan inactivos y su cadena, y API administrativa `/api/org/*` con auditoría durable. Lo que aún no existe es la **integración de cada módulo funcional** con este alcance (los módulos actuales operan por tenant completo): es una etapa explícita posterior, no una contradicción con este modelo ya implementado.
 
 ## 6. Módulos: descubrimiento y ciclo de vida
 
@@ -134,7 +134,7 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 
 - **Autenticación**: correo + contraseña (PBKDF2-HMAC-SHA256, 600k iteraciones, rehash al login si la iteración guardada es menor); mínimo 8 caracteres. Sin MFA ni recuperación por token todavía (propuestos, no implementados).
 - **CSRF**: toda mutación exige al menos una señal infalsificable sin redirección cross-site: `Origin` coincidente con `Host`, o `Sec-Fetch-Site: same-origin/none`, o header propio `X-ERP-Request: 1` (que envía el kit). Si el `Origin` no coincide (proxy TLS), la decisión cae a las otras dos señales, nunca a "permitir".
-- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Autorización fina por rol/acción**: aplicada en backend desde la Etapa 1 PR A (`require_admin` en las operaciones sensibles de Gastos, Nómina e Impuestos y gate central de tools IA; auditoría A1 corregida, ver `TECHNICAL_AUDIT.md`). Pendiente: autorización por sucursal/almacén (Etapa 2); la auditoría de operaciones sensibles se aplicó en PR C con entrega durable vía outbox del tenant hacia la central (limitación residual: una caída entre el commit de negocio y `audit()` puede perder el evento; ver auditoría M6). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
+- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Autorización fina por rol/acción**: aplicada en backend desde la Etapa 1 PR A (`require_admin` en las operaciones sensibles de Gastos, Nómina e Impuestos y gate central de tools IA; auditoría A1 corregida, ver `TECHNICAL_AUDIT.md`). La autorización por sucursal/almacén quedó implementada en la Etapa 2 (helpers operativos del núcleo, §5.1); pendiente solo su integración en cada módulo funcional. La auditoría de operaciones sensibles se aplicó en PR C con entrega durable vía outbox del tenant hacia la central (limitación residual: una caída entre el commit de negocio y `audit()` puede perder el evento; ver auditoría M6). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
 - **Adjuntos**: fotos de Gastos con sniff por magic-bytes (JPEG/PNG/WebP/GIF/PDF, máx. 8MB, 6 por gasto), servidas solo si constan en la BD del tenant que las pide; logo de empresa en `uploads/<tenant>/`. Los exports se generan en memoria y no se persisten.
 - **Documentos fiscales**: el 606 exporta el TXT oficial byte-compatible con la app original (suite dorada en CI); la inmutabilidad de documentos fiscales emitidos y su corrección vía documentos autorizados son reglas del modelo de dominio a implementar con Facturación (§ siguiente fase documental).
 
@@ -159,7 +159,7 @@ Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesi�
 
 1. SQLite vigente: central compartida + una BD por tenant; **PostgreSQL no es el destino inmediato** (re-evaluar solo con evidencia de contención/escala medida).
 2. Monolito modular Python+JS vanilla; sin microservicios ni Redis sin necesidad demostrada.
-3. Company vive en el Core; el tenant no crea una segunda Company. Jerarquía `Company → Branch → Warehouse → WarehouseLocation` (§5.1) como modelo objetivo.
+3. Company vive en el Core; el tenant no crea una segunda Company. Jerarquía `Company → Branch → Warehouse → WarehouseLocation` (§5.1) como modelo vigente e implementado (Etapa 2).
 4. Suscripción fail-closed con gracia readonly; instalación ≠ activación (toggle sin borrar datos).
 5. Dinero en enteros de unidades menores; historial de movimientos como fuente de verdad del inventario (cuando se implemente).
 6. Comercio electrónico como segunda etapa; **sin marketplace en esta fase**.

@@ -1,6 +1,6 @@
 # Plan de migración y evolución
 
-- **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución desde el estado real sobre `main` @ `cffa174`.
+- **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución desde el estado real sobre `development` @ `a2e79cb` (Etapas 1 y 2 completadas; `main` @ `8934084` es la versión entregable vigente hasta la primera promoción etiquetada).
 - **Documentación del modelo:** fusionada a `main` (`505f887`, rama `docs/core-domain-model`). El trabajo futuro va en ramas por etapa desde `development` (modelo de ramas en `AGENT_DEVELOPMENT_RULES.md` §1: `main` es la versión entregable, `development` la construcción).
 - **Puerta de aprobación (superada):** el modelo de dominio ya fue revisado y aprobado; por eso Productos/Inventario pueden planificarse — pero solo en su orden de etapas (§7 Etapa 4, §8 Etapa 5), sin saltarse la fundación organizacional (Etapa 2) ni Contactos (Etapa 3).
 
@@ -14,9 +14,9 @@
 
 ## 2. Dónde estamos (línea base verificada)
 
-Hecho y en producción: monolito modular con descubrimiento dinámico; multitenancy por BD de tenant con aislamiento físico; membresías con identidad global por correo y cambio de empresa; suscripción fail-closed con gracia readonly; CSRF por señales, sesiones hasheadas, throttle de login; SPA shell con vistas cacheadas; 606 con migraciones formales (v3) y exportación byte-compatible; cola offline y colaboración en vivo del 606; CI con 4 suites en verde.
+Hecho y en producción: monolito modular con descubrimiento dinámico; multitenancy por BD de tenant con aislamiento físico; membresías con identidad global por correo y cambio de empresa; suscripción fail-closed con gracia readonly; CSRF por señales, sesiones hasheadas, throttle de login; SPA shell con vistas cacheadas; 606 con migraciones formales (v3) y exportación byte-compatible; cola offline y colaboración en vivo del 606; CI con 9 suites en verde. La Etapa 1 completa (A autorización, B migraciones, C contratos del núcleo con outbox de auditoría, D backups/restauración/retención) y la Etapa 2 (fundación organizacional) están fusionadas en `development`; `main` no ha recibido ninguna todavía.
 
-Deuda priorizada (detalle y evidencia en `TECHNICAL_AUDIT.md`): autorización binaria en Gastos/Nómina (A1), versionado desigual (A2), sesiones SSE solo en memoria (A3), contención SQLite sin medir (A4), backups manuales (A5), identidad fiscal partida en tres sitios y `settings` sin namespace (M2/M3), duplicación de utilidades y `_common` muerto (M4/M5), auditoría parcial (M6), tablas legadas `f606_*` huérfanas en la central (M7).
+Deuda priorizada al auditar (detalle y evidencia en `TECHNICAL_AUDIT.md`; cerrada en su mayoría por la Etapa 1 en `development` — residuales abiertos: moneda única M3, ventana commit→`audit()` de M6 y versionado formal de la central como decisión futura): autorización binaria en Gastos/Nómina (A1), versionado desigual (A2), sesiones SSE solo en memoria (A3), contención SQLite sin medir (A4), backups manuales (A5), identidad fiscal partida en tres sitios y `settings` sin namespace (M2/M3), duplicación de utilidades y `_common` muerto (M4/M5), auditoría parcial (M6), tablas legadas `f606_*` huérfanas en la central (M7).
 
 La foto por fases del plan anterior queda así: sus Fases 0–3 están **sustancialmente ejecutadas** en otra forma (la que describe `ARCHITECTURE.md`); sus Fases 4–7 (PostgreSQL/Alembic, migración de módulos a nuevo stack, TypeScript/Vite) **se descartan** por la decisión vigente de persistencia.
 
@@ -49,20 +49,20 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo. **Fluj
 
 **Avance PR C:** contratos del núcleo implementados en `hardening/core-contracts` — settings con namespace (`nomina_*` con fallback de lectura legado que se retira en la primera escritura admin; `currency`/`company` del core solo-admin al escribir), auditoría en las mutaciones de negocio de los tres módulos y en las ejecuciones de tools IA (`tool.execute`) con entrega durable vía outbox del tenant (`audit_outbox` core v2, reintentos con `attempts`/`last_error`; la caída entre el commit de negocio y `audit()` sigue pudiendo perder el evento — limitación residual de M6, no se declara cerrado), `_common` eliminado, `_template` al contrato real completo con icono, y limpieza de las `f606_*` huérfanas de la central al arrancar (tras `migrate_legacy_tenant`). Pruebas en `tests/core_contracts.py` y en CI. Del item 7 quedaban para el PR D el backup programado con alerta y la retención de `events`/`audit_events`; fusionado a `development` (merge `6a2dbb8`).
 
-**Avance PR D:** seguridad de backups, restauración y retención implementada en `hardening/backup-restore` — formato v2 AES-256-GCM autenticado (cabecera como AAD; `cryptography==45.0.7` fijada en requirements/Dockerfile/CI), CBC legacy solo-lectura con confirmación explícita, restauración con staging verificado (manifiesto + SQLite), pre-backup y rollback, HMAC 606 fail-closed (sin secreto no hay export firmado; legacy sin firma exige confirmación), `scheduled` con lock/alertas/rotación y retención `events` 90d / `audit_events` 365d por lotes sin tocar `audit_outbox`. Pruebas en `tests/backup_restore.py` (49 checks) y en CI. Con esto la Etapa 1 queda completa en A–D; limitación residual abierta: la caída entre el commit de negocio y `audit()` (M6 parcial) y el versionado formal de la central (decisión futura si un cambio deja de ser aditivo). Pendiente de revisión/fusión a `development`.
+**Avance PR D:** seguridad de backups, restauración y retención implementada en `hardening/backup-restore` — formato v2 AES-256-GCM autenticado (cabecera como AAD; `cryptography==45.0.7` fijada en requirements/Dockerfile/CI), CBC legacy solo-lectura con confirmación explícita, restauración con staging verificado (manifiesto + SQLite), pre-backup y rollback, HMAC 606 fail-closed (sin secreto no hay export firmado; legacy sin firma exige confirmación), `scheduled` con lock/alertas/rotación y retención `events` 90d / `audit_events` 365d por lotes sin tocar `audit_outbox`. Pruebas en `tests/backup_restore.py` (49 checks) y en CI. Con esto la Etapa 1 queda completa en A–D; limitación residual abierta: la caída entre el commit de negocio y `audit()` (M6 parcial) y el versionado formal de la central (decisión futura si un cambio deja de ser aditivo). Fusionada a `development` (merge `0ad40aa`).
 
 ## 5. Etapa 2 — Fundación organizacional (sucursales y almacenes)
 
-**Avance:** implementada en `foundation/organization-domain` — migración formal del Core del tenant v2→v3 (en transacción controlada por el núcleo, reintentable, con defaults idempotentes «Casa Matriz»/«Almacén principal»), tablas `branches`/`warehouses`/`warehouse_locations`/`user_branch_access`/`user_warehouse_access`, helpers centrales `require_branch_access`/`require_warehouse_access`/`require_location_access` definidos como controles de acceso **operativo** (rechazan sucursal/almacén/ubicación inactivos y su cadena de pertenencia, también para administradores — estos conservan la gestión de inactivos por las rutas administrativas), API del Core `/api/org/*` con listados filtrados por permisos, booleanos estrictos JSON (`active`/`is_default` solo true/false, otro tipo 400) y auditoría durable `org.*`, poda auditable de asignaciones sin membresía activa, y administración desde Cuenta → Organización. Los módulos existentes (Gastos, Nómina, Impuestos) **no** se integran retroactivamente: siguen con alcance de tenant completo; su integración por módulo es una etapa explícita posterior. Pruebas en `tests/organization.py` y en CI; pendiente de revisión/fusión a `development`.
+**Avance:** implementada en `foundation/organization-domain` — migración formal del Core del tenant v2→v3 (en transacción controlada por el núcleo, reintentable, con defaults idempotentes «Casa Matriz»/«Almacén principal»), tablas `branches`/`warehouses`/`warehouse_locations`/`user_branch_access`/`user_warehouse_access`, helpers centrales `require_branch_access`/`require_warehouse_access`/`require_location_access` definidos como controles de acceso **operativo** (rechazan sucursal/almacén/ubicación inactivos y su cadena de pertenencia, también para administradores — estos conservan la gestión de inactivos por las rutas administrativas), API del Core `/api/org/*` con listados filtrados por permisos, booleanos estrictos JSON (`active`/`is_default` solo true/false, otro tipo 400) y auditoría durable `org.*`, poda auditable de asignaciones sin membresía activa, y administración desde Cuenta → Organización. Los módulos existentes (Gastos, Nómina, Impuestos) **no** se integran retroactivamente: siguen con alcance de tenant completo; su integración por módulo es una etapa explícita posterior. Pruebas en `tests/organization.py` y en CI; **completada y fusionada a `development`** (merge `a2e79cb`).
 
 **Alcance:** tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`, `user_warehouse_access` (migración aditiva por tenant, numerada).
 
 - Siembra: una sucursal y un almacén por defecto por tenant existente; las tablas operativas actuales **no** reciben FK retroactivas en esta etapa.
-- Acceso: se siembra acceso total a la sucursal/almacén semilla para los usuarios activos existentes (compatibilidad sin lockout); a partir de ahí, sin fila de acceso = sin acceso, verificado en backend en las APIs nuevas que nazcan con alcance.
+- Acceso (implementado): **no** se siembran filas de acceso; administradores/super operan todo por rol y cada miembro requiere asignación explícita (sin fila = sin acceso a las APIs de organización, verificado en backend). Como los módulos existentes no se integran aún, no hay lockout funcional: conservan su alcance de tenant completo.
 - UI mínima: administración de sucursales/almacenes en Cuenta (solo admin) y selector de contexto donde aplique.
 
 **Dependencias:** Etapa 1 (autorización) — sin ella, el control por sucursal sería cosmético.
-**Riesgos:** lockout masivo si la siembra falla → la siembra y el acceso van en la misma transacción y con prueba de actualización desde tenant real anonimizado/clon en CI.
+**Riesgos (resueltos en la implementación):** el lockout masivo no aplica porque la etapa no restringe los módulos existentes; la siembra va en la misma transacción del paso v3 y se probó sobre tenant clonado con datos en CI.
 **Criterio de salida:** tenant actualizado conserva acceso a todo lo suyo; usuario sin acceso a una sucursal no la ve ni la opera vía API (prueba negativa en CI).
 
 ## 6. Etapa 3 — Contactos y perfil fiscal único
@@ -141,16 +141,16 @@ Las migraciones destructivas se posponen hasta confirmar que ninguna versión ac
 
 ## 13. Matriz de prioridad vigente
 
-| Prioridad | Trabajo | Motivo |
-|---|---|---|
-| P0 | Autorización por rol/acción en módulos existentes | Deuda de seguridad inmediata (A1) |
-| P0 | Versionado de esquema parejo (Gastos/Nómina + política central) | Evitar deriva silenciosa (A2) |
-| P0 | Backups programados y retención | Pérdida de datos / crecimiento sin control (A5/M8) |
-| P1 | Namespace y dueño de `settings`; identidad fiscal única | Base para el dominio central (M2/M3) |
-| P1 | Plantilla `_template` y decisión sobre `_common` | Todo módulo nuevo nace bien (M5/M9) |
-| P2 | Fundación organizacional (sucursales/almacenes/accesos) | Prerrequisito de inventario por sede |
-| P2 | Contactos y perfil fiscal | Eliminar duplicación cliente/proveedor |
-| P3 | Catálogo de productos | Prerrequisito de compras/ventas |
-| P3 | Inventario por almacén | Corazón transaccional nuevo |
-| P4 | Compras → Ventas/Facturación → Finanzas | Flujos completos sobre lo anterior |
-| Futuro condicionado | PostgreSQL / Redis / multi-proceso | Solo con evidencia medida (§10) |
+| Prioridad | Trabajo | Motivo | Estado |
+|---|---|---|---|
+| P0 | Autorización por rol/acción en módulos existentes | Deuda de seguridad inmediata (A1) | **Completada** (Etapa 1 PR A) |
+| P0 | Versionado de esquema parejo (Gastos/Nómina + política central) | Evitar deriva silenciosa (A2) | **Completada** en módulos (PR B); política central escrita, versionado formal central como decisión futura |
+| P0 | Backups programados y retención | Pérdida de datos / crecimiento sin control (A5/M8) | **Completada** (PR D) |
+| P1 | Namespace y dueño de `settings`; identidad fiscal única | Base para el dominio central (M2/M3) | **Parcial:** namespace y claves core solo-admin hechos (PR C); identidad fiscal única = Etapa 3 |
+| P1 | Plantilla `_template` y decisión sobre `_common` | Todo módulo nuevo nace bien (M5/M9) | **Completada** (PR C: plantilla real, `_common` eliminado) |
+| P2 | Fundación organizacional (sucursales/almacenes/accesos) | Prerrequisito de inventario por sede | **Completada** (Etapa 2, core v3 en `development`); falta integrar cada módulo |
+| P2 | Contactos y perfil fiscal | Eliminar duplicación cliente/proveedor | Pendiente (Etapa 3) |
+| P3 | Catálogo de productos | Prerrequisito de compras/ventas | Pendiente (Etapa 4) |
+| P3 | Inventario por almacén | Corazón transaccional nuevo | Pendiente (Etapa 5) |
+| P4 | Compras → Ventas/Facturación → Finanzas | Flujos completos sobre lo anterior | Pendiente (Etapas 6+) |
+| Futuro condicionado | PostgreSQL / Redis / multi-proceso | Solo con evidencia medida (§10) | Condicionado |
