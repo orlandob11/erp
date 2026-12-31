@@ -2797,6 +2797,16 @@ class Handler(BaseHTTPRequestHandler):
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
         if self._org_route("GET", path, q):
             return
+        if path == "/ui-kit":
+            # Catalogo del Design System: solo plataforma (is_super). No es un
+            # modulo: no aparece en el Home ni en la navegacion de clientes.
+            user = self.require_auth()
+            if not user:
+                return
+            if not user.get("is_super"):
+                self.audit("ui_kit_denied", user.get("id") or "")
+                return self.json({"error": "catalogo interno: solo plataforma"}, 403)
+            return self._serve_static_file(os.path.join(BASE, "ui-kit", "index.html"))
         if path == "/super" or path.startswith("/super/"):
             _fname = path[len("/super/"):].strip("/") or "index.html"
             if "/" in _fname or os.path.splitext(_fname)[1] not in STATIC_EXTS:

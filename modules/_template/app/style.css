@@ -37,8 +37,7 @@ input[type="date"]{min-width:0;width:100%}
 
 /* ---------- layout / topbar ---------- */
 
-.wrap{width:100%;max-width:720px;margin:0 auto;padding:16px 14px calc(env(safe-area-inset-bottom,0px) + 98px);min-width:0}
-@media(min-width:760px){.wrap{max-width:940px;padding-top:24px}}
+/* .wrap y su variante ancha: layout compartido del kit (no redefinir por modulo) */
 
 /* ---------- tab-bar dinamico + segmentado ---------- */
 

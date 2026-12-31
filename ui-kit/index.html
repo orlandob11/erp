@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Design System — ERP (interno)</title>
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=11">
+<style>
+  .uk-sec{margin:26px 0}
+  .uk-sec>h2{display:flex;align-items:center;gap:10px}
+  .uk-note{color:var(--ink-soft);font-size:var(--fs-small);margin:.4rem 0 .9rem}
+  .uk-display{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:10px}
+  .uk-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .uk-swatch{display:flex;flex-direction:column;gap:4px;min-width:104px}
+  .uk-chip{height:38px;border-radius:10px;border:1px solid var(--line)}
+  .uk-swatch code{font-size:.72rem;color:var(--ink-soft)}
+  .uk-code{background:var(--grey-bg);border-radius:10px;padding:10px 12px;font-size:.8rem;overflow-x:auto;white-space:pre}
+  .uk-decision{font-size:.72rem;font-weight:800;letter-spacing:.04em;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--brand-soft);color:var(--brand-dark)}
+  .uk-decision.improve{background:var(--amber-bg);color:var(--amber)}
+  .uk-decision.replace{background:var(--red-bg);color:var(--red)}
+  .uk-icons{display:flex;flex-wrap:wrap;gap:14px}
+  .uk-icons figure{margin:0;text-align:center;width:72px}
+  .uk-icons svg{width:26px;height:26px;stroke:var(--brand-dark);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .uk-icons figcaption{font-size:.7rem;color:var(--ink-soft);margin-top:3px}
+</style>
+</head>
+<body>
+<div id="mainView">
+  <header class="topbar" data-erp-topbar data-title="Design System"></header>
+  <main class="wrap wrap--wide">
+    <section id="view-uikit">
+      <h2>Design System del ERP <span class="uk-decision">INTERNO · SOLO PLATAFORMA</span></h2>
+      <p class="uk-note">Catálogo vivo de los componentes reales del núcleo (`/erp/app/kit.css` + `topbar.css` + `tabbar.css`). Cada bloque es el componente real, no una maqueta desconectada. Este entorno no aparece en la navegación de empresas clientes. Inventario y decisiones: <code>docs/DESIGN_SYSTEM.md</code>.</p>
+
+      <div class="uk-sec" id="uk-1">
+        <h2>1. Fundamentos y tokens <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Fuente única: `:root` de `kit.css`. Semánticos (no hex por pantalla), escala tipográfica, espaciados, radios, sombras, contenedores y foco.</p>
+        <div class="uk-display uk-row">
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--brand)"></span><code>--brand</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--brand-dark)"></span><code>--brand-dark</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--brand-soft)"></span><code>--brand-soft</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--red)"></span><code>--red</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--amber)"></span><code>--amber</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--green)"></span><code>--green</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--grey-bg)"></span><code>--grey-bg</code></div>
+          <div class="uk-swatch"><span class="uk-chip" style="background:var(--card)"></span><code>--card</code></div>
+        </div>
+        <div class="uk-display">
+          <div style="font-size:var(--fs-display);font-weight:800">Display 1.45rem — titular de pantalla</div>
+          <div style="font-size:var(--fs-title);font-weight:700">Title 1.25rem — h2</div>
+          <div style="font-size:var(--fs-h3);font-weight:700">H3 1.05rem — secciones</div>
+          <div style="font-size:var(--fs-body)">Body 1rem — texto general del ERP.</div>
+          <div style="font-size:var(--fs-small)">Small .9rem — etiquetas y controles.</div>
+          <div style="font-size:var(--fs-meta);color:var(--ink-soft)">Meta .83rem — datos secundarios.</div>
+          <p class="uk-note">Radios: <code>--radius</code> 16px tarjetas · <code>--radius-sm</code> 10px controles · <code>--radius-lg</code> 24px auth. Sombras: <code>--shadow</code>/<code>--shadow-btn</code>. Táctil mínimo: <code>--tap</code> 44px. Foco: <code>--focus-ring</code> + <code>:focus-visible</code>.</p>
+        </div>
+        <div class="uk-code">&lt;link rel="stylesheet" href="/erp/app/kit.css?v=11"&gt;  ← tokens y componentes; el módulo solo añade su CSS específico</div>
+      </div>
+
+      <div class="uk-sec" id="uk-2">
+        <h2>2. Layout y contenedores <span class="uk-decision">IMPROVE</span></h2>
+        <p class="uk-note">Un solo layout para todos: <code>.wrap</code> (620px, 720px ≥760px) y <code>.wrap--wide</code> (1100px ≥1024px) viven en el kit. Los módulos ya no definen su propio <code>.wrap</code>. Breakpoints de convención: 480 / 760 / 1024 / 1440.</p>
+        <div class="uk-display">Esta misma página usa <code>.wrap .wrap--wide</code>: márgenes laterales y ancho máximo consistentes en móvil y escritorio.</div>
+        <div class="uk-code">&lt;main class="wrap"&gt; · variante ancha: class="wrap wrap--wide"</div>
+      </div>
+
+      <div class="uk-sec" id="uk-3">
+        <h2>3. Navegación <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Topbar superior y tabbar inferior del núcleo (<code>topbar.js</code>/<code>tabbar.js</code>) con segmentos <code>.seg</code> por módulo. Esta página es la prueba: míralos arriba y abajo.</p>
+        <div class="seg" role="tablist">
+          <button type="button" class="active">Todos</button>
+          <button type="button">Clientes</button>
+          <button type="button">Proveedores</button>
+        </div>
+        <div class="uk-code">&lt;div class="seg"&gt;&lt;button class="active"&gt;…&lt;/button&gt;&lt;/div&gt; + ERP.initModuleTabs({tabs})</div>
+      </div>
+
+      <div class="uk-sec" id="uk-4">
+        <h2>4. Botones y acciones <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row">
+          <button type="button" class="btn-primary">Primario</button>
+          <button type="button" class="btn-primary btn-sm">Primario sm</button>
+          <button type="button" class="btn-primary btn-big" style="max-width:240px">Primario big</button>
+          <button type="button" class="btn-ghost">Secundario</button>
+          <button type="button" class="btn-danger">Peligro</button>
+          <button type="button" class="btn-danger-ghost">Peligro suave</button>
+          <button type="button" class="btn-mini">Mini</button>
+          <button type="button" class="btn-mini danger">Mini peligro</button>
+          <button type="button" class="btn-primary" disabled>Deshabilitado</button>
+          <button type="button" class="icon-btn" aria-label="Buscar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
+        </div>
+        <div class="uk-code">.btn-primary / .btn-ghost / .btn-danger(-ghost) / .btn-sm / .btn-big / .btn-mini (.danger) / .icon-btn</div>
+      </div>
+
+      <div class="uk-sec" id="uk-5">
+        <h2>5. Formularios <span class="uk-decision">KEEP</span></h2>
+        <div class="card" style="max-width:520px">
+          <label>Texto<input placeholder="label + input (kit)"></label>
+          <label>Selector<select><option>Proveedor</option><option>Cliente</option></select></label>
+          <label>Texto largo<textarea rows="2"></textarea></label>
+          <label class="check-row"><input type="checkbox" checked><span>Checkbox con label del kit</span></label>
+          <p class="form-err hidden" id="ukErr">Error de ejemplo</p>
+        </div>
+        <div class="uk-code">label&gt;input|select|textarea · .check-row es del módulo; el label/input base es del kit</div>
+      </div>
+
+      <div class="uk-sec" id="uk-6">
+        <h2>6. Tablas <span class="uk-decision">IMPROVE</span></h2>
+        <p class="uk-note"><code>.tbl-wrap/.tbl</code> es el patrón genérico nuevo. La tabla de facturas 606 es un patrón **especializado** conservado tal cual (columnas fiscales, selección y acciones intactas sobre estos tokens).</p>
+        <div class="tbl-wrap"><table class="tbl">
+          <thead><tr><th>Documento</th><th>RNC</th><th class="num">Total</th><th>Estado</th></tr></thead>
+          <tbody>
+            <tr><td>B0100000001</td><td>101000007</td><td class="num">1,180.00</td><td><span class="badge">Pagada</span></td></tr>
+            <tr><td>B0100000002</td><td>00112345673</td><td class="num">590.50</td><td><span class="badge">Pendiente</span></td></tr>
+          </tbody>
+        </table></div>
+        <div class="uk-code">.tbl-wrap (overflow-x) &gt; table.tbl th/td · .num tabular-nums</div>
+      </div>
+
+      <div class="uk-sec" id="uk-7">
+        <h2>7. Listas y tarjetas <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Patrón de registro de los módulos (gastos, contactos): título principal, metadatos y acción lateral discreta. Las tarjetas de gastos conservan estados, selección, importes y acciones (patrón especializado sobre esta base).</p>
+        <div class="item"><div class="item-main"><div class="item-title">Comercial Pérez SRL</div>
+          <div class="item-meta">Empresa · <span>RNC 101000007</span> · 809-555-0100</div></div>
+          <div class="item-side"><button type="button" class="btn-mini">Ver detalle</button></div></div>
+        <div class="card"><h3>Tarjeta genérica (.card)</h3><p class="uk-note" style="margin:0">Contenedor de secciones con borde, radio y padding del kit.</p></div>
+        <div class="uk-code">.item&gt;.item-main(.item-title+.item-meta)+.item-side · .card</div>
+      </div>
+
+      <div class="uk-sec" id="uk-8">
+        <h2>8. Estados y badges <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row">
+          <span class="badge">Pendiente</span>
+          <span class="badge">Pagada</span>
+          <span class="badge">Sin asignar</span>
+          <span class="empty" style="padding:10px 16px">Estado vacío (.empty)</span>
+        </div>
+        <div class="skel skel-summary" style="margin-bottom:8px"></div>
+        <div class="skel skel-card"></div>
+        <div class="uk-code">.badge (base del kit) · .empty · .skel/.skel-card/.skel-summary (carga). Las variantes por estado (badge-paid, badge-aging…) son especializadas de Gastos/Home, no del kit.</div>
+      </div>
+
+      <div class="uk-sec" id="uk-9">
+        <h2>9. Diálogos y overlays <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row">
+          <button type="button" class="btn-mini" id="ukBtnConfirm">Confirmar (real)</button>
+          <button type="button" class="btn-mini" id="ukBtnPrompt">Prompt (real)</button>
+          <button type="button" class="btn-mini" id="ukBtnSheet">Sheet demo (real)</button>
+        </div>
+        <div class="uk-code">confirmDialog() / promptDialog() / openSheet(id)+closeSheet(id) — kit.js</div>
+      </div>
+
+      <div class="uk-sec" id="uk-10">
+        <h2>10. Notificaciones y feedback <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row">
+          <button type="button" class="btn-mini" id="ukBtnToast">Toast (real)</button>
+          <button type="button" class="btn-mini danger" id="ukBtnToastErr">Toast de error (real)</button>
+        </div>
+        <div class="pager-row">
+          <button type="button" class="btn-ghost btn-sm" disabled>← Anterior</button>
+          <span class="pager-info">1–50 de 205</span>
+          <button type="button" class="btn-ghost btn-sm">Siguiente →</button>
+        </div>
+        <div class="uk-code">toast(msg[, true]) · .pager-row/.pager-info (paginación compartida)</div>
+      </div>
+
+      <div class="uk-sec" id="uk-11">
+        <h2>11. Iconografía <span class="uk-decision">IMPROVE</span></h2>
+        <p class="uk-note">Regla: cada módulo declara su <code>icon</code> en <code>module.json</code> (archivo en su <code>app/</code>, semánticamente propio y distinto; prohibido reutilizar el de otro módulo o el genérico de la cuenta). Los iconos de interfaz son SVG inline del mismo trazo (stroke 2, esquinas redondas).</p>
+        <div class="uk-display uk-icons">
+          <figure><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><figcaption>users</figcaption></figure>
+          <figure><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><figcaption>search</figcaption></figure>
+          <figure><svg viewBox="0 0 24 24"><path d="M4 2v20l10-4 10 4V2L14 6 4 2z" transform="scale(.92) translate(1 1)"/></svg><figcaption>receipt (aprox.)</figcaption></figure>
+          <figure><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><figcaption>settings</figcaption></figure>
+        </div>
+        <div class="uk-code">"icon": "icon-512.png" en module.json → el archivo vive en modules/&lt;id&gt;/app/</div>
+      </div>
+
+      <div class="uk-sec" id="uk-12">
+        <h2>12. Patrones completos <span class="uk-decision improve">IMPROVE</span></h2>
+        <p class="uk-note">Patrones reales ya adoptados (no se reescriben aquí): tarjetas de gasto (estados/selección/importes/acciones) y tabla de facturas 606 (columnas fiscales, selección y exportación intactas) son patrones **especializados** construidos sobre estos tokens y componentes; se conservan y se documentan en <code>docs/DESIGN_SYSTEM.md</code> con su decisión por módulo.</p>
+        <div class="uk-display uk-row">
+          <a class="btn-ghost btn-sm" href="/erp/modules/gastos/">Ver Gastos (patrón vivo)</a>
+          <a class="btn-ghost btn-sm" href="/erp/modules/impuestos/">Ver Impuestos 606 (patrón vivo)</a>
+          <a class="btn-ghost btn-sm" href="/erp/modules/nomina/">Ver Nómina (patrón vivo)</a>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="ukDemoSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Sheet de demostración</h3>
+    <p class="uk-note">Este es el mismo sheet que usan los módulos para altas y detalles.</p>
+    <div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-sheet-close>Cerrar</button></div>
+  </div>
+</div>
+
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=7"></script>
+<script src="/erp/app/kit.js?v=16"></script>
+<script>
+  $("#ukBtnConfirm").addEventListener("click", async () => {
+    const ok = await confirmDialog({title: "Confirmar (demo)", message: "Diálogo real del kit.", confirmText: "Aceptar"});
+    toast(ok ? "Confirmaste." : "Cancelaste.");
+  });
+  $("#ukBtnPrompt").addEventListener("click", async () => {
+    const v = await promptDialog({title: "Prompt (demo)", label: "Escribe algo"});
+    toast(v === null ? "Cancelado." : "Escribiste: " + v);
+  });
+  $("#ukBtnSheet").addEventListener("click", () => openSheet("ukDemoSheet"));
+  $("#ukBtnToast").addEventListener("click", () => toast("Notificación de ejemplo."));
+  $("#ukBtnToastErr").addEventListener("click", () => toast("Algo salió mal (demo).", true));
+  document.querySelectorAll("#uk-3 .seg button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("#uk-3 .seg button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+  }));
+</script>
+</body>
+</html>

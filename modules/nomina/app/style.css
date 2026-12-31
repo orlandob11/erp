@@ -34,8 +34,7 @@
 .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.12rem;flex:1;min-width:0}
 .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.wrap{width:100%;max-width:620px;margin:0 auto;padding:16px 14px calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 56px);min-width:0}
-@media(min-width:760px){.wrap{max-width:720px;padding-top:24px}}
+/* .wrap: layout compartido del kit (no redefinir por modulo) */
 
 /* Tabbar flotante tipo pildora de cristal (Liquid Glass) */
 .bottom-nav{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);z-index:30;

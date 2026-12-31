@@ -11,6 +11,16 @@
   --radius:16px; --tap:44px;
   --shadow:0 4px 20px rgba(16,40,36,.08);
   --nav-h:48px;
+  /* Design tokens (fuente unica - ver docs/DESIGN_SYSTEM.md). Los breakpoints
+     no son variables CSS: convencion documentada 480 (compacto) / 760
+     (tablet-escritorio) / 1024 (ancho) / 1440 (maximo de lectura). */
+  --fs-display:1.45rem; --fs-title:1.25rem; --fs-h3:1.05rem; --fs-body:1rem;
+  --fs-small:.9rem; --fs-meta:.83rem;
+  --space-xs:.35rem; --space-sm:.6rem; --space-md:1rem; --space-lg:1.5rem;
+  --radius-sm:10px; --radius-lg:24px;
+  --shadow-btn:0 2px 8px rgba(15,118,110,.18);
+  --focus-ring:0 0 0 3px rgba(15,118,110,.35);
+  --container:620px; --container-md:720px; --container-wide:1100px;
 }
 *,*::before,*::after{box-sizing:border-box;min-width:0;max-width:100%}
 html{-webkit-text-size-adjust:100%;max-width:100%;overflow-x:hidden;overflow-x:clip}
@@ -358,3 +368,22 @@ table.tbl th.c,table.tbl td.c{text-align:center}
 .scan-reticle.flash-err,#expScanReticle.flash-err{border-color:#ef4444;box-shadow:0 0 0 4px rgba(239,68,68,.35)}
 #scanMobileFrame.flash-ok{outline:3px solid #22c55e;outline-offset:-3px}
 #scanMobileFrame.flash-err{outline:3px solid #ef4444;outline-offset:-3px}
+
+/* ===== Design System: layout compartido (unica fuente; los modulos NO
+   definen su propio .wrap) ===== */
+.wrap{width:100%;max-width:var(--container);margin:0 auto;
+  padding:16px 14px calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 56px);min-width:0}
+@media(min-width:760px){.wrap{max-width:var(--container-md);padding-top:24px}}
+@media(min-width:1024px){.wrap--wide{max-width:var(--container-wide)}}
+/* Paginacion compartida */
+.pager-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;margin:14px 0 4px}
+.pager-info{color:var(--ink-soft);font-size:var(--fs-meta)}
+/* Tablas compartidas (los modulos especializados, ej. 606, extienden esto) */
+.tbl-wrap{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+.tbl{width:100%;border-collapse:collapse;font-size:var(--fs-small)}
+.tbl th,.tbl td{padding:.55rem .7rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.tbl thead th{background:var(--grey-bg);font-weight:700}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+/* Foco visible consistente (teclado) */
+button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,.seg button:focus-visible{
+  outline:2px solid var(--brand);outline-offset:2px}
