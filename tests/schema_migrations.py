@@ -172,7 +172,7 @@ def main():
     conn = open_db(srv, "co_fresh")
     srv._init_tenant(conn, "co_fresh")
     vs = versions(conn)
-    check("fresco: versiones registradas", vs.get("core") == 4 and vs.get("gastos") == 3
+    check("fresco: versiones registradas", vs.get("core") == 5 and vs.get("gastos") == 4
           and vs.get("nomina") == 2 and vs.get("impuestos") == 3, vs)
     check("fresco: pay_periods con tipo/titulo/fecha",
           {"tipo", "titulo", "fecha"} <= cols(conn, "pay_periods"), cols(conn, "pay_periods"))
@@ -207,7 +207,7 @@ def main():
     conn = open_db(srv, "co_up")
     srv._init_tenant(conn, "co_up")
     vs2 = versions(conn)
-    check("upgrade: versiones a 2 (nomina) y 3 (gastos)", vs2.get("nomina") == 2 and vs2.get("gastos") == 3, vs2)
+    check("upgrade: versiones a 2 (nomina) y 4 (gastos)", vs2.get("nomina") == 2 and vs2.get("gastos") == 4, vs2)
     check("upgrade: pay_periods gana tipo", "tipo" in cols(conn, "pay_periods"))
     row = conn.execute("SELECT tipo,pagada FROM pay_periods WHERE id='per_old'").fetchone()
     check("upgrade: fila de periodo conservada como nomina",

@@ -593,6 +593,31 @@ def main():
         s, hdrs, txt = req("GET", API + "/reports/%s/export?fmt=txt" % rid, raw=True)
         check("export txt: cabecera + tab en RNC + fila",
               s == 200 and txt.startswith("Líneas,RNC o Cédula") and "\t101234567,1," in txt and "B0100000001" in txt, (s, txt[:200]))
+        # Golden byte-compatible (cierre Etapa 3): reporte determinista propio
+        # (periodo fijo, sin depender de la fecha de corrida) comparado byte a
+        # byte contra tests/golden/. Regenerar con ERP_GOLDEN_WRITE=1 SOLO tras
+        # revisar el diff y justificarlo expresamente en el commit.
+        s, _, _gj = req("POST", API + "/reports", {"period": "202001", "name": "Golden606"})
+        _grid = (_gj.get("report") or _gj).get("id")
+        _rs1, _, _rj1 = req("POST", API + "/reports/%s/records" % _grid, {"encf": "B0100000777", "rnc_emisor": "101234567", "fecha": "2020-01-15", "monto_total": 1180, "itbis": 180})
+        check("golden: registro 1 creado", _rs1 == 201, (_rs1, _rj1))
+        _rs2, _, _rj2 = req("POST", API + "/reports/%s/records" % _grid, {"encf": "B0100000778", "rnc_emisor": "00112345673", "fecha": "2020-01-16", "monto_total": 590.50, "itbis": 90.25, "exento": 10, "forma_pago": "01 - EFECTIVO"})
+        check("golden: registro 2 creado", _rs2 == 201, (_rs2, _rj2))
+        for _fmt in ("txt", "csv"):
+            s, _, _raw = req("GET", API + "/reports/%s/export?fmt=%s" % (_grid, _fmt), raw=True)
+            _gp = os.path.join(ROOT, "tests", "golden", "606-export." + _fmt)
+            if os.environ.get("ERP_GOLDEN_WRITE"):
+                if not isinstance(_raw, str):
+                    check("golden %s: export no devolvio texto" % _fmt, False, (s, str(_raw)[:250], _grid))
+                    continue
+                os.makedirs(os.path.dirname(_gp), exist_ok=True)
+                with open(_gp, "wb") as _fh:
+                    _fh.write(_raw.encode("utf-8"))
+                check("golden %s: fixture regenerado" % _fmt, s == 200, s)
+            else:
+                with open(_gp, "rb") as _fh:
+                    _exp = _fh.read().decode("utf-8")
+                check("golden %s: exportacion byte-identica" % _fmt, s == 200 and _raw == _exp, (s, (_raw[:150], _exp[:150])))
         # XLSX en bytes crudos (no texto)
         xr = urllib.request.Request(BASE + API + "/reports/%s/export?fmt=xlsx" % rid)
         xr.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in cookies.items()))
