@@ -1,27 +1,7 @@
 /* Kit visual compartido de modulos ERP (unica fuente de estos componentes).
    Lo enlazan todas las paginas de modulo antes de su style.css propio;
    los modulos conservan solo sus reglas especificas. */
-:root{
-  --bg:#f4f6f5; --card:rgba(255,255,255,.94); --ink:#16201d; --ink-soft:#5b6b66; --line:#e2e8e5;
-  --glass-line:rgba(255,255,255,.65);
-  --specular:inset 0 1px 0 rgba(255,255,255,.55);
-  --brand:#0f766e; --brand-dark:#0b5f59; --brand-soft:#e6f4f1;
-  --amber:#b45309; --amber-bg:#fef3c7; --green:#15803d; --green-bg:#dcfce7;
-  --grey-bg:#eef1f0; --red:#b91c1c; --red-bg:#fee2e2;
-  --radius:16px; --tap:44px;
-  --shadow:0 4px 20px rgba(16,40,36,.08);
-  --nav-h:48px;
-  /* Design tokens (fuente unica - ver docs/DESIGN_SYSTEM.md). Los breakpoints
-     no son variables CSS: convencion documentada 480 (compacto) / 760
-     (tablet-escritorio) / 1024 (ancho) / 1440 (maximo de lectura). */
-  --fs-display:1.45rem; --fs-title:1.25rem; --fs-h3:1.05rem; --fs-body:1rem;
-  --fs-small:.9rem; --fs-meta:.83rem;
-  --space-xs:.35rem; --space-sm:.6rem; --space-md:1rem; --space-lg:1.5rem;
-  --radius-sm:10px; --radius-lg:24px;
-  --shadow-btn:0 2px 8px rgba(15,118,110,.18);
-  --focus-ring:0 0 0 3px rgba(15,118,110,.35);
-  --container:620px; --container-md:720px; --container-wide:1100px;
-}
+/* Tokens en /erp/app/design-tokens.css (fuente unica) */
 *,*::before,*::after{box-sizing:border-box;min-width:0;max-width:100%}
 html{-webkit-text-size-adjust:100%;max-width:100%;overflow-x:hidden;overflow-x:clip}
 body{margin:0;max-width:100%;overflow-x:hidden;overflow-x:clip;
@@ -387,3 +367,122 @@ table.tbl th.c,table.tbl td.c{text-align:center}
 /* Foco visible consistente (teclado) */
 button:focus-visible,a:focus-visible,[role="tab"]:focus-visible,.seg button:focus-visible{
   outline:2px solid var(--brand);outline-offset:2px}
+
+/* ===== Design System: componentes compartidos (catalogo /ui-kit) ===== */
+/* Boton de exito y carga */
+.btn-success{background:var(--success);color:#fff;border:none;border-radius:12px;padding:.7rem 1.1rem;
+  font-weight:600;min-height:var(--tap);box-shadow:0 2px 8px rgba(21,128,61,.18)}
+.btn-success:active{filter:brightness(.92)}
+.btn-success:disabled{opacity:.5}
+.btn-loading{pointer-events:none;opacity:.75}
+.btn-spin{display:inline-block;width:1em;height:1em;margin-right:.5em;vertical-align:-.12em;border-radius:50%;
+  border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* Spinners por tamano (base .spinner del kit) */
+.spinner.sm{width:18px;height:18px;border-width:2.5px}
+.spinner.lg{width:64px;height:64px;border-width:6px}
+.spinner.inline{display:inline-block;vertical-align:middle}
+/* Barra de progreso */
+.progress{height:10px;border-radius:99px;background:var(--grey-bg);overflow:hidden;border:1px solid var(--line)}
+.progress>span{display:block;height:100%;width:0;background:var(--brand);border-radius:99px;transition:width var(--dur) var(--ease-out)}
+.progress.success>span{background:var(--success)}
+.progress.warning>span{background:var(--warning)}
+.progress.error>span{background:var(--error)}
+/* Drawer lateral (panel no modal visual: usa backdrop del sheet) */
+.drawer-backdrop{position:fixed;inset:0;z-index:var(--z-sheet);background:rgba(10,25,22,.45);
+  display:flex;animation:backdropIn var(--dur) var(--ease-out)}
+.drawer-backdrop.hidden{display:none}
+.drawer{background:var(--card);color:var(--ink);height:100dvh;width:min(360px,88vw);overflow-y:auto;
+  padding:18px 18px calc(env(safe-area-inset-bottom,0px) + 18px);box-shadow:var(--shadow);position:relative}
+.drawer.left{margin-right:auto;border-radius:0 var(--radius-lg) var(--radius-lg) 0;animation:drawerInL var(--dur) var(--ease-out)}
+.drawer.right{margin-left:auto;border-radius:var(--radius-lg) 0 0 var(--radius-lg);animation:drawerInR var(--dur) var(--ease-out)}
+@keyframes drawerInL{from{transform:translateX(-100%)}to{transform:none}}
+@keyframes drawerInR{from{transform:translateX(100%)}to{transform:none}}
+/* Popover y menus (flotantes no modales) */
+.popover{position:fixed;z-index:var(--z-popover);background:var(--card);color:var(--ink);
+  border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px;min-width:180px;max-width:min(88vw,340px)}
+.popover .menu-item{display:flex;width:100%;align-items:center;gap:9px;background:none;border:none;color:inherit;
+  text-align:left;padding:.55rem .7rem;border-radius:9px;font-weight:600;font-size:.92rem;min-height:40px}
+.popover .menu-item:hover,.popover .menu-item:focus-visible{background:var(--grey-bg)}
+.popover .menu-item.danger{color:var(--error)}
+/* Tooltip por CSS (hover/focus) */
+[data-tooltip]{position:relative}
+[data-tooltip]:hover::after,[data-tooltip]:focus-visible::after{
+  content:attr(data-tooltip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);
+  background:rgba(22,32,29,.94);color:#fff;font-size:.78rem;font-weight:600;padding:.35rem .6rem;
+  border-radius:9px;white-space:nowrap;z-index:var(--z-tooltip);pointer-events:none}
+/* Banners y alertas persistentes */
+.banner{border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px;
+  background:var(--card);font-size:var(--fs-small);overflow-wrap:anywhere}
+.banner.success{border-color:#86efac;background:var(--success-bg)}
+.banner.warning{border-color:#fcd34d;background:var(--warning-bg)}
+.banner.error{border-color:#fca5a5;background:var(--error-bg)}
+.banner.info{border-color:#7dd3fc;background:var(--info-bg)}
+/* Switch (checkbox con aspecto de interruptor) */
+.switch{display:inline-flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;color:var(--ink)}
+.switch input{position:absolute;opacity:0;width:1px;height:1px}
+.switch .switch-track{width:48px;height:28px;border-radius:99px;background:var(--grey-bg);border:1.5px solid var(--line);
+  position:relative;transition:background var(--dur) var(--ease-out);flex:none}
+.switch .switch-track::after{content:"";position:absolute;top:2px;left:2px;width:21px;height:21px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 4px rgba(16,40,36,.25);transition:transform var(--dur) var(--ease-out)}
+.switch input:checked+.switch-track{background:var(--brand);border-color:var(--brand)}
+.switch input:checked+.switch-track::after{transform:translateX(20px)}
+.switch input:focus-visible+.switch-track{box-shadow:var(--focus-ring)}
+.switch input:disabled+.switch-track{opacity:.45}
+/* Grupo input con prefijo/sufijo y stepper */
+.input-group{display:flex;align-items:stretch}
+.input-group .ig-pre,.input-group .ig-suf{display:flex;align-items:center;padding:0 .7rem;background:var(--grey-bg);
+  border:1.5px solid var(--line);color:var(--ink-soft);font-weight:700;font-size:var(--fs-small)}
+.input-group .ig-pre{border-right:none;border-radius:12px 0 0 12px}
+.input-group .ig-suf{border-left:none;border-radius:0 12px 12px 0}
+.input-group input{border-radius:0}
+.input-group .ig-suf{border-radius:0 12px 12px 0}
+.input-group>:last-child{border-radius:0 12px 12px 0}
+.stepper{display:inline-flex;align-items:stretch;border:1.5px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.stepper button{width:44px;min-height:var(--tap);background:none;border:none;font-size:1.1rem;font-weight:800;color:var(--brand-dark)}
+.stepper output{display:flex;align-items:center;justify-content:center;min-width:52px;font-weight:700;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.stepper button:disabled{opacity:.4}
+/* Range con burbuja de valor */
+.range-wrap{display:flex;align-items:center;gap:12px}
+.range-wrap input[type="range"]{flex:1;accent-color:var(--brand);min-height:32px}
+.range-out{min-width:64px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums;
+  background:var(--grey-bg);border:1px solid var(--line);border-radius:9px;padding:.3rem .5rem;font-size:var(--fs-small)}
+/* Avatar de iniciales */
+.avatar{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;
+  background:var(--brand-soft);color:var(--brand-dark);font-weight:800;flex:none}
+.avatar.lg{width:56px;height:56px;font-size:1.3rem}
+/* Tablas: ordenacion */
+.tbl th[data-sort]{cursor:pointer;user-select:none}
+.tbl th.sorted-asc::after{content:" ↑"}
+.tbl th.sorted-desc::after{content:" ↓"}
+/* Toasts por tipo (base .toast del kit; error ya existe) */
+.toast.success{background:var(--success)}
+.toast.warning{background:var(--warning)}
+.toast.info{background:var(--info)}
+/* Utilidades de movimiento (tokens --dur-*/--ease-*) */
+.anim-fade{animation:fadeIn var(--dur) var(--ease-out)}
+.anim-scale{animation:scaleIn var(--dur) var(--ease-out)}
+.anim-slide-up{animation:slideUp var(--dur) var(--ease-out)}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes scaleIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}
+@keyframes slideUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .anim-fade,.anim-scale,.anim-slide-up,.drawer.left,.drawer.right{animation:none}
+}
+/* Command palette + color picker (Design System) */
+.cmdk{min-width:min(560px,92vw)}
+.cmdk-input{width:100%;font-size:1.05rem;padding:.7rem .9rem;border:1.5px solid var(--line);border-radius:12px;margin-bottom:8px}
+.cmdk-list{max-height:46vh;overflow-y:auto}
+.cmdk-item{display:flex;width:100%;align-items:center;gap:10px;background:none;border:none;color:inherit;text-align:left;
+  padding:.55rem .7rem;border-radius:10px;font-weight:600;min-height:40px}
+.cmdk-item.sel{background:var(--grey-bg)}
+.cmdk-item .cmdk-sub{margin-left:auto;color:var(--ink-soft);font-size:var(--fs-meta);font-weight:500}
+.cp-wrap{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cp-native{width:56px;height:44px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);padding:4px;cursor:pointer}
+.cp-hex{width:130px;font-variant-numeric:tabular-nums}
+.cp-hex.invalid{border-color:var(--error);box-shadow:var(--focus-ring)}
+.cp-sample{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);flex:none}
+.cp-readout{color:var(--ink-soft);font-size:var(--fs-small);margin:6px 0;font-variant-numeric:tabular-nums}
+.cp-swatches{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.cp-swatch{width:32px;height:32px;border-radius:9px;border:1.5px solid var(--line);cursor:pointer;padding:0}
+.cp-swatch:hover{transform:scale(1.08)}

@@ -5,190 +5,385 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f766e">
 <title>Design System — ERP (interno)</title>
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=1">
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
-<link rel="stylesheet" href="/erp/app/kit.css?v=11">
+<link rel="stylesheet" href="/erp/app/kit.css?v=12">
 <style>
-  .uk-sec{margin:26px 0}
-  .uk-sec>h2{display:flex;align-items:center;gap:10px}
+  /* Laboratorio: solo layout del catalogo (sidebar/stage). Los componentes
+     demostrados son los del kit tal cual, sin estilos de catalogo propios. */
+  .uk-layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:22px;align-items:start}
+  .uk-side{position:sticky;top:calc(var(--nav-h) + 14px)}
+  .uk-side nav{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+  .uk-side nav a{padding:.5rem .7rem;border-radius:10px;color:var(--ink-soft);text-decoration:none;font-weight:600;font-size:var(--fs-small)}
+  .uk-side nav a:hover,.uk-side nav a:focus-visible{background:var(--grey-bg);color:var(--ink)}
+  .uk-sec{margin:30px 0;scroll-margin-top:76px}
+  .uk-sec>h2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .uk-note{color:var(--ink-soft);font-size:var(--fs-small);margin:.4rem 0 .9rem}
   .uk-display{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:10px}
   .uk-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .uk-code{background:var(--grey-bg);border-radius:10px;padding:10px 12px;font-size:.8rem;overflow-x:auto;white-space:pre;margin-top:8px}
+  .uk-decision{font-size:.72rem;font-weight:800;letter-spacing:.04em;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--brand-soft);color:var(--brand-dark)}
+  .uk-decision.improve{background:var(--warning-bg);color:var(--warning)}
+  .uk-decision.replace{background:var(--error-bg);color:var(--error)}
   .uk-swatch{display:flex;flex-direction:column;gap:4px;min-width:104px}
   .uk-chip{height:38px;border-radius:10px;border:1px solid var(--line)}
   .uk-swatch code{font-size:.72rem;color:var(--ink-soft)}
-  .uk-code{background:var(--grey-bg);border-radius:10px;padding:10px 12px;font-size:.8rem;overflow-x:auto;white-space:pre}
-  .uk-decision{font-size:.72rem;font-weight:800;letter-spacing:.04em;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--brand-soft);color:var(--brand-dark)}
-  .uk-decision.improve{background:var(--amber-bg);color:var(--amber)}
-  .uk-decision.replace{background:var(--red-bg);color:var(--red)}
   .uk-icons{display:flex;flex-wrap:wrap;gap:14px}
-  .uk-icons figure{margin:0;text-align:center;width:72px}
+  .uk-icons figure{margin:0;text-align:center;width:76px}
   .uk-icons svg{width:26px;height:26px;stroke:var(--brand-dark);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
   .uk-icons figcaption{font-size:.7rem;color:var(--ink-soft);margin-top:3px}
+  #ukStage{margin:0 auto;transition:max-width var(--dur) var(--ease-out)}
+  .uk-vp{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+  .uk-vp button{min-height:36px}
+  .uk-drop{border:2px dashed var(--line);border-radius:14px;padding:22px;text-align:center;color:var(--ink-soft)}
+  .uk-drop.over{border-color:var(--brand);background:var(--brand-soft);color:var(--ink)}
+  .uk-out{font-variant-numeric:tabular-nums;font-weight:700}
+  @media (max-width:900px){
+    .uk-layout{grid-template-columns:minmax(0,1fr)}
+    .uk-side{position:static}
+    .uk-side nav{flex-direction:row;overflow-x:auto;padding-bottom:6px}
+    .uk-side nav a{white-space:nowrap;flex:none}
+  }
 </style>
 </head>
 <body>
 <div id="mainView">
   <header class="topbar" data-erp-topbar data-title="Design System"></header>
   <main class="wrap wrap--wide">
-    <section id="view-uikit">
-      <h2>Design System del ERP <span class="uk-decision">INTERNO · SOLO ADMINISTRADORES</span></h2>
-      <p class="uk-note">Catálogo vivo de los componentes reales del núcleo (`/erp/app/kit.css` + `topbar.css` + `tabbar.css`). Cada bloque es el componente real, no una maqueta desconectada. Este entorno no aparece en la navegación de módulos del ERP (se entra por esta ruta); los miembros sin rol administrador reciben 403. Inventario y decisiones: <code>docs/DESIGN_SYSTEM.md</code>.</p>
-
-      <div class="uk-sec" id="uk-1">
-        <h2>1. Fundamentos y tokens <span class="uk-decision">KEEP</span></h2>
-        <p class="uk-note">Fuente única: `:root` de `kit.css`. Semánticos (no hex por pantalla), escala tipográfica, espaciados, radios, sombras, contenedores y foco.</p>
-        <div class="uk-display uk-row">
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--brand)"></span><code>--brand</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--brand-dark)"></span><code>--brand-dark</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--brand-soft)"></span><code>--brand-soft</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--red)"></span><code>--red</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--amber)"></span><code>--amber</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--green)"></span><code>--green</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--grey-bg)"></span><code>--grey-bg</code></div>
-          <div class="uk-swatch"><span class="uk-chip" style="background:var(--card)"></span><code>--card</code></div>
+    <div class="uk-layout">
+      <aside class="uk-side">
+        <h2 style="margin-top:0">UI/UX Kit</h2>
+        <p class="uk-note">Laboratorio interno de componentes reales del ERP. Solo administradores; no aparece en la navegación de clientes. Inventario y decisiones: <code>docs/DESIGN_SYSTEM.md</code>.</p>
+        <label style="margin-bottom:0">Buscar componentes<input id="ukSearch" type="search" placeholder="botón, tabla, toast…"></label>
+        <nav id="ukNav" aria-label="Categorías del Design System">
+          <a href="#uk-1">1 · Fundamentos</a><a href="#uk-2">2 · Botones</a><a href="#uk-3">3 · Formularios</a>
+          <a href="#uk-4">4 · Color</a><a href="#uk-5">5 · Sliders</a><a href="#uk-6">6 · Overlays</a>
+          <a href="#uk-7">7 · Loaders</a><a href="#uk-8">8 · Notificaciones</a><a href="#uk-9">9 · Tablas</a>
+          <a href="#uk-10">10 · Listas y tarjetas</a><a href="#uk-11">11 · Navegación</a><a href="#uk-12">12 · Animaciones</a><a href="#uk-13">13 · Patrones</a>
+        </nav>
+        <h4>Viewport (vista previa)</h4>
+        <div class="uk-vp" id="ukViewport" role="group" aria-label="Ancho de vista previa">
+          <button type="button" class="btn-mini" data-vp="320">320</button>
+          <button type="button" class="btn-mini" data-vp="360">360</button>
+          <button type="button" class="btn-mini" data-vp="390">390</button>
+          <button type="button" class="btn-mini" data-vp="430">430</button>
+          <button type="button" class="btn-mini" data-vp="768">768</button>
+          <button type="button" class="btn-mini" data-vp="1024">1024</button>
+          <button type="button" class="btn-mini" data-vp="1440">1440</button>
+          <button type="button" class="btn-mini" data-vp="">100%</button>
         </div>
+        <p class="uk-note">El viewport limita el escenario de demostraciones (secciones 9, 10 y 13). La página en sí es responsive a tu ventana real.</p>
+      </aside>
+
+      <div class="uk-main">
+      <!-- 1 FUNDAMENTOS -->
+      <section class="uk-sec" id="uk-1" data-search="tokens colores tipografia espaciado radios sombras superficies grid avatar separador">
+        <h2>1. Fundamentos y superficies <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row" id="ukSwatches"></div>
         <div class="uk-display">
-          <div style="font-size:var(--fs-display);font-weight:800">Display 1.45rem — titular de pantalla</div>
-          <div style="font-size:var(--fs-title);font-weight:700">Title 1.25rem — h2</div>
-          <div style="font-size:var(--fs-h3);font-weight:700">H3 1.05rem — secciones</div>
-          <div style="font-size:var(--fs-body)">Body 1rem — texto general del ERP.</div>
-          <div style="font-size:var(--fs-small)">Small .9rem — etiquetas y controles.</div>
-          <div style="font-size:var(--fs-meta);color:var(--ink-soft)">Meta .83rem — datos secundarios.</div>
-          <p class="uk-note">Radios: <code>--radius</code> 16px tarjetas · <code>--radius-sm</code> 10px controles · <code>--radius-lg</code> 24px auth. Sombras: <code>--shadow</code>/<code>--shadow-btn</code>. Táctil mínimo: <code>--tap</code> 44px. Foco: <code>--focus-ring</code> + <code>:focus-visible</code>.</p>
+          <div style="font-size:var(--fs-display);font-weight:800">Display · --fs-display 1.45rem</div>
+          <div style="font-size:var(--fs-title);font-weight:700">Title · --fs-title 1.25rem</div>
+          <div style="font-size:var(--fs-h3);font-weight:700">Heading · --fs-h3 1.05rem</div>
+          <div>Body · --fs-body 1rem — texto general.</div>
+          <div style="font-size:var(--fs-small)">Small · --fs-small .9rem</div>
+          <div style="font-size:var(--fs-meta);color:var(--ink-soft)">Meta · --fs-meta .83rem (datos secundarios)</div>
+          <p class="uk-note">Pesos en uso: 400 normal · 600 énfasis · 700/800 títulos y botones. Espaciado: <code>--space-xs/sm/md/lg</code>. Radios: <code>--radius</code> 16 · <code>--radius-sm</code> 10 · <code>--radius-lg</code> 24. Sombras: <code>--shadow</code>, <code>--shadow-btn</code>. Bordes: <code>--border</code>. Z-index: nav 40 · tabbar 45 · sheet 50 · dialog 60 · popover 70 · tooltip 80 · toast 90 · loader 100.</p>
         </div>
-        <div class="uk-code">&lt;link rel="stylesheet" href="/erp/app/kit.css?v=11"&gt;  ← tokens y componentes; el módulo solo añade su CSS específico</div>
-      </div>
-
-      <div class="uk-sec" id="uk-2">
-        <h2>2. Layout y contenedores <span class="uk-decision">IMPROVE</span></h2>
-        <p class="uk-note">Un solo layout para todos: <code>.wrap</code> (620px, 720px ≥760px) y <code>.wrap--wide</code> (1100px ≥1024px) viven en el kit. Los módulos ya no definen su propio <code>.wrap</code>. Breakpoints de convención: 480 / 760 / 1024 / 1440.</p>
-        <div class="uk-display">Esta misma página usa <code>.wrap .wrap--wide</code>: márgenes laterales y ancho máximo consistentes en móvil y escritorio.</div>
-        <div class="uk-code">&lt;main class="wrap"&gt; · variante ancha: class="wrap wrap--wide"</div>
-      </div>
-
-      <div class="uk-sec" id="uk-3">
-        <h2>3. Navegación <span class="uk-decision">KEEP</span></h2>
-        <p class="uk-note">Topbar superior y tabbar inferior del núcleo (<code>topbar.js</code>/<code>tabbar.js</code>) con segmentos <code>.seg</code> por módulo. Esta página es la prueba: míralos arriba y abajo.</p>
-        <div class="seg" role="tablist">
-          <button type="button" class="active">Todos</button>
-          <button type="button">Clientes</button>
-          <button type="button">Proveedores</button>
+        <div class="uk-display uk-row">
+          <span class="avatar">AP</span><span class="avatar lg">MR</span>
+          <span style="border-top:1px solid var(--line);width:120px" role="separator"></span>
+          <span class="badge">Badge</span><span class="badge">Proveedor</span>
         </div>
-        <div class="uk-code">&lt;div class="seg"&gt;&lt;button class="active"&gt;…&lt;/button&gt;&lt;/div&gt; + ERP.initModuleTabs({tabs})</div>
-      </div>
+        <div class="uk-row" style="gap:14px;text-align:center">
+          <div style="flex:1;min-width:120px" class="card">Grid/flex A</div>
+          <div style="flex:1;min-width:120px" class="card">Grid/flex B</div>
+          <div style="flex:1;min-width:120px" class="card">Grid/flex C</div>
+        </div>
+        <details><summary class="btn-mini">Código / tokens</summary><div class="uk-code">/* app/design-tokens.css — fuente única */
+:root{ --brand:#0f766e; --ink:#16201d; --fs-title:1.25rem; --radius:16px; … }
+&lt;link rel="stylesheet" href="/erp/app/design-tokens.css?v=1"&gt;
+&lt;link rel="stylesheet" href="/erp/app/kit.css?v=12"&gt;</div></details>
+        <button type="button" class="btn-mini uk-copy" data-copy=":root{--brand:#0f766e;--ink:#16201d}">Copiar tokens base</button>
+      </section>
 
-      <div class="uk-sec" id="uk-4">
-        <h2>4. Botones y acciones <span class="uk-decision">KEEP</span></h2>
+      <!-- 2 BOTONES -->
+      <section class="uk-sec" id="uk-2" data-search="botones primario secundario ghost danger success icono split carga grupo menu acciones">
+        <h2>2. Botones y acciones <span class="uk-decision">KEEP</span></h2>
         <div class="uk-display uk-row">
           <button type="button" class="btn-primary">Primario</button>
-          <button type="button" class="btn-primary btn-sm">Primario sm</button>
-          <button type="button" class="btn-primary btn-big" style="max-width:240px">Primario big</button>
+          <button type="button" class="btn-success">Éxito</button>
           <button type="button" class="btn-ghost">Secundario</button>
           <button type="button" class="btn-danger">Peligro</button>
           <button type="button" class="btn-danger-ghost">Peligro suave</button>
-          <button type="button" class="btn-mini">Mini</button>
-          <button type="button" class="btn-mini danger">Mini peligro</button>
+          <button type="button" class="btn-primary btn-sm">Compacto</button>
           <button type="button" class="btn-primary" disabled>Deshabilitado</button>
-          <button type="button" class="icon-btn" aria-label="Buscar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
+          <button type="button" class="btn-primary" id="ukBtnLoad">Guardar (loading demo)</button>
+          <button type="button" class="btn-ghost" id="ukBtnConfirmAct">Acción con confirmación</button>
+          <span style="display:inline-flex">
+            <button type="button" class="btn-primary" style="border-radius:12px 0 0 12px">Acción principal</button>
+            <button type="button" class="btn-mini" id="ukBtnSplit" aria-haspopup="menu" aria-label="Más acciones" style="border-radius:0 12px 12px 0">▾</button>
+          </span>
+          <button type="button" class="icon-btn" aria-label="Buscar" data-tooltip="Buscar (tooltip)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
         </div>
-        <div class="uk-code">.btn-primary / .btn-ghost / .btn-danger(-ghost) / .btn-sm / .btn-big / .btn-mini (.danger) / .icon-btn</div>
-      </div>
+        <div class="uk-display"><button type="button" class="btn-primary btn-big">Botón de ancho completo (.btn-big)</button></div>
+        <details><summary class="btn-mini">Código</summary><div class="uk-code">.btn-primary .btn-success .btn-ghost .btn-danger(-ghost) .btn-sm .btn-big .btn-mini .icon-btn
+ERP.setBtnLoading(btn, true, "Guardando…")  // kit.js: spinner + disabled reales</div></details>
+      </section>
 
-      <div class="uk-sec" id="uk-5">
-        <h2>5. Formularios <span class="uk-decision">KEEP</span></h2>
-        <div class="card" style="max-width:520px">
-          <label>Texto<input placeholder="label + input (kit)"></label>
-          <label>Selector<select><option>Proveedor</option><option>Cliente</option></select></label>
-          <label>Texto largo<textarea rows="2"></textarea></label>
-          <label class="check-row"><input type="checkbox" checked><span>Checkbox con label del kit</span></label>
-          <p class="form-err hidden" id="ukErr">Error de ejemplo</p>
+      <!-- 3 FORMULARIOS -->
+      <section class="uk-sec" id="uk-3" data-search="formulario input password numero busqueda textarea select checkbox radio switch segmentado slider stepper dinero porcentaje telefono validacion archivo drag drop upload autocomplete combobox fecha">
+        <h2>3. Formularios y controles <span class="uk-decision">KEEP</span></h2>
+        <div class="card" style="max-width:620px">
+          <label>Texto<input id="fText" placeholder="Nombre"></label>
+          <label>Correo<input type="email" placeholder="correo@ejemplo.do"></label>
+          <label>Clave (mostrar/ocultar)<span style="display:flex;gap:8px"><input type="password" id="fPass" style="flex:1"><button type="button" class="btn-mini" id="fPassToggle" aria-pressed="false">Mostrar</button></span></label>
+          <label>Número<input type="number" min="0" step="1" placeholder="0"></label>
+          <label>Buscar<input type="search" placeholder="Buscar…"></label>
+          <label>Teléfono<input type="tel" inputmode="tel" placeholder="809-…"></label>
+          <label>Monetario (RD$)<span class="input-group"><span class="ig-pre">RD$</span><input id="fMoney" inputmode="decimal" placeholder="0.00"></span></label>
+          <label>Porcentaje<span class="input-group"><input id="fPct" inputmode="decimal" placeholder="0.00"><span class="ig-suf">%</span></span></label>
+          <label>Fecha<input type="date"></label>
+          <div class="row-2">
+            <label>Desde<input type="date" id="fFrom"></label>
+            <label>Hasta<input type="date" id="fTo"></label>
+          </div>
+          <label>Hora<input type="time"></label>
+          <label>Textarea<textarea rows="2" placeholder="Comentario"></textarea></label>
+          <label>Select<select><option>Proveedor</option><option>Cliente</option><option>Empleado</option></select></label>
+          <label>Multiselect<select multiple size="3"><option selected>Cliente</option><option>Proveedor</option><option>Otro</option></select></label>
+          <label>Combobox / autocomplete<input list="fComboList" id="fCombo" placeholder="Escribe y elige…"><datalist id="fComboList"><option value="Suplidor Central"><option value="Comercial Pérez"><option value="Abarrotes Nacional"></datalist></label>
+          <fieldset style="border:none;margin:0 0 .85rem;padding:0">
+            <legend style="font-weight:600;color:var(--ink-soft);font-size:.9rem;margin-bottom:.4rem">Checkbox y radio</legend>
+            <label class="check-row"><input type="checkbox" checked><span>Acepto los términos</span></label>
+            <label class="check-row"><input type="radio" name="fRadio" checked><span>Proveedor</span></label>
+            <label class="check-row"><input type="radio" name="fRadio"><span>Cliente</span></label>
+            <label class="switch"><input type="checkbox" id="fSwitch"><span class="switch-track" aria-hidden="true"></span><span>Switch: <output id="fSwitchOut" class="uk-out">off</output></span></label>
+          </fieldset>
+          <label style="margin-bottom:.3rem">Segmented</label>
+          <div class="seg" style="display:flex;margin-bottom:.85rem" role="group" aria-label="Segmentado demo">
+            <button type="button" class="active">Día</button><button type="button">Semana</button><button type="button">Mes</button>
+          </div>
+          <label>Stepper (cantidad)</label>
+          <div class="stepper" role="group" aria-label="Cantidad">
+            <button type="button" id="fStepMinus" aria-label="Quitar">−</button><output id="fStepOut" aria-live="polite">2</output><button type="button" id="fStepPlus" aria-label="Agregar">+</button>
+          </div>
+          <label style="margin-top:.85rem">Validación (escribe un correo y pulsa Validar)<input id="fVal" type="email" placeholder="correo@ejemplo.do"></label>
+          <p class="form-err hidden" id="fValErr"></p>
+          <p id="fValOk" class="hidden" style="color:var(--success);font-weight:700">Correo válido ✓</p>
+          <button type="button" class="btn-mini" id="fValidate">Validar</button>
+          <label style="margin-top:.85rem">Subir archivo (demo local, no sube nada)<input type="file" id="fFile"></label>
+          <p class="hint" id="fFileName">Sin archivo seleccionado.</p>
+          <div class="uk-drop" id="fDrop" tabindex="0">Arrastra un archivo aquí (demo)</div>
+          <p class="hint" id="fDropName"></p>
+          <label style="margin-top:.85rem">Readonly<input value="Valor fijo" readonly></label>
+          <label>Deshabilitado<input value="No editable" disabled></label>
         </div>
-        <div class="uk-code">label&gt;input|select|textarea · .check-row es del módulo; el label/input base es del kit</div>
-      </div>
+      </section>
 
-      <div class="uk-sec" id="uk-6">
-        <h2>6. Tablas <span class="uk-decision">IMPROVE</span></h2>
-        <p class="uk-note"><code>.tbl-wrap/.tbl</code> es el patrón genérico nuevo. La tabla de facturas 606 es un patrón **especializado** conservado tal cual (columnas fiscales, selección y acciones intactas sobre estos tokens).</p>
-        <div class="tbl-wrap"><table class="tbl">
-          <thead><tr><th>Documento</th><th>RNC</th><th class="num">Total</th><th>Estado</th></tr></thead>
-          <tbody>
-            <tr><td>B0100000001</td><td>101000007</td><td class="num">1,180.00</td><td><span class="badge">Pagada</span></td></tr>
-            <tr><td>B0100000002</td><td>00112345673</td><td class="num">590.50</td><td><span class="badge">Pendiente</span></td></tr>
-          </tbody>
-        </table></div>
-        <div class="uk-code">.tbl-wrap (overflow-x) &gt; table.tbl th/td · .num tabular-nums</div>
-      </div>
+      <!-- 4 COLOR -->
+      <section class="uk-sec" id="uk-4" data-search="color picker hex rgb hsl selector">
+        <h2>4. Color picker <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Componente compartido `ERP.colorPicker` (kit.js): selector nativo + HEX editable + lectura RGB/HSL + muestras + copiar + restablecer. Solo prueba colores; no guarda nada en el ERP.</p>
+        <div class="uk-display" style="max-width:520px">
+          <div id="ukColorPicker"></div>
+          <p class="uk-note">Último valor: <output id="ukColorOut" class="uk-out">#0f766e</output></p>
+        </div>
+        <details><summary class="btn-mini">Código</summary><div class="uk-code">ERP.colorPicker(el, {value:"#0f766e", onChange:(c)=>{…}})
+// devuelve {get(), set(hex)}</div></details>
+      </section>
 
-      <div class="uk-sec" id="uk-7">
-        <h2>7. Listas y tarjetas <span class="uk-decision">KEEP</span></h2>
-        <p class="uk-note">Patrón de registro de los módulos (gastos, contactos): título principal, metadatos y acción lateral discreta. Las tarjetas de gastos conservan estados, selección, importes y acciones (patrón especializado sobre esta base).</p>
-        <div class="item"><div class="item-main"><div class="item-title">Comercial Pérez SRL</div>
-          <div class="item-meta">Empresa · <span>RNC 101000007</span> · 809-555-0100</div></div>
+      <!-- 5 SLIDERS -->
+      <section class="uk-sec" id="uk-5" data-search="slider rango range doble extremo valor numerico step marcas tooltip">
+        <h2>5. Sliders y rangos <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display" style="max-width:620px">
+          <label>Simple <output class="uk-out" id="s1Out"></output></label>
+          <div class="range-wrap"><input type="range" id="s1" min="0" max="100" step="5" value="40" aria-label="Valor simple"><span class="range-out" id="s1Badge"></span></div>
+          <label style="margin-top:14px">Rango doble (mín — máx sincronizados)</label>
+          <div class="range-wrap"><span class="hint">Mín</span><input type="range" id="sMin" min="0" max="100" value="20" aria-label="Mínimo"><output class="range-out" id="sMinOut"></output></div>
+          <div class="range-wrap"><span class="hint">Máx</span><input type="range" id="sMax" min="0" max="100" value="80" aria-label="Máximo"><output class="range-out" id="sMaxOut"></output></div>
+          <label>Numérico sincronizado<input type="number" id="sNum" min="0" max="100" value="40"></label>
+          <label>Deshabilitado<input type="range" min="0" max="100" value="60" disabled aria-label="Deshabilitado"></label>
+        </div>
+        <details><summary class="btn-mini">Código</summary><div class="uk-code">ERP.bindRange(input, outputEl, (v)=>v+"%")  // devuelve función de limpieza</div></details>
+      </section>
+
+      <!-- 6 OVERLAYS -->
+      <section class="uk-sec" id="uk-6" data-search="modal dialog sheet drawer popover dropdown menu tooltip palette comando contexto confirmacion">
+        <h2>6. Modales, overlays y paneles <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Modal bloqueante (diálogo), sheet inferior, drawer lateral, popover/menú flotante no modal y command palette. Escape y clic exterior cierran según el tipo; el foco entra al abrir (kit).</p>
+        <div class="uk-display uk-row">
+          <button type="button" class="btn-mini" id="ukOvConfirm">Modal confirmación</button>
+          <button type="button" class="btn-mini danger" id="ukOvDanger">Modal destructivo</button>
+          <button type="button" class="btn-mini" id="ukOvSheet">Bottom sheet</button>
+          <button type="button" class="btn-mini" id="ukOvDrawerL">Drawer izquierdo</button>
+          <button type="button" class="btn-mini" id="ukOvDrawerR">Drawer derecho</button>
+          <button type="button" class="btn-mini" id="ukOvPop">Popover</button>
+          <button type="button" class="btn-mini" id="ukOvMenu" aria-haspopup="menu">Menú ▾</button>
+          <span tabindex="0" data-tooltip="Tooltip del kit (hover/focus)" class="btn-mini" style="display:inline-flex;align-items:center">Tooltip (hover)</span>
+          <button type="button" class="btn-mini" id="ukOvPalette">Command palette</button>
+          <button type="button" class="btn-mini" id="ukOvContext">Menú contextual (clic derecho aquí)</button>
+        </div>
+        <details><summary class="btn-mini">Código</summary><div class="uk-code">confirmDialog({title,message,confirmText,danger})
+openSheet(id) / closeSheet(id)             // sheet inferior (formularios)
+ERP.openDrawer(id) / ERP.closeDrawer(id)   // drawer lateral
+ERP.popover(anchor, html) · ERP.menu(anchor, items)
+ERP.commandPalette([{label, sub, onSelect}])</div></details>
+      </section>
+
+      <!-- 7 LOADERS -->
+      <section class="uk-sec" id="uk-7" data-search="loader spinner progreso skeleton carga pagina seccion boton">
+        <h2>7. Loaders y feedback de carga <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row" style="align-items:flex-end">
+          <span class="spinner sm" role="img" aria-label="Cargando"></span>
+          <span class="spinner" role="img" aria-label="Cargando"></span>
+          <span class="spinner lg" role="img" aria-label="Cargando"></span>
+          <button type="button" class="btn-primary" id="ukBtnSpin">Cargar con spinner (2s)</button>
+          <button type="button" class="btn-ghost" id="ukBtnProg">Progreso animado</button>
+          <button type="button" class="btn-ghost" id="ukBtnPage">Loader de página (900ms)</button>
+        </div>
+        <div class="uk-display">
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ukProg"><span></span></div>
+          <p class="uk-note">El loader de página real del kit tarda ~900ms en aparecer (evita destellos en cargas rápidas).</p>
+          <div class="skel skel-summary"></div>
+          <div class="skel skel-card" style="margin-top:8px"></div>
+          <div class="skel" style="height:18px;margin-top:8px"></div>
+          <div class="skel" style="height:18px;margin-top:6px;width:72%"></div>
+        </div>
+      </section>
+
+      <!-- 8 NOTIFICACIONES -->
+      <section class="uk-sec" id="uk-8" data-search="toast notificacion banner alerta exito error advertencia informacion vacio sin resultados sin conexion permisos">
+        <h2>8. Notificaciones y feedback <span class="uk-decision">KEEP</span></h2>
+        <div class="uk-display uk-row">
+          <button type="button" class="btn-mini" id="ukToastOk">Success</button>
+          <button type="button" class="btn-mini" id="ukToastErr">Error</button>
+          <button type="button" class="btn-mini" id="ukToastWarn">Warning</button>
+          <button type="button" class="btn-mini" id="ukToastInfo">Info</button>
+          <button type="button" class="btn-mini" id="ukToastAct">Con acción</button>
+          <button type="button" class="btn-mini" id="ukToastPersist">Persistente (se queda)</button>
+          <button type="button" class="btn-mini" id="ukToastDismiss">Descartar persistente</button>
+        </div>
+        <div class="banner success">Banner de éxito persistente (inline).</div>
+        <div class="banner warning">Banner de advertencia.</div>
+        <div class="banner error">Banner de error.</div>
+        <div class="banner info">Banner informativo.</div>
+        <div class="empty">Sin registros (estado vacío real del kit).</div>
+        <div class="empty" style="margin-top:10px">Sin resultados para este filtro.</div>
+        <div class="empty" style="margin-top:10px">Sin conexión — tus cambios locales se conservan.</div>
+        <div class="empty" style="margin-top:10px">Sin permisos para ver esto.</div>
+      </section>
+
+      <div id="ukStage">
+      <!-- 9 TABLAS -->
+      <section class="uk-sec" id="uk-9" data-search="tabla datos seleccion ordenamiento filtro paginacion acciones masivas responsive 606">
+        <h2>9. Tablas y datos <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Genérica sobre `.tbl`: ordenamiento por cabecera, selección con barra de acciones masivas, filtro y paginación funcionales. La tabla 606 real (especializada, con sus columnas fiscales y exportación) se conserva intacta en su módulo y no se copia aquí.</p>
+        <div class="uk-display">
+          <div class="search-row" style="margin-bottom:10px">
+            <div class="search-box"><span aria-hidden="true">⌕</span><input id="ukTblFilter" type="search" placeholder="Filtrar filas…"></div>
+            <span class="hint" id="ukTblCount"></span>
+          </div>
+          <div class="tbl-wrap"><table class="tbl" id="ukTbl">
+            <thead><tr>
+              <th><input type="checkbox" id="ukTblAll" aria-label="Seleccionar todo"></th>
+              <th data-sort="doc" tabindex="0">Documento</th><th data-sort="name" tabindex="0">Contacto</th>
+              <th data-sort="total" class="num" tabindex="0">Total</th><th>Estado</th><th>Acciones</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="pager-row">
+            <button type="button" class="btn-ghost btn-sm" id="ukTblPrev">← Anterior</button>
+            <span class="pager-info" id="ukTblInfo"></span>
+            <button type="button" class="btn-ghost btn-sm" id="ukTblNext">Siguiente →</button>
+          </div>
+          <div id="ukTblBulk" class="banner info hidden" style="margin-top:10px"></div>
+        </div>
+      </section>
+
+      <!-- 10 LISTAS Y TARJETAS -->
+      <section class="uk-sec" id="uk-10" data-search="lista tarjeta resumen gasto cliente proveedor avatar estado grid seleccionable">
+        <h2>10. Listas y tarjetas <span class="uk-decision">KEEP</span></h2>
+        <div class="item ct-demo"><span class="avatar">SP</span>
+          <div class="item-main"><div class="item-title">Suplidor Central SRL</div>
+          <div class="item-meta">Empresa · <span>RNC 102345678</span> · 809-555-0100</div></div>
           <div class="item-side"><button type="button" class="btn-mini">Ver detalle</button></div></div>
-        <div class="card"><h3>Tarjeta genérica (.card)</h3><p class="uk-note" style="margin:0">Contenedor de secciones con borde, radio y padding del kit.</p></div>
-        <div class="uk-code">.item&gt;.item-main(.item-title+.item-meta)+.item-side · .card</div>
-      </div>
+        <div class="item"><div class="item-main"><div class="item-title">Gasto demo (patrón Gastos)</div>
+          <div class="item-meta">2 dic · Proveedor demo · 1 foto</div></div>
+          <div class="item-side"><span class="item-amount">RD$ 1,180.00</span><span class="badge">Por reportar</span></div></div>
+        <div class="card" style="max-width:340px"><h3>Tarjeta de resumen</h3>
+          <div style="font-weight:800;font-size:1.4rem">RD$ 128,450.00</div>
+          <p class="uk-note" style="margin:0">Total del periodo · 24 registros</p></div>
+        <div class="row-2">
+          <div class="card"><h3>Grid 1</h3><p class="uk-note" style="margin:0">Tarjeta de grid responsive.</p></div>
+          <div class="card"><h3>Grid 2</h3><p class="uk-note" style="margin:0">Se apilan en móvil.</p></div>
+        </div>
+        <details><summary class="btn-mini">Código</summary><div class="uk-code">.item (registro) vs .card (resumen/sección): la lista prioriza escaneo;
+la tarjeta de resumen prioriza una cifra. Gastos: .expense-item especializado.</div></details>
+      </section>
 
-      <div class="uk-sec" id="uk-8">
-        <h2>8. Estados y badges <span class="uk-decision">KEEP</span></h2>
+      <!-- 11 NAVEGACION -->
+      <section class="uk-sec" id="uk-11" data-search="navegacion topbar sidebar tabbar tabs breadcrumbs menu usuario modulos paleta comandos activo contador">
+        <h2>11. Navegación <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Topbar y tabbar son los del propio catálogo (arriba/abajo). Debajo: migas de pan, menú de usuario (popover) y tabs con contador, todos componentes reales.</p>
+        <nav aria-label="Migas de pan" class="uk-note" style="font-size:var(--fs-small)">
+          <a href="#" onclick="return false">ERP</a> › <a href="#" onclick="return false">Módulos</a> › <strong>Contactos</strong>
+        </nav>
+        <div class="seg" role="tablist" aria-label="Tabs demo">
+          <button type="button" class="active">Todos · 12</button>
+          <button type="button">Clientes · 5</button>
+          <button type="button">Proveedores · 7</button>
+        </div>
         <div class="uk-display uk-row">
-          <span class="badge">Pendiente</span>
-          <span class="badge">Pagada</span>
-          <span class="badge">Sin asignar</span>
-          <span class="empty" style="padding:10px 16px">Estado vacío (.empty)</span>
+          <button type="button" class="btn-ghost btn-sm" id="ukUserMenu" aria-haspopup="menu">Menú de usuario ▾</button>
+          <button type="button" class="btn-ghost btn-sm" id="ukNavPalette">Paleta de comandos (Ctrl+K demo)</button>
         </div>
-        <div class="skel skel-summary" style="margin-bottom:8px"></div>
-        <div class="skel skel-card"></div>
-        <div class="uk-code">.badge (base del kit) · .empty · .skel/.skel-card/.skel-summary (carga). Las variantes por estado (badge-paid, badge-aging…) son especializadas de Gastos/Home, no del kit.</div>
-      </div>
+      </section>
 
-      <div class="uk-sec" id="uk-9">
-        <h2>9. Diálogos y overlays <span class="uk-decision">KEEP</span></h2>
+      <!-- 12 ANIMACIONES -->
+      <section class="uk-sec" id="uk-12" data-search="animacion motion fade slide scale transicion hover press expand skeleton spinner progreso duracion easing">
+        <h2>12. Animaciones y motion <span class="uk-decision">IMPROVE</span></h2>
+        <p class="uk-note">Tokens <code>--dur-fast/.15s --dur/.25s --dur-slow/.45s</code> y easings <code>--ease-out/--ease-in-out</code>; con <code>prefers-reduced-motion</code> todo se reduce a casi instantáneo (aplicado globalmente en el kit).</p>
+        <div class="uk-display uk-row" style="align-items:flex-end">
+          <button type="button" class="btn-mini" data-uk-anim="anim-fade">Fade</button>
+          <button type="button" class="btn-mini" data-uk-anim="anim-slide-up">Slide up</button>
+          <button type="button" class="btn-mini" data-uk-anim="anim-scale">Scale</button>
+          <span class="uk-out" id="ukAnimBox" style="border:1.5px dashed var(--line);border-radius:12px;padding:12px 18px">Caja animable</span>
+        </div>
         <div class="uk-display uk-row">
-          <button type="button" class="btn-mini" id="ukBtnConfirm">Confirmar (real)</button>
-          <button type="button" class="btn-mini" id="ukBtnPrompt">Prompt (real)</button>
-          <button type="button" class="btn-mini" id="ukBtnSheet">Sheet demo (real)</button>
+          <label style="margin:0">Velocidad
+            <select id="ukAnimSpeed" style="width:auto;display:inline-block;margin-left:8px">
+              <option value="1">1×</option><option value="0.5">0.5× (lento)</option><option value="2">2× (rápido)</option>
+            </select>
+          </label>
+          <span class="spinner sm" aria-hidden="true"></span>
+          <span class="hint">El spinner y el shimmer de skeletons usan la misma escala de velocidad vía tokens.</span>
         </div>
-        <div class="uk-code">confirmDialog() / promptDialog() / openSheet(id)+closeSheet(id) — kit.js</div>
-      </div>
+        <details><summary class="btn-mini">Código</summary><div class="uk-code">@keyframes fadeIn/scaleIn/slideUp + .anim-* (kit.css)
+--dur-fast:.15s --dur:.25s --dur-slow:.45s · --ease-out · --ease-in-out</div></details>
+      </section>
 
-      <div class="uk-sec" id="uk-10">
-        <h2>10. Notificaciones y feedback <span class="uk-decision">KEEP</span></h2>
-        <div class="uk-display uk-row">
-          <button type="button" class="btn-mini" id="ukBtnToast">Toast (real)</button>
-          <button type="button" class="btn-mini danger" id="ukBtnToastErr">Toast de error (real)</button>
+      <!-- 13 PATRONES -->
+      <section class="uk-sec" id="uk-13" data-search="patron crear editar detalle eliminar busqueda filtros seleccion masiva formulario modal drawer resumen">
+        <h2>13. Patrones completos <span class="uk-decision">KEEP</span></h2>
+        <p class="uk-note">Composiciones funcionales con datos de demostración locales (no tocan datos reales): crear en sheet con validación, lista con búsqueda, eliminar con confirmación, resumen.</p>
+        <div class="card" style="max-width:560px">
+          <h3>Panel de resumen (demo)</h3>
+          <div class="uk-row" style="gap:22px">
+            <span>Total <strong id="ukPatTotal">0</strong></span>
+            <span>Seleccionados <strong id="ukPatSel">0</strong></span>
+          </div>
+          <div class="search-row" style="margin-top:10px">
+            <div class="search-box"><span aria-hidden="true">⌕</span><input id="ukPatSearch" type="search" placeholder="Buscar en la demo…"></div>
+            <button type="button" class="btn-primary btn-sm" id="ukPatOpen">＋ Crear registro</button>
+          </div>
+          <div id="ukPatList" style="margin-top:10px"></div>
+          <p class="empty hidden" id="ukPatEmpty">Sin resultados para este filtro.</p>
         </div>
-        <div class="pager-row">
-          <button type="button" class="btn-ghost btn-sm" disabled>← Anterior</button>
-          <span class="pager-info">1–50 de 205</span>
-          <button type="button" class="btn-ghost btn-sm">Siguiente →</button>
-        </div>
-        <div class="uk-code">toast(msg[, true]) · .pager-row/.pager-info (paginación compartida)</div>
+      </section>
+      </div><!-- /ukStage -->
       </div>
-
-      <div class="uk-sec" id="uk-11">
-        <h2>11. Iconografía <span class="uk-decision">IMPROVE</span></h2>
-        <p class="uk-note">Regla: cada módulo declara su <code>icon</code> en <code>module.json</code> (archivo en su <code>app/</code>, semánticamente propio y distinto; prohibido reutilizar el de otro módulo o el genérico de la cuenta). Los iconos de interfaz son SVG inline del mismo trazo (stroke 2, esquinas redondas).</p>
-        <div class="uk-display uk-icons">
-          <figure><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><figcaption>users</figcaption></figure>
-          <figure><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><figcaption>search</figcaption></figure>
-          <figure><svg viewBox="0 0 24 24"><path d="M4 2v20l10-4 10 4V2L14 6 4 2z" transform="scale(.92) translate(1 1)"/></svg><figcaption>receipt (aprox.)</figcaption></figure>
-          <figure><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><figcaption>settings</figcaption></figure>
-        </div>
-        <div class="uk-code">"icon": "icon-512.png" en module.json → el archivo vive en modules/&lt;id&gt;/app/</div>
-      </div>
-
-      <div class="uk-sec" id="uk-12">
-        <h2>12. Patrones completos <span class="uk-decision improve">IMPROVE</span></h2>
-        <p class="uk-note">Patrones reales ya adoptados (no se reescriben aquí): tarjetas de gasto (estados/selección/importes/acciones) y tabla de facturas 606 (columnas fiscales, selección y exportación intactas) son patrones **especializados** construidos sobre estos tokens y componentes; se conservan y se documentan en <code>docs/DESIGN_SYSTEM.md</code> con su decisión por módulo.</p>
-        <div class="uk-display uk-row">
-          <a class="btn-ghost btn-sm" href="/erp/modules/gastos/">Ver Gastos (patrón vivo)</a>
-          <a class="btn-ghost btn-sm" href="/erp/modules/impuestos/">Ver Impuestos 606 (patrón vivo)</a>
-          <a class="btn-ghost btn-sm" href="/erp/modules/nomina/">Ver Nómina (patrón vivo)</a>
-        </div>
-      </div>
-    </section>
+    </div>
   </main>
 </div>
 
@@ -196,9 +391,42 @@
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-grip"></div>
     <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-    <h3>Sheet de demostración</h3>
-    <p class="uk-note">Este es el mismo sheet que usan los módulos para altas y detalles.</p>
+    <h3>Bottom sheet (demo)</h3>
+    <p class="uk-note">Mismo sheet que usan los módulos para altas y detalles. Arrastra la agarradera, pulsa × o escapa.</p>
     <div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-sheet-close>Cerrar</button></div>
+  </div>
+</div>
+
+<div id="ukDrawerL" class="drawer-backdrop hidden">
+  <aside class="drawer left" role="dialog" aria-modal="false" aria-label="Drawer izquierdo demo">
+    <h3 style="margin-top:0">Drawer izquierdo</h3>
+    <p class="uk-note">Panel lateral no modal visual: se cierra con ×, clic fuera o Escape.</p>
+    <button type="button" class="btn-ghost btn-sm" data-drawer-close>Cerrar</button>
+  </aside>
+</div>
+<div id="ukDrawerR" class="drawer-backdrop hidden">
+  <aside class="drawer right" role="dialog" aria-modal="false" aria-label="Drawer derecho demo">
+    <h3 style="margin-top:0">Drawer derecho</h3>
+    <p class="uk-note">Detalle lateral de un registro (patrón de ficha).</p>
+    <button type="button" class="btn-ghost btn-sm" data-drawer-close>Cerrar</button>
+  </aside>
+</div>
+
+<div id="ukCreateSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3>Crear registro (demo)</h3>
+    <form id="ukCreateForm">
+      <label>Nombre<input id="ukCreateName" required maxlength="80"></label>
+      <label>Monto<span class="input-group"><span class="ig-pre">RD$</span><input id="ukCreateAmt" inputmode="decimal" placeholder="0.00"></span></label>
+      <p class="form-err hidden" id="ukCreateErr"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost btn-sm" data-sheet-close>Cancelar</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn-primary btn-sm">Guardar</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -206,21 +434,321 @@
 <script src="/erp/app/tabbar.js?v=7"></script>
 <script src="/erp/app/kit.js?v=16"></script>
 <script>
-  $("#ukBtnConfirm").addEventListener("click", async () => {
-    const ok = await confirmDialog({title: "Confirmar (demo)", message: "Diálogo real del kit.", confirmText: "Aceptar"});
-    toast(ok ? "Confirmaste." : "Cancelaste.");
+(function () {
+  "use strict";
+  /* Buscador del catalogo: filtra secciones por data-search + titulo */
+  $("#ukSearch").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll(".uk-sec").forEach((sec) => {
+      const hay = ((sec.dataset.search || "") + " " + (sec.querySelector("h2") || {}).textContent).toLowerCase();
+      sec.style.display = !q || hay.includes(q) ? "" : "none";
+    });
+    document.querySelectorAll("#ukNav a").forEach((a) => {
+      const target = document.querySelector(a.getAttribute("href"));
+      a.style.display = target && target.style.display !== "none" ? "" : "none";
+    });
   });
-  $("#ukBtnPrompt").addEventListener("click", async () => {
-    const v = await promptDialog({title: "Prompt (demo)", label: "Escribe algo"});
-    toast(v === null ? "Cancelado." : "Escribiste: " + v);
+  /* Viewport del escenario */
+  document.querySelectorAll("#ukViewport [data-vp]").forEach((b) => b.addEventListener("click", () => {
+    const stage = $("#ukStage");
+    stage.style.maxWidth = b.dataset.vp ? b.dataset.vp + "px" : "";
+    stage.style.outline = b.dataset.vp ? "2px dashed var(--brand)" : "";
+    document.querySelectorAll("#ukViewport [data-vp]").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    toast(b.dataset.vp ? "Vista previa a " + b.dataset.vp + "px" : "Vista previa al ancho completo");
+  }));
+  /* Copiar codigo */
+  document.querySelectorAll(".uk-copy").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy || ""); toast("Copiado al portapapeles."); }
+    catch (e) { toast("No se pudo copiar automáticamente.", true); }
+  }));
+  /* Swatches desde los tokens reales */
+  const sw = [["--brand","#0f766e"],["--brand-dark","#0b5f59"],["--brand-soft","#e6f4f1"],["--ink","#16201d"],["--ink-soft","#5b6b66"],["--line","#e2e8e5"],["--grey-bg","#eef1f0"],["--card","#ffffff"],["--success","#15803d"],["--warning","#b45309"],["--error","#b91c1c"],["--info","#0369a1"]];
+  $("#ukSwatches").innerHTML = sw.map(([n]) =>
+    '<button type="button" class="uk-swatch uk-copytok" data-tok="' + n + '" style="background:none;border:none;text-align:left;cursor:pointer;padding:0" title="Copiar token">'
+    + '<span class="uk-chip" style="background:var(' + n + ')"></span><code>' + n + "</code></button>").join("");
+  document.querySelectorAll(".uk-copytok").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText("var(" + b.dataset.tok + ")"); toast("Token copiado: var(" + b.dataset.tok + ")"); }
+    catch (e) { toast("No se pudo copiar.", true); }
+  }));
+  /* Botones */
+  $("#ukBtnLoad").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    ERP.setBtnLoading(btn, true, "Guardando…");
+    await new Promise((r) => setTimeout(r, 1800));
+    ERP.setBtnLoading(btn, false);
+    toast("Guardado (demo).", {type: "success"});
   });
-  $("#ukBtnSheet").addEventListener("click", () => openSheet("ukDemoSheet"));
-  $("#ukBtnToast").addEventListener("click", () => toast("Notificación de ejemplo."));
-  $("#ukBtnToastErr").addEventListener("click", () => toast("Algo salió mal (demo).", true));
+  $("#ukBtnConfirmAct").addEventListener("click", async () => {
+    if (await confirmDialog({title: "¿Ejecutar acción demo?", message: "Se abrirá la confirmación real del kit.", confirmText: "Ejecutar"}))
+      toast("Acción ejecutada (demo).", {type: "success"});
+  });
+  $("#ukBtnSplit").addEventListener("click", (e) => {
+    ERP.menu(e.currentTarget, [
+      {label: "Duplicar", onClick: () => toast("Duplicado (demo).")},
+      {label: "Exportar", onClick: () => toast("Exportando (demo).", {type: "info"})},
+      {label: "Eliminar", danger: true, onClick: () => toast("Eliminación bloqueada en demo.", true)},
+    ]);
+  });
+  /* Formularios */
+  $("#fPassToggle").addEventListener("click", (e) => {
+    const inp = $("#fPass");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "Ocultar" : "Mostrar";
+    e.currentTarget.setAttribute("aria-pressed", String(show));
+  });
+  $("#fSwitch").addEventListener("change", (e) => { $("#fSwitchOut").textContent = e.target.checked ? "on" : "off"; });
   document.querySelectorAll("#uk-3 .seg button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll("#uk-3 .seg button").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
   }));
+  let stepVal = 2;
+  const stepRender = () => { $("#fStepOut").textContent = stepVal; $("#fStepMinus").disabled = stepVal <= 0; };
+  $("#fStepPlus").addEventListener("click", () => { stepVal++; stepRender(); });
+  $("#fStepMinus").addEventListener("click", () => { stepVal = Math.max(0, stepVal - 1); stepRender(); });
+  stepRender();
+  $("#fValidate").addEventListener("click", () => {
+    const v = $("#fVal").value.trim();
+    const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+    $("#fValErr").textContent = ok ? "" : "Correo inválido.";
+    $("#fValErr").classList.toggle("hidden", ok);
+    $("#fValOk").classList.toggle("hidden", !ok);
+  });
+  const moneyFmt = (inp) => inp.addEventListener("blur", () => {
+    const n = parseFloat(inp.value.replace(/[^0-9.]/g, ""));
+    inp.value = isNaN(n) ? "" : n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  });
+  moneyFmt($("#fMoney"));
+  $("#fFile").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    $("#fFileName").textContent = f ? (f.name + " · " + f.size + " bytes (demo local, no se sube)") : "Sin archivo seleccionado.";
+  });
+  const drop = $("#fDrop");
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => {
+    const f = e.dataTransfer.files[0];
+    $("#fDropName").textContent = f ? ("Archivo: " + f.name + " · " + f.size + " bytes (demo local)") : "";
+  });
+  /* Color picker (componente compartido del kit) */
+  ERP.colorPicker($("#ukColorPicker"), {value: "#0f766e", onChange: (c) => { $("#ukColorOut").textContent = c; }});
+  /* Sliders */
+  ERP.bindRange($("#s1"), $("#s1Badge"), (v) => v + "%");
+  const _s1num = () => { $("#sNum").value = $("#s1").value; };
+  $("#s1").addEventListener("input", _s1num);
+  $("#sNum").addEventListener("input", (e) => { $("#s1").value = e.target.value; $("#s1").dispatchEvent(new Event("input")); });
+  ERP.bindRange($("#s1"), $("#s1Out"), (v) => "Valor: " + v);
+  let _sMin = ERP.bindRange($("#sMin"), $("#sMinOut"));
+  let _sMax = ERP.bindRange($("#sMax"), $("#sMaxOut"));
+  const _syncRange = () => {
+    let a = +$("#sMin").value, b = +$("#sMax").value;
+    if (a > b) { const t = a; a = b; b = t; $("#sMin").value = a; $("#sMax").value = b; $("#sMin").dispatchEvent(new Event("input")); $("#sMax").dispatchEvent(new Event("input")); }
+  };
+  $("#sMin").addEventListener("input", _syncRange);
+  $("#sMax").addEventListener("input", _syncRange);
+  /* Overlays */
+  $("#ukOvConfirm").addEventListener("click", async () => {
+    if (await confirmDialog({title: "Confirmar acción", message: "Diálogo real del kit (Escape y clic fuera cierran).", confirmText: "Confirmar"}))
+      toast("Confirmado.", {type: "success"});
+  });
+  $("#ukOvDanger").addEventListener("click", async () => {
+    if (await confirmDialog({title: "Eliminar demo", message: "Variante destructiva del kit (botón de peligro).", confirmText: "Eliminar", danger: true}))
+      toast("Eliminado (demo).");
+  });
+  $("#ukOvSheet").addEventListener("click", () => openSheet("ukDemoSheet"));
+  $("#ukOvDrawerL").addEventListener("click", () => ERP.openDrawer("ukDrawerL"));
+  $("#ukOvDrawerR").addEventListener("click", () => ERP.openDrawer("ukDrawerR"));
+  $("#ukOvPop").addEventListener("click", (e) => {
+    ERP.popover(e.currentTarget, "<p style='margin:4px 8px'>Popover no modal: clic fuera o Escape para cerrar.</p>");
+  });
+  $("#ukOvMenu").addEventListener("click", (e) => {
+    ERP.menu(e.currentTarget, [
+      {label: "Ver detalle", onClick: () => toast("Detalle (demo).")},
+      {label: "Editar", onClick: () => toast("Editar (demo).")},
+      {label: "Eliminar", danger: true, onClick: () => toast("Eliminar (demo).")},
+    ]);
+  });
+  $("#ukOvContext").addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    ERP.menu(e.currentTarget, [
+      {label: "Abrir", onClick: () => toast("Abrir (demo).")},
+      {label: "Copiar enlace", onClick: () => toast("Enlace copiado (demo).")},
+    ]);
+  });
+  const openPalette = () => ERP.commandPalette([
+    {label: "Ir a Gastos", sub: "Módulo", onSelect: () => { location.href = "/erp/modules/gastos/"; }},
+    {label: "Ir a Impuestos 606", sub: "Módulo", onSelect: () => { location.href = "/erp/modules/impuestos/"; }},
+    {label: "Ir a Nómina", sub: "Módulo", onSelect: () => { location.href = "/erp/modules/nomina/"; }},
+    {label: "Mostrar toast de prueba", sub: "Demo", onSelect: () => toast("Desde la paleta (demo).", {type: "success"})},
+  ]);
+  $("#ukOvPalette").addEventListener("click", openPalette);
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+  });
+  /* Loaders */
+  $("#ukBtnSpin").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    ERP.setBtnLoading(btn, true, "Cargando…");
+    await new Promise((r) => setTimeout(r, 2000));
+    ERP.setBtnLoading(btn, false);
+  });
+  $("#ukBtnProg").addEventListener("click", async () => {
+    const bar = $("#ukProg"); const fill = bar.querySelector("span");
+    bar.setAttribute("aria-valuenow", "0"); fill.style.width = "0%";
+    for (let p = 0; p <= 100; p += 10) {
+      fill.style.width = p + "%";
+      bar.setAttribute("aria-valuenow", String(p));
+      await new Promise((r) => setTimeout(r, 160));
+    }
+    toast("Progreso completado (demo).", {type: "success"});
+  });
+  $("#ukBtnPage").addEventListener("click", async () => {
+    loadingStart();  // API real del kit: barra inmediata, overlay a los 900ms
+    await new Promise((r) => setTimeout(r, 2200));
+    loadingEnd();
+  });
+  /* Notificaciones */
+  $("#ukToastOk").addEventListener("click", () => toast("Guardado correctamente.", {type: "success"}));
+  $("#ukToastErr").addEventListener("click", () => toast("No se pudo guardar.", true));
+  $("#ukToastWarn").addEventListener("click", () => toast("Revisa los campos marcados.", {type: "warning"}));
+  $("#ukToastInfo").addEventListener("click", () => toast("Dato informativo.", {type: "info"}));
+  $("#ukToastAct").addEventListener("click", () => toast("Registro creado.", {actionLabel: "Deshacer", onAction: () => toast("Deshecho (demo).")}));
+  $("#ukToastPersist").addEventListener("click", () => toast("Notificación persistente: usa Descartar para quitarla.", {ms: 0}));
+  $("#ukToastDismiss").addEventListener("click", () => { const t = $("#toast"); if (t) t.classList.add("hidden"); });
+  /* Navegacion demo */
+  document.querySelectorAll("#uk-11 .seg button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("#uk-11 .seg button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+  }));
+  $("#ukUserMenu").addEventListener("click", (e) => {
+    ERP.menu(e.currentTarget, [
+      {label: "Mi cuenta", onClick: () => { location.href = "/erp/?view=cuenta"; }},
+      {label: "Cerrar sesión", danger: true, onClick: () => toast("Cierre de sesión (demo, no ejecutado).")},
+    ]);
+  });
+  $("#ukNavPalette").addEventListener("click", openPalette);
+  /* Animaciones */
+  document.querySelectorAll("[data-uk-anim]").forEach((b) => b.addEventListener("click", () => {
+    const box = $("#ukAnimBox");
+    box.classList.remove("anim-fade", "anim-slide-up", "anim-scale");
+    void box.offsetWidth;
+    box.classList.add(b.dataset.ukAnim);
+  }));
+  $("#ukAnimSpeed").addEventListener("change", (e) => {
+    const empty = e.target.value === "1";
+    const mult = parseFloat(e.target.value);
+    document.documentElement.style.setProperty("--dur", empty ? "" : (0.25 / mult) + "s");
+    document.documentElement.style.setProperty("--dur-fast", empty ? "" : (0.15 / mult) + "s");
+    document.documentElement.style.setProperty("--dur-slow", empty ? "" : (0.45 / mult) + "s");
+  });
+  /* Tabla demo: datos, orden, filtro, seleccion y paginacion */
+  const tblData = [
+    ["B0100000001", "Suplidor Central", 1180.00, "Pendiente"], ["B0100000002", "Comercial Pérez", 590.50, "Pagada"],
+    ["B0100000003", "Abarrotes Nacional", 2450.75, "Pendiente"], ["B0100000004", "Distribuidora Sur", 320.00, "Pagada"],
+    ["B0100000005", "Importadora Vega", 5870.20, "Pendiente"], ["B0100000006", "Ferretería El Tornillo", 965.40, "Vencida"],
+    ["B0100000007", "Librería Patria", 140.00, "Pagada"], ["B0100000008", "Suplidor Central", 720.00, "Pendiente"],
+  ];
+  let tblSort = {key: null, dir: 1}, tblOffset = 0;
+  const TBL_PAGE = 4;
+  function tblFiltered() {
+    const q = ($("#ukTblFilter").value || "").trim().toLowerCase();
+    let rows = tblData.filter((r) => !q || r.join(" ").toLowerCase().includes(q));
+    if (tblSort.key) {
+      const idx = {doc: 0, name: 1, total: 2}[tblSort.key];
+      rows = rows.slice().sort((a, b) => (a[idx] > b[idx] ? 1 : a[idx] < b[idx] ? -1 : 0) * tblSort.dir);
+    }
+    return rows;
+  }
+  function tblRender() {
+    const rows = tblFiltered();
+    const page = rows.slice(tblOffset, tblOffset + TBL_PAGE);
+    $("#ukTbl tbody").innerHTML = page.map((r) =>
+      "<tr><td><input type='checkbox' class='ukTblRow' aria-label='Seleccionar " + r[0] + "'></td>"
+      + "<td>" + r[0] + "</td><td>" + r[1] + '</td><td class="num">' + r[2].toLocaleString("en-US", {minimumFractionDigits: 2}) + "</td>"
+      + '<td><span class="badge">' + r[3] + "</span></td>"
+      + '<td><button type="button" class="btn-mini" data-tbl-act="' + r[0] + '">Ver</button></td></tr>').join("")
+      || '<tr><td colspan="6" style="text-align:center;color:var(--ink-soft)">Sin filas para este filtro.</td></tr>';
+    $("#ukTblCount").textContent = rows.length + " filas";
+    $("#ukTblInfo").textContent = rows.length ? (tblOffset + 1) + "–" + Math.min(tblOffset + TBL_PAGE, rows.length) + " de " + rows.length : "0 de 0";
+    $("#ukTblPrev").disabled = tblOffset === 0;
+    $("#ukTblNext").disabled = tblOffset + TBL_PAGE >= rows.length;
+    document.querySelectorAll("#ukTbl [data-tbl-act]").forEach((b) => b.addEventListener("click", () => toast("Fila " + b.dataset.tblAct + " (demo).")));
+    tblBulk();
+  }
+  function tblBulk() {
+    const n = document.querySelectorAll(".ukTblRow:checked").length;
+    const bar = $("#ukTblBulk");
+    bar.classList.toggle("hidden", !n);
+    bar.textContent = n ? (n + " fila(s) seleccionada(s) · acciones masivas (demo)") : "";
+  }
+  $("#ukTbl").addEventListener("change", (e) => { if (e.target.classList.contains("ukTblRow")) tblBulk(); });
+  $("#ukTblAll").addEventListener("change", (e) => {
+    document.querySelectorAll(".ukTblRow").forEach((c) => { c.checked = e.target.checked; });
+    tblBulk();
+  });
+  document.querySelectorAll("#ukTbl th[data-sort]").forEach((th) => {
+    const act = () => {
+      const key = th.dataset.sort;
+      if (tblSort.key === key) tblSort.dir *= -1; else { tblSort.key = key; tblSort.dir = 1; }
+      document.querySelectorAll("#ukTbl th").forEach((x) => x.classList.remove("sorted-asc", "sorted-desc"));
+      th.classList.add(tblSort.dir > 0 ? "sorted-asc" : "sorted-desc");
+      tblOffset = 0; tblRender();
+    };
+    th.addEventListener("click", act);
+    th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } });
+  });
+  $("#ukTblFilter").addEventListener("input", () => { tblOffset = 0; tblRender(); });
+  $("#ukTblPrev").addEventListener("click", () => { tblOffset = Math.max(0, tblOffset - TBL_PAGE); tblRender(); });
+  $("#ukTblNext").addEventListener("click", () => { tblOffset += TBL_PAGE; tblRender(); });
+  tblRender();
+  /* Patron completo: crear en sheet + lista buscable con seleccion y baja confirmada */
+  let patItems = [
+    {id: 1, name: "Registro Alfa", amount: 100},
+    {id: 2, name: "Registro Beta", amount: 250},
+  ];
+  let patSeq = 3;
+  function patRender() {
+    const q = ($("#ukPatSearch").value || "").trim().toLowerCase();
+    const rows = patItems.filter((x) => !q || x.name.toLowerCase().includes(q));
+    $("#ukPatList").innerHTML = rows.map((x) =>
+      '<label class="check-row" style="display:flex;gap:10px;align-items:center;padding:.45rem 0;border-bottom:1px solid var(--line)">'
+      + '<input type="checkbox" data-pat-sel="' + x.id + '"><span style="flex:1">' + esc(x.name) + "</span>"
+      + '<span class="uk-out">RD$ ' + x.amount.toFixed(2) + "</span>"
+      + '<button type="button" class="btn-mini danger" data-pat-del="' + x.id + '">Eliminar</button></label>').join("");
+    $("#ukPatEmpty").classList.toggle("hidden", rows.length > 0);
+    $("#ukPatTotal").textContent = patItems.length;
+    $("#ukPatSel").textContent = document.querySelectorAll("[data-pat-sel]:checked").length;
+    document.querySelectorAll("[data-pat-sel]").forEach((c) => c.addEventListener("change", patRender));
+    document.querySelectorAll("[data-pat-del]").forEach((b) => b.addEventListener("click", async () => {
+      if (await confirmDialog({title: "Eliminar registro demo", message: "Se quitará de la lista de demostración.", confirmText: "Eliminar", danger: true})) {
+        patItems = patItems.filter((x) => x.id !== +b.dataset.patDel);
+        patRender();
+        toast("Registro eliminado (demo).");
+      }
+    }));
+  }
+  $("#ukPatSearch").addEventListener("input", patRender);
+  $("#ukPatOpen").addEventListener("click", () => openSheet("ukCreateSheet"));
+  $("#ukCreateForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#ukCreateName").value.trim();
+    const amt = parseFloat($("#ukCreateAmt").value.replace(/,/g, ""));
+    const err = $("#ukCreateErr");
+    if (!name || isNaN(amt) || amt <= 0) {
+      err.textContent = "Nombre y un monto mayor que cero son requeridos.";
+      err.classList.remove("hidden");
+      return;
+    }
+    err.classList.add("hidden");
+    patItems.push({id: patSeq++, name: name, amount: amt});
+    e.target.reset();
+    closeSheet("ukCreateSheet");
+    patRender();
+    toast("Registro creado (demo).", {type: "success"});
+  });
+  patRender();
+})();
 </script>
 </body>
 </html>

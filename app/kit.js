@@ -124,11 +124,11 @@ function toast(msg, optsOrErr, onAction) {
   const t = $("#toast");
   t.innerHTML = '<span class="toast-msg">' + esc(msg) + "</span>" +
     (action ? '<button type="button" class="toast-undo">' + esc(opts.actionLabel || "Deshacer") + "</button>" : "") +
-    (isErr ? "" : '<span class="toast-bar"></span>');
-  t.className = "toast" + (isErr ? " err" : "");
+    (isErr || opts.type ? "" : '<span class="toast-bar"></span>');
+  t.className = "toast" + (isErr ? " err" : (opts.type === "success" || opts.type === "warning" || opts.type === "info" ? " " + opts.type : ""));
   clearTimeout(toast._timer);
   const hide = () => t.classList.add("hidden");
-  toast._timer = setTimeout(hide, opts.ms || 3200);
+  toast._timer = opts.ms === 0 ? null : setTimeout(hide, opts.ms || 3200);
   if (action) {
     const btn = t.querySelector(".toast-undo");
     if (btn) btn.addEventListener("click", () => { clearTimeout(toast._timer); hide(); action(); });
@@ -1116,3 +1116,201 @@ function initAIChat() {
 }
 initAIChat();
 loadAiEnabled();
+
+/* ===== Design System: componentes interactivos compartidos =====
+   API reutilizable por catalogo y modulos. Sin estado global salvo el
+   popover abierto (unico a la vez). */
+ERP.setBtnLoading = function (btn, loading, label) {
+  if (!btn) return;
+  if (loading) {
+    btn._dsOrigHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.classList.add("btn-loading");
+    btn.innerHTML = '<span class="btn-spin" aria-hidden="true"></span>' + esc(label || "Guardando…");
+  } else {
+    btn.disabled = false;
+    btn.classList.remove("btn-loading");
+    if (btn._dsOrigHtml !== undefined) btn.innerHTML = btn._dsOrigHtml;
+  }
+};
+var _dsPopEl = null;
+function _dsPopOutside(e) { if (_dsPopEl && !_dsPopEl.contains(e.target)) ERP.closePopover(); }
+function _dsPopKey(e) { if (e.key === "Escape") ERP.closePopover(); }
+ERP.closePopover = function () {
+  if (!_dsPopEl) return;
+  _dsPopEl.remove();
+  _dsPopEl = null;
+  document.removeEventListener("click", _dsPopOutside, true);
+  document.removeEventListener("keydown", _dsPopKey);
+};
+ERP.popover = function (anchor, html) {
+  ERP.closePopover();
+  const el = document.createElement("div");
+  el.className = "popover";
+  el.setAttribute("role", "dialog");
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect();
+  el.style.top = Math.min(window.innerHeight - el.offsetHeight - 8, r.bottom + 6) + "px";
+  el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + "px";
+  _dsPopEl = el;
+  setTimeout(() => {
+    document.addEventListener("click", _dsPopOutside, true);
+    document.addEventListener("keydown", _dsPopKey);
+  }, 0);
+  return el;
+};
+ERP.menu = function (anchor, items) {
+  const html = items.map((it, i) =>
+    '<button type="button" role="menuitem" class="menu-item' + (it.danger ? " danger" : "") + '" data-mi="' + i + '">' + esc(it.label) + "</button>").join("");
+  const el = ERP.popover(anchor, html);
+  el.setAttribute("role", "menu");
+  el.querySelectorAll(".menu-item").forEach((b) => b.addEventListener("click", () => {
+    const it = items[+b.dataset.mi];
+    ERP.closePopover();
+    if (it && it.onClick) it.onClick();
+  }));
+  const first = el.querySelector(".menu-item");
+  if (first) first.focus();
+  return el;
+};
+ERP.openDrawer = function (id) {
+  const bd = document.getElementById(id);
+  if (!bd) return;
+  bd.classList.remove("hidden");
+  const f = bd.querySelector("button, [href], input, select, textarea, [tabindex]");
+  if (f) setTimeout(() => { try { f.focus(); } catch (e) {} }, 30);
+};
+ERP.closeDrawer = function (id) {
+  const bd = document.getElementById(id);
+  if (bd) bd.classList.add("hidden");
+};
+document.addEventListener("click", (e) => {
+  const c = e.target.closest ? e.target.closest("[data-drawer-close]") : null;
+  if (c) {
+    const bd = c.closest(".drawer-backdrop");
+    if (bd) bd.classList.add("hidden");
+    return;
+  }
+  if (e.target.classList && e.target.classList.contains("drawer-backdrop")) e.target.classList.add("hidden");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  document.querySelectorAll(".drawer-backdrop:not(.hidden)").forEach((b) => b.classList.add("hidden"));
+});
+ERP.commandPalette = function (items) {
+  items = items || [];
+  const bd = document.createElement("div");
+  bd.className = "dialog-backdrop";
+  bd.innerHTML = '<div class="dialog cmdk" role="dialog" aria-modal="true" aria-label="Buscador de acciones">'
+    + '<input class="cmdk-input" type="search" placeholder="Buscar acción…" aria-label="Buscar acción">'
+    + '<div class="cmdk-list" role="listbox"></div></div>';
+  document.body.appendChild(bd);
+  const input = bd.querySelector(".cmdk-input");
+  const list = bd.querySelector(".cmdk-list");
+  let filtered = items.slice();
+  let sel = 0;
+  function close() {
+    bd.remove();
+    document.removeEventListener("keydown", onKey, true);
+  }
+  function render() {
+    list.innerHTML = filtered.length
+      ? filtered.map((it, i) => '<button type="button" role="option" aria-selected="' + (i === sel) + '" class="cmdk-item' + (i === sel ? " sel" : "") + '" data-ci="' + i + '">' + esc(it.label) + (it.sub ? '<span class="cmdk-sub">' + esc(it.sub) + "</span>" : "") + "</button>").join("")
+      : '<p class="hint" style="padding:10px">Sin resultados.</p>';
+    list.querySelectorAll(".cmdk-item").forEach((b) => b.addEventListener("click", () => choose(+b.dataset.ci)));
+  }
+  function choose(i) {
+    const it = filtered[i];
+    close();
+    if (it && it.onSelect) it.onSelect();
+  }
+  function onKey(e) {
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(filtered.length - 1, sel + 1); render(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
+    else if (e.key === "Enter") { e.preventDefault(); choose(sel); }
+  }
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    filtered = q ? items.filter((it) => (it.label + " " + (it.sub || "")).toLowerCase().includes(q)) : items.slice();
+    sel = 0;
+    render();
+  });
+  bd.addEventListener("click", (e) => { if (e.target === bd) close(); });
+  document.addEventListener("keydown", onKey, true);
+  render();
+  setTimeout(() => { try { input.focus(); } catch (e) {} }, 30);
+  return { close: close };
+};
+ERP.bindRange = function (input, output, fmt) {
+  if (!input) return function () {};
+  const upd = () => {
+    const v = parseFloat(input.value);
+    const txt = fmt ? fmt(v) : String(v);
+    if (output && output.nodeType === 1) output.textContent = txt;
+    const mn = parseFloat(input.min || 0), mx = parseFloat(input.max || 100);
+    if (mx > mn) input.style.setProperty("--fill", ((v - mn) / (mx - mn) * 100) + "%");
+  };
+  input.addEventListener("input", upd);
+  upd();
+  return function () { input.removeEventListener("input", upd); };
+};
+ERP.colorPicker = function (el, opts) {
+  opts = opts || {};
+  const norm = (h) => {
+    h = String(h || "").trim();
+    if (h[0] !== "#") h = "#" + h;
+    return /^#[0-9a-f]{6}$/i.test(h) ? h.toLowerCase() : null;
+  };
+  const rgbOf = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const hslOf = (r, g, b) => {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    let h = 0, s = 0; const l = (mx + mn) / 2;
+    if (mx !== mn) {
+      const d = mx - mn;
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
+  };
+  let val = norm(opts.value) || "#0f766e";
+  const initial = val;
+  const swatches = opts.swatches || ["#0f766e", "#0b5f59", "#15803d", "#b45309", "#b91c1c", "#0369a1", "#16201d", "#5b6b66", "#e2e8e5", "#ffffff"];
+  el.innerHTML =
+    '<div class="cp-wrap"><input type="color" class="cp-native" value="' + val + '" aria-label="Color">'
+    + '<input type="text" class="cp-hex" spellcheck="false" aria-label="Valor hexadecimal">'
+    + '<button type="button" class="btn-mini cp-copy">Copiar</button>'
+    + '<button type="button" class="btn-mini cp-reset">Restablecer</button></div>'
+    + '<div class="cp-readout" aria-live="polite"></div>'
+    + '<div class="cp-swatches">' + swatches.map((c) => '<button type="button" class="cp-swatch" data-cp="' + c + '" style="background:' + c + '" aria-label="Color ' + c + '"></button>').join("") + "</div>";
+  const native = el.querySelector(".cp-native");
+  const hex = el.querySelector(".cp-hex");
+  const readout = el.querySelector(".cp-readout");
+  function sync(fromHex) {
+    native.value = val;
+    if (!fromHex) hex.value = val;
+    hex.classList.remove("invalid");
+    const rgb = rgbOf(val), hsl = hslOf(rgb[0], rgb[1], rgb[2]);
+    readout.textContent = val + " · rgb(" + rgb.join(", ") + ") · hsl(" + hsl[0] + ", " + hsl[1] + "%, " + hsl[2] + "%)";
+    if (opts.onChange) opts.onChange(val);
+  }
+  native.addEventListener("input", () => { val = norm(native.value) || val; sync(false); });
+  hex.addEventListener("change", () => {
+    const v = norm(hex.value);
+    if (v) { val = v; sync(false); }
+    else hex.classList.add("invalid");
+  });
+  el.querySelectorAll(".cp-swatch").forEach((b) => b.addEventListener("click", () => { val = norm(b.dataset.cp); sync(false); }));
+  el.querySelector(".cp-reset").addEventListener("click", () => { val = initial; sync(false); });
+  el.querySelector(".cp-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(val); toast("Color copiado: " + val); }
+    catch (e) { hex.select(); toast("Copia el valor: " + val); }
+  });
+  sync(false);
+  return { get: () => val, set: (v) => { const nv = norm(v); if (nv) { val = nv; sync(false); } } };
+};

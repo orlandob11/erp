@@ -1,0 +1,45 @@
+/* Design Tokens del ERP — fuente unica de fundamentos visuales.
+   Lo enlazan todas las paginas ANTES de kit.css. Los modulos consumen estas
+   variables; nunca definen colores/espaciados propios fuera del Design
+   System (docs/DESIGN_SYSTEM.md). */
+:root{
+  --bg:#f4f6f5; --card:rgba(255,255,255,.94); --ink:#16201d; --ink-soft:#5b6b66; --line:#e2e8e5;
+  --glass-line:rgba(255,255,255,.65);
+  --specular:inset 0 1px 0 rgba(255,255,255,.55);
+  --brand:#0f766e; --brand-dark:#0b5f59; --brand-soft:#e6f4f1;
+  --amber:#b45309; --amber-bg:#fef3c7; --green:#15803d; --green-bg:#dcfce7;
+  --grey-bg:#eef1f0; --red:#b91c1c; --red-bg:#fee2e2;
+  --radius:16px; --tap:44px;
+  --shadow:0 4px 20px rgba(16,40,36,.08);
+  --nav-h:48px;
+  /* Design tokens (fuente unica - ver docs/DESIGN_SYSTEM.md). Los breakpoints
+     no son variables CSS: convencion documentada 480 (compacto) / 760
+     (tablet-escritorio) / 1024 (ancho) / 1440 (maximo de lectura). */
+  --fs-display:1.45rem; --fs-title:1.25rem; --fs-h3:1.05rem; --fs-body:1rem;
+  --fs-small:.9rem; --fs-meta:.83rem;
+  --space-xs:.35rem; --space-sm:.6rem; --space-md:1rem; --space-lg:1.5rem;
+  --radius-sm:10px; --radius-lg:24px;
+  --shadow-btn:0 2px 8px rgba(15,118,110,.18);
+  --focus-ring:0 0 0 3px rgba(15,118,110,.35);
+  --container:620px; --container-md:720px; --container-wide:1100px;
+}
+:root{
+  /* Estados semanticos */
+  --success:#15803d; --success-bg:#dcfce7;
+  --warning:#b45309; --warning-bg:#fef3c7;
+  --error:#b91c1c; --error-bg:#fee2e2;
+  --info:#0369a1; --info-bg:#e0f2fe;
+  /* Movimiento */
+  --dur-fast:.15s; --dur:.25s; --dur-slow:.45s;
+  --ease-out:cubic-bezier(.22,.9,.32,1);
+  --ease-in-out:cubic-bezier(.4,0,.2,1);
+  /* Z-index (escala de capas) */
+  --z-nav:40; --z-tabbar:45; --z-fab:46; --z-sheet:50; --z-dialog:60;
+  --z-popover:70; --z-menu:70; --z-tooltip:80; --z-toast:90; --z-loader:100;
+  /* Superficies y bordes */
+  --surface:var(--card); --surface-2:var(--grey-bg);
+  --border:1px solid var(--line); --border-strong:1.5px solid var(--line);
+}
+@media (prefers-reduced-motion:reduce){
+  :root{--dur-fast:.01s;--dur:.01s;--dur-slow:.01s}
+}
