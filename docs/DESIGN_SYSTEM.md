@@ -24,7 +24,7 @@ C. Componentes   app/kit.js              ← Núcleo JS compartido: api, toast, 
                                             tabla de datos, decimal input, record picker.
 D. Patrones      cada módulo sobre A–C  ← Gastos, Impuestos 606, Nómina y futuros módulos.
    de negocio                              Contactos ya adopta A–C en su rama foundation/contacts-domain
-                                            (pendiente de auditoría y fusión a development).
+                                            (fusionada a development; la adopta su módulo).
 E. Catálogo      ui-kit/                 ← laboratorio solo-admin que consume A–C reales.
 ```
 
@@ -131,7 +131,7 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 
 - **Gastos:** `expense-item`, `date-badge`, `sum-card`, `badge-unassigned/submitted/paid`, selección y creación de reporte se corresponden con `expenseItemHTML`/`renderSummary`/`renderReportsList` de `modules/gastos/app/script.js`. No se llama a su API ni se suben fotos.
 - **606:** mismas columnas (`rnc_emisor`, `encf`, `fecha`, `monto_total`, `itbis`, `subtotal`, `exento`, retención), `.table-wrap > .tbl.inv-table`, barra de selección y acciones por fila que `modules/impuestos`. No reemplaza las pruebas golden de exportación.
-- **Contactos:** composición visual tomada de `foundation/contacts-domain` (`.item.ct-item`, detalle en sheet/drawer, roles cliente/proveedor/empleado, perfil fiscal) sin llamar a `/api/contacts`. Esa rama ya incorpora `development`, adopta este Design System en su módulo (no solo en el laboratorio) y sigue **pendiente de auditoría y fusión a `development`**.
+- **Contactos:** composición visual tomada de `foundation/contacts-domain` (`.item.ct-item`, detalle en sheet/drawer, roles cliente/proveedor/empleado, perfil fiscal) sin llamar a `/api/contacts`. Esa rama ya fue fusionada a `development` y su módulo adopta este Design System (no solo el laboratorio).
 - Todos los fixtures son locales y en memoria; ninguna demo escribe datos reales del tenant.
 
 ## 6. Experiencia del laboratorio (`/erp/ui-kit`)
@@ -205,9 +205,10 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 
 ## 11. Limitaciones conocidas y pendientes
 
-- **Datos y APIs de dominio:** el laboratorio usa fixtures locales; no escribe en la API de Gastos/Impuestos/Contactos ni sustituye sus pruebas de dominio. La rama `foundation/contacts-domain` no se fusionó a `development`; se mantiene pendiente de auditoría y fusión.
-- **Contactos:** su rama ya incorpora `development` y **adopta el Design System** (orden normativo de assets, tokens v2, `kit.css` v14, `kit-ds.js` con paginador/menú/modal, icono propio, estados de carga/vacío/error y responsive), pero **sigue pendiente de auditoría y fusión a `development`**; no está fusionada ni disponible en `main`.
-- **Contactos:** el alta/roles/estado del fixture del laboratorio son locales; direcciones/personas/perfil fiscal se muestran como lectura de referencia. El módulo real de su rama ya adoptó tokens v2, `kit-ds.js`, paginador/menú/modal y foco/overlays; sus pruebas de navegador propias están en `tests/contacts_browser.py` (pendiente de auditoría y fusión).
+- **Datos y APIs de dominio:** el laboratorio usa fixtures locales; no escribe en la API de Gastos/Impuestos/Contactos/Productos ni sustituye sus pruebas de dominio. La rama `foundation/contacts-domain` ya está fusionada a `development`.
+- **Contactos:** fusionado a `development` (merge `d5f3670`); su módulo **adopta el Design System** (orden normativo de assets, tokens v2, `kit.css` v14, `kit-ds.js` con paginador/menú/modal, icono propio, estados de carga/vacío/error y responsive).
+- **Contactos:** el alta/roles/estado del fixture del laboratorio son locales; direcciones/personas/perfil fiscal se muestran como lectura de referencia. El módulo real fusionado adoptó tokens v2, `kit-ds.js`, paginador/menú/modal y foco/overlays; sus pruebas de navegador están en `tests/contacts_browser.py`.
+- **Productos (Etapa 4):** módulo principal nuevo que consume el kit (tokens v2, `.seg`/`moduleTabbar`, `ERP.modal`, `ERP.menu`, `ERP.paginator`, `.sheet`, `.item`, estados de carga/vacío/error) sin añadir patrones visuales nuevos; contrato en `docs/PRODUCTS.md`.
 - **Subida real de archivos:** `ERP.fileDrop` demuestra selección/drag&drop/preview/limpieza; la subida y validación de adjuntos pertenece al módulo y su backend (no se simula una API de escritura).
 - **Color picker nativo:** el diálogo del sistema operativo de `<input type="color">` no se puede automatizar en headless; se probaron HEX/RGB/HSL/alpha/muestras/historial/reset y el sincronizado del input nativo.
 - **Portapapeles:** en headless la copia puede depender del permiso del navegador; la UI tiene fallback que selecciona el valor/código para copiar manualmente.

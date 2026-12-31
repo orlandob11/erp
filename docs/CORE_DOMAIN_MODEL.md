@@ -1,6 +1,6 @@
 # Modelo de dominio del Core
 
-- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) ya existe en la BD del tenant (core v3, Etapa 2), y también los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa (core v4, Etapa 3 — con `type` person/company, persona principal única y validación de documentos por dígito verificador en el cierre); productos, inventario y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
+- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) existe en la BD del tenant (core v3, Etapa 2); los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa existen (core v4/v5, Etapa 3, fusionada a `development`); y el **catálogo de productos y servicios** existe en core v6/Etapa 4 (`products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices`; ver `PRODUCTS.md`); inventario, ventas, compras y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
 - **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` @ `a2e79cb` (Etapas 1 y 2 implementadas; ver `ARCHITECTURE.md`).
 - **Contexto:** monolito modular Python + SQLite central del Core SaaS + SQLite independiente por tenant (ver `ARCHITECTURE.md` §2). Este documento define las entidades compartidas que los módulos presentes y futuros deben reutilizar en vez de duplicar.
 
@@ -33,11 +33,11 @@ erDiagram
 
 | Entidad | Estado | Responsabilidad y reglas |
 |---|---|---|
-| `branches` | [DISEÑO] | Sucursal de la empresa en el tenant. Una empresa puede tener muchas; se siembra una por defecto (`Casa Matriz`) al crear el tenant para que nadie esté obligado a usarlas. |
-| `warehouses` | [DISEÑO] | Almacén de **una sola** sucursal (FK obligatoria). Es la unidad de control de inventario (§5). |
-| `warehouse_locations` | [DISEÑO] | Ubicación física dentro del almacén (pasillo/estante/zona). Opcional en operación diaria; existe en el modelo desde el día uno para no migrar después. |
-| `user_branch_access` | [DISEÑO] | Qué sucursales puede operar un usuario. **Sin fila = sin acceso** a esa sucursal (excepción: admin/super de empresa, según regla §9). |
-| `user_warehouse_access` | [DISEÑO] | Qué almacenes puede operar un usuario; se evalúa junto a la sucursal contenedora. El inventario de un almacén sin acceso no es visible ni operable, ni siquiera en listados. |
+| `branches` | [EXISTE · core v3] | Sucursal de la empresa en el tenant. Una empresa puede tener muchas; se siembra una por defecto (`Casa Matriz`) al crear el tenant para que nadie esté obligado a usarlas. |
+| `warehouses` | [EXISTE · core v3] | Almacén de **una sola** sucursal (FK obligatoria). Es la unidad de control de inventario (§5). |
+| `warehouse_locations` | [EXISTE · core v3] | Ubicación física dentro del almacén (pasillo/estante/zona). Opcional en operación diaria; existe en el modelo desde el día uno para no migrar después. |
+| `user_branch_access` | [EXISTE · core v3] | Qué sucursales puede operar un usuario. **Sin fila = sin acceso** a esa sucursal (excepción: admin/super de empresa, según regla §9). |
+| `user_warehouse_access` | [EXISTE · core v3] | Qué almacenes puede operar un usuario; se evalúa junto a la sucursal contenedora. El inventario de un almacén sin acceso no es visible ni operable, ni siquiera en listados. |
 
 #### Referencias a usuarios del Core desde la BD del tenant (cross-DB)
 
@@ -49,7 +49,7 @@ Los usuarios viven en la **BD central** (`users` + `memberships`); `user_branch_
 - **Reconciliación:** cualquier fila cuyo usuario ya no tenga membresía activa se trata como **denegada** siempre, y puede limpiarse en una pasada de mantenimiento auditada (nunca al revés: una fila huérfana jamás otorga acceso).
 - La misma regla aplica a referencias históricas tipo `created_by` (texto con el `users.id` central): se resuelven contra la central al mostrar; si el usuario ya no existe, se muestra un fallback ("Usuario eliminado") sin romper el documento.
 
-Relaciones con lo existente: hoy **no hay** sucursales ni almacenes (todo es del tenant completo) y los módulos no filtran por sede. Al implementar (§ plan de migración), las entidades operativas nuevas nacen ya con `branch_id`/`warehouse_id` según aplique; las existentes (gastos, nómina, 606) no se migran retroactivamente salvo decisión explícita por módulo.
+Relaciones con lo existente (actualizado): la organización **ya está implementada** en la BD del tenant (core v3, Etapa 2: `branches`/`warehouses`/`warehouse_locations` y accesos, con siembra idempotente «Casa Matriz»/«Almacén principal» y API `/api/org/*`); la revocación de membresía deniega en tiempo real por revalidación contra el Core y la poda de filas obsoletas es idempotente y auditada (`org.access_pruned`). Los módulos funcionales existentes (gastos, nómina, 606) aún **no** filtran por sede: su integración es una etapa posterior explícita; las entidades operativas nuevas nacerán ya con `branch_id`/`warehouse_id` según aplique.
 
 ## 3. Contactos (clientes y proveedores son la misma entidad)
 
@@ -63,7 +63,7 @@ erDiagram
 
 | Entidad | Responsabilidad y reglas |
 |---|---|
-| `Contact` | Persona o empresa contraparte: nombre/razón social, `type` (`person`/`company`), documentos de identidad textuales (RNC/cédula/pasaporte según tipo, validados por dígito verificador al capturar), estado activo. **[PARCIAL]** Hoy fragmentada: `vendor` texto libre en Gastos y `rnc_emisor/rnc_comprador` texto en Impuestos. |
+| `Contact` | Persona o empresa contraparte: nombre/razón social, `type` (`person`/`company`), documentos de identidad textuales (RNC/cédula/pasaporte según tipo, validados por dígito verificador al capturar), estado activo. **[EXISTE · core v4/v5, fusionado a development]** `contacts` + roles N:M + direcciones/personas/perfiles; Gastos enlaza `exp_expenses.contact_id` (FK real, rol proveedor) y los históricos de Gastos/606 conservan su snapshot de texto/RNC sin reescritura. |
 | `ContactRole` | Rol del contacto: `cliente`, `proveedor`, `empleado`, `otro` (relación N:M vía esta tabla). Un mismo contacto **puede ser cliente y proveedor a la vez**; prohibido modelar tablas separadas de clientes y proveedores para la misma persona/empresa. |
 | `ContactAddress` | Direcciones (facturación, entrega, física) con tipo y banderas de uso. |
 | `ContactPerson` | Persona de contacto dentro de una empresa-contacto (nombre, cargo, teléfono, correo). `is_primary`: máximo una **activa** por contacto, garantizado también por índice parcial único en BD. |
@@ -73,7 +73,7 @@ erDiagram
 
 | Entidad | Estado | Responsabilidad y reglas |
 |---|---|---|
-| `CompanyFiscalProfile` | [DISEÑO] | **Una sola fila por tenant** con la identidad fiscal de la propia empresa: razón/nombre legal, RNC, régimen tributario y datos fiscales de emisión. Vive en la BD del tenant (configuración de la empresa), **no** como un `Contact` más: la empresa que usa el ERP no es un contacto externo que le compra o le vende. De aquí salen el RNC emisor/comprador por defecto y los datos del emisor en documentos fiscales. Absorbe el `settings.company` y el `f606_tax_id` actuales (fuente única, ver §9); la fila orgánica central (`companies`: nombre visible, slug, activo) no desaparece: es el registro SaaS, no el perfil fiscal operativo. |
+| `CompanyFiscalProfile` | [EXISTE · core v4] | **Una sola fila por tenant** con la identidad fiscal de la propia empresa: razón/nombre legal, RNC, régimen tributario y datos fiscales de emisión. Vive en la BD del tenant (configuración de la empresa), **no** como un `Contact` más: la empresa que usa el ERP no es un contacto externo que le compra o le vende. De aquí salen el RNC emisor/comprador por defecto y los datos del emisor en documentos fiscales. Absorbe el `settings.company` y el `f606_tax_id` actuales (fuente única, ver §9); la fila orgánica central (`companies`: nombre visible, slug, activo) no desaparece: es el registro SaaS, no el perfil fiscal operativo. |
 
 Reglas:
 
@@ -94,14 +94,14 @@ erDiagram
 
 | Entidad | Responsabilidad y reglas |
 |---|---|
-| `Product` | Ítem vendible/comparable: código/SKU, nombre, tipo (`producto`/`servicio`), categoría, unidad de medida base, impuestos por defecto, activo. Catálogo **de la empresa**, reutilizable por ventas, compras, inventario y el comercio electrónico futuro. |
-| `ProductVariant` | Variante (talla, color, presentación…): el inventario y los precios se controlan a este nivel. Un producto simple opera con una variante por defecto invisible al usuario. |
-| `ProductCategory` | Árbol de categorías (padre/hijo) para clasificar sin afectar precios ni stock. |
-| `UnitOfMeasure` | Catálogo (unidad, factor de conversión a la base). Las cantidades de documentos se guardan en la unidad del documento y se convierten al registrar movimientos. |
-| `PriceList` | Lista de precios nombrada (minorista, mayorista, interna…), con vigencia opcional. |
-| `ProductPrice` | Precio por variante y lista, en centavos, con vigencia. El precio de un documento se **congela en sus líneas** al emitirse; cambiar la lista no reescribe documentos. |
+| `Product` | [EXISTE · core v6] Ítem vendible/comparable: `code` opcional único, `name`, `description`, `type` (`product`/`service`), `category_id` opcional, `unit_id` obligatorio (unidad base), `active`. Catálogo **de la empresa**, sin sucursal/almacén y **sin saldos ni cantidades**. Sin campo de impuestos todavía (integración futura en Ventas/Facturación). |
+| `ProductVariant` | [EXISTE · core v6] Variante (talla, color, presentación…): `name`, `sku`/`barcode` opcionales únicos por tenant, `attributes_json` (objeto JSON clave→texto normalizado y único por producto), `is_default`, `active`. Todo producto/servicio nace con una variante predeterminada interna; los precios se asignan a variantes y el inventario futuro se controlará por variante y almacén. |
+| `ProductCategory` | [EXISTE · core v6] Árbol de categorías (padre/hijo) sin ciclos, nombre único por nivel; no se elimina si está en uso (se desactiva). |
+| `UnitOfMeasure` | [EXISTE · core v6] `code` único, `dimension`, `factor_to_base` decimal exacto como texto (inmutable), `active`; semillas UND/PZ/CJ/PQ/KG/G/L/ML/M. Conversiones exactas solo dentro de la misma dimensión (`POST /api/products/units/convert`). |
+| `PriceList` | [EXISTE · core v6] Lista nombrada (Minorista sembrada como predeterminada), `active`, `is_default` única; sin restricciones por sucursal ni multidivisa. |
+| `ProductPrice` | [EXISTE · core v6] Precio por variante y lista, `price_cents` INTEGER >= 0, vigencia semiabierta `[valid_from, valid_to)` sin solapamientos entre precios activos (comprobado en transacción inmediata), `active`. El precio de un documento futuro se congelará en sus líneas al emitirse. |
 
-**No implementar todavía**: el catálogo se diseña aquí y se crea por primera vez en su fase del plan de migración. Servicios (sin stock) comparten entidades con `tipo=servicio` — nunca tablas paralelas.
+**Implementado en Etapa 4** (`foundation/products-domain`, core v6; contrato y API en `docs/PRODUCTS.md`). Servicios comparten las mismas entidades con `type=service` — nunca tablas paralelas. **Fuera de alcance hasta etapas posteriores:** inventario (existencias, movimientos, saldos, reservas, conteos, transferencias, lotes/series), documentos de ventas/compras/facturación, impuestos por defecto, promociones, e-commerce y multidivisa. Decisiones de implementación: mutaciones solo administradores (lectura para miembros), variante predeterminada automática, factor/dimensión de unidades inmutables y `empaque` como dimensión separada de `cantidad`.
 
 ## 5. Inventario (por almacén)
 
@@ -233,6 +233,8 @@ Ninguna convergencia exige reescribir los módulos en esta fase: se documenta el
 - **Estados**: cada documento con ciclo explícito y transiciones validadas en backend (nunca solo en la UI); borradores editables, emitidos inmutables (§6.1).
 
 ## 11. Fuera de alcance de la fase documental (ya cerrada)
+
+> Nota de estado: esta sección describe el límite de aquella fase documental original; a la fecha ya se implementaron la organización (Etapa 2, core v3), contactos/perfil fiscal (Etapa 3, core v4/v5) y el catálogo de productos (Etapa 4, core v6). Inventario, ventas, compras y finanzas siguen pendientes según sus etapas.
 
 - Crear cualquier tabla de Productos/Inventario/Ventas/Compras/Finanzas o de la jerarquía de sucursales (solo diseño; la implementación va por las etapas del plan de migración).
 - Marketplace y comercio electrónico (segunda etapa; el catálogo compartido los deja preparados).
