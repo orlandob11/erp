@@ -1,6 +1,6 @@
 # Modelo de dominio del Core
 
-- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) ya existe en la BD del tenant (core v3, Etapa 2); contactos, productos, inventario y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
+- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) ya existe en la BD del tenant (core v3, Etapa 2), y también los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa (core v4, Etapa 3 — con `type` person/company, persona principal única y validación de documentos por dígito verificador en el cierre); productos, inventario y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
 - **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` @ `a2e79cb` (Etapas 1 y 2 implementadas; ver `ARCHITECTURE.md`).
 - **Contexto:** monolito modular Python + SQLite central del Core SaaS + SQLite independiente por tenant (ver `ARCHITECTURE.md` §2). Este documento define las entidades compartidas que los módulos presentes y futuros deben reutilizar en vez de duplicar.
 
@@ -63,10 +63,10 @@ erDiagram
 
 | Entidad | Responsabilidad y reglas |
 |---|---|
-| `Contact` | Persona o empresa contraparte: nombre/razón social, documentos de identidad textuales (RNC/cédula/pasaporte según tipo), estado activo. **[PARCIAL]** Hoy fragmentada: `vendor` texto libre en Gastos y `rnc_emisor/rnc_comprador` texto en Impuestos. |
+| `Contact` | Persona o empresa contraparte: nombre/razón social, `type` (`person`/`company`), documentos de identidad textuales (RNC/cédula/pasaporte según tipo, validados por dígito verificador al capturar), estado activo. **[PARCIAL]** Hoy fragmentada: `vendor` texto libre en Gastos y `rnc_emisor/rnc_comprador` texto en Impuestos. |
 | `ContactRole` | Rol del contacto: `cliente`, `proveedor`, `empleado`, `otro` (relación N:M vía esta tabla). Un mismo contacto **puede ser cliente y proveedor a la vez**; prohibido modelar tablas separadas de clientes y proveedores para la misma persona/empresa. |
 | `ContactAddress` | Direcciones (facturación, entrega, física) con tipo y banderas de uso. |
-| `ContactPerson` | Persona de contacto dentro de una empresa-contacto (nombre, cargo, teléfono, correo). |
+| `ContactPerson` | Persona de contacto dentro de una empresa-contacto (nombre, cargo, teléfono, correo). `is_primary`: máximo una **activa** por contacto, garantizado también por índice parcial único en BD. |
 | `ContactTaxProfile` | Perfil fiscal RD **de contactos externos** (clientes/proveedores): tipo de contribuyente, RNC/cédula validado (9/11 dígitos), régimen (consumidor final / crédito fiscal…). Es la fuente de los datos que hoy Impuestos guarda como texto en cada factura. **Nunca** representa a la propia empresa (ver §2.1). |
 
 ### 2.1 Perfil fiscal de la propia empresa (separado de los contactos)

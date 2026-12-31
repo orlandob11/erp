@@ -107,6 +107,11 @@ body{margin:0}
         <label>Nombre de la empresa<input id="companyInput" maxlength="80" placeholder="Ej.: Mi Negocio SRL"></label>
         <label>Símbolo de moneda<input id="currencyInput" maxlength="8" placeholder="RD$"></label>
         <button id="btnSaveSettings" class="btn-primary btn-sm" type="button">Guardar</button>
+        <h4>Perfil fiscal de la empresa</h4>
+        <label>RNC de la empresa<input id="fiscalRnc" maxlength="20" inputmode="numeric" placeholder="9 dígitos"></label>
+        <label>Régimen tributario<input id="fiscalRegime" maxlength="60" placeholder="Ej.: Crédito fiscal"></label>
+        <p class="hint">Fuente única del RNC que usa Impuestos al emitir/comprar (sustituye el ajuste interno del módulo).</p>
+        <button id="btnSaveFiscal" class="btn-ghost btn-sm" type="button">Guardar perfil fiscal</button>
       </div>
       <div class="card">
         <h3>Logo de la empresa</h3>
@@ -272,7 +277,7 @@ body{margin:0}
 <script src="/erp/app/homemenu.js?v=1"></script>
 <script src="/erp/app/kit.js?v=20"></script>
 <script src="/erp/app/kit-ds.js?v=2"></script>
-<script src="/erp/app/script.js?v=48"></script>
+<script src="/erp/app/script.js?v=49"></script>
 <script src="/erp/app/spa.js?v=16"></script>
 </body>
 </html>

@@ -119,11 +119,15 @@ def main():
           "ui-kit-browser:" in ci_yml and "playwright==1.49.1" in ci_yml
           and "playwright install --with-deps chromium" in ci_yml and "tests/ui_kit_browser.py" in ci_yml)
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
-                "modules/impuestos/app/index.html", "modules/_template/app/index.html"):
+                "modules/impuestos/app/index.html", "modules/_template/app/index.html",
+                "modules/contactos/app/index.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("kit-ds.js cargado tras kit.js en %s" % rel,
               "kit-ds.js?v=2" in html and html.index("kit.js?v=20") < html.index("kit-ds.js?v=2"))
         check("spa.js v16 en %s" % rel, "spa.js?v=16" in html)
+        check("tokens v2 y kit v14 en %s" % rel,
+              "design-tokens.css?v=2" in html and "kit.css?v=14" in html
+              and html.index("design-tokens.css?v=2") < html.index("kit.css?v=14"))
     for mod in ("gastos", "nomina", "impuestos", "_template"):
         css = open(os.path.join(ROOT, "modules", mod, "app", "style.css"), encoding="utf-8").read()
         check("sin .wrap base propio en %s (overrides de escritorio permitidos)" % mod,
@@ -136,7 +140,20 @@ def main():
         man = json.loads(open(mj, encoding="utf-8").read())
         icon = man.get("icon") or "icon-512.png"
         app_dir = man.get("app_dir") or "app"
-        check("icono de %s existe (%s)" % (d, icon), os.path.isfile(os.path.join(mods_root, d, app_dir, icon)))
+        ipath = os.path.join(mods_root, d, app_dir, icon)
+        check("icono de %s existe (%s)" % (d, icon), os.path.isfile(ipath))
+    # Icono propio: ningun modulo reutiliza el icono generico de la app.
+    _app_icon = open(os.path.join(ROOT, "app", "icon-512.png"), "rb").read()
+    for d in sorted(os.listdir(mods_root)):
+        if d.startswith("_"):
+            continue
+        _mj = os.path.join(mods_root, d, "module.json")
+        if not os.path.isfile(_mj):
+            continue
+        _man = json.loads(open(_mj, encoding="utf-8").read())
+        _ic = os.path.join(mods_root, d, _man.get("app_dir") or "app", _man.get("icon") or "icon-512.png")
+        if os.path.isfile(_ic):
+            check("icono propio de %s (no es el generico de la app)" % d, open(_ic, "rb").read() != _app_icon)
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
                 "modules/impuestos/app/index.html", "ui-kit/index.html", "ui-kit/frame.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()

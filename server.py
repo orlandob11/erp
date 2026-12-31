@@ -262,6 +262,28 @@ def _init_tenant(conn, cid):
             raise RuntimeError("tenant %s no listo: migracion core v3 fallo: %s" % (cid, e)) from e
         _record_schema_version(conn, "core", 3)
         conn.commit()
+    if _schema_version(conn, "core") < 4:
+        # v4: contactos compartidos + perfil fiscal unico (Etapa 3), con la
+        # misma disciplina transaccional del paso v3.
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v4(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v4 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v4 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 4)
+        conn.commit()
+    if _schema_version(conn, "core") < 5:
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v5(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v5 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v5 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 5)
+        conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
         conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
@@ -661,6 +683,218 @@ def _warehouse_public(r):
 def _location_public(r):
     return {"id": r["id"], "warehouse_id": r["warehouse_id"], "name": r["name"], "code": r["code"],
             "active": bool(r["active"]), "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _contact_seed_id(key):
+    return "ct_" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:20]
+
+
+def _migrate_core_v4(conn):
+    """Core v3 -> v4 (Etapa 3): contactos compartidos y perfil fiscal unico.
+
+    Crea contacts/contact_roles/contact_addresses/contact_persons/
+    contact_tax_profiles y company_fiscal_profile (una fila). Siembra de
+    forma idempotente desde los valores ya existentes (vendedores de Gastos
+    y RNC de emisores/compradores del 606) SIN reescribir historicos: las
+    tablas de modulos no se tocan. Sin commit() internos (transaccion del
+    nucleo en _init_tenant); reintentable (CREATE/INSERT OR IGNORE)."""
+    ts = now_iso()
+    conn.execute("""CREATE TABLE IF NOT EXISTS contacts (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', legal_name TEXT NOT NULL DEFAULT '',
+        doc_type TEXT NOT NULL DEFAULT '', doc_number TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_doc ON contacts(doc_number) WHERE doc_number<>''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS contact_roles (
+        contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('cliente','proveedor','empleado','otro')),
+        PRIMARY KEY(contact_id, role))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS contact_addresses (
+        id TEXT PRIMARY KEY, contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL DEFAULT 'fiscal', label TEXT NOT NULL DEFAULT '',
+        line1 TEXT NOT NULL DEFAULT '', line2 TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL DEFAULT '', postal TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT 'DO',
+        is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_contact_addresses ON contact_addresses(contact_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS contact_persons (
+        id TEXT PRIMARY KEY, contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '', job_title TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_contact_persons ON contact_persons(contact_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS contact_tax_profiles (
+        contact_id TEXT PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE,
+        taxpayer_type TEXT NOT NULL DEFAULT '', rnc_cedula TEXT NOT NULL DEFAULT '',
+        regime TEXT NOT NULL DEFAULT '', withholding_agent INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS company_fiscal_profile (
+        id TEXT PRIMARY KEY CHECK(id='default'), legal_name TEXT NOT NULL DEFAULT '',
+        trade_name TEXT NOT NULL DEFAULT '', rnc TEXT NOT NULL DEFAULT '', regime TEXT NOT NULL DEFAULT '',
+        taxpayer_type TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+
+    def _setting(key, default=""):
+        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def _has_table(name):
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+    legal = clean_str(_setting("company", ""), 160) if _has_table("settings") else ""
+    own_rnc = re.sub(r"\D", "", _setting("f606_tax_id", "")) if _has_table("settings") else ""
+    conn.execute("INSERT OR IGNORE INTO company_fiscal_profile (id,legal_name,trade_name,rnc,regime,taxpayer_type,email,phone,address,created_at,updated_at) "
+                 "VALUES ('default',?,'',?,'','','','','',?,?)", (legal, own_rnc, ts, ts))
+    # Siembra desde Gastos: cada vendor distinto ya usado -> contacto proveedor.
+    if _has_table("exp_expenses"):
+        for (vendor,) in conn.execute("SELECT DISTINCT vendor FROM exp_expenses WHERE vendor<>''").fetchall():
+            nm = clean_str(vendor, 160)
+            if not nm:
+                continue
+            cid = _contact_seed_id("name:" + nm.lower())
+            conn.execute("INSERT OR IGNORE INTO contacts (id,name,active,created_at,updated_at) VALUES (?,?,'1',?,?)".replace("'1'", "1"),
+                         (cid, nm, ts, ts))
+            conn.execute("INSERT OR IGNORE INTO contact_roles (contact_id, role) VALUES (?, 'proveedor')", (cid,))
+    # Siembra desde Impuestos 606: RNC de emisores (proveedores) y compradores
+    # (clientes), sin reescribir facturas: solo nacen contactos/perfiles. El
+    # RNC de la propia empresa nunca se siembra como contacto externo.
+    if _has_table("f606_invoices"):
+        def _seed_rnc(raw, role):
+            d = re.sub(r"\D", "", raw or "")
+            if not d or d == own_rnc:
+                return
+            cid = _contact_seed_id("rnc:" + d)
+            dtype = "rnc" if len(d) == 9 else ("cedula" if len(d) == 11 else "otro")
+            conn.execute("INSERT OR IGNORE INTO contacts (id,name,doc_type,doc_number,active,created_at,updated_at) "
+                         "VALUES (?,?,?,?,'1',?,?)".replace("'1'", "1"), (cid, d, dtype, d, ts, ts))
+            conn.execute("INSERT OR IGNORE INTO contact_roles (contact_id, role) VALUES (?,?)", (cid, role))
+            conn.execute("INSERT OR IGNORE INTO contact_tax_profiles (contact_id,rnc_cedula,created_at,updated_at) "
+                         "VALUES (?,?,?,?)", (cid, d, ts, ts))
+
+        for (v,) in conn.execute("SELECT DISTINCT rnc_emisor FROM f606_invoices WHERE rnc_emisor<>''").fetchall():
+            _seed_rnc(v, "proveedor")
+        for (v,) in conn.execute("SELECT DISTINCT rnc_comprador FROM f606_invoices WHERE rnc_comprador<>''").fetchall():
+            _seed_rnc(v, "cliente")
+
+
+def _contact_public(r):
+    return {"id": r["id"], "name": r["name"], "legal_name": r["legal_name"],
+            "type": (r["type"] if "type" in r.keys() else ("person" if r["doc_type"] == "cedula" else "company")),
+            "doc_type": r["doc_type"],
+            "doc_number": r["doc_number"], "email": r["email"], "phone": r["phone"], "notes": r["notes"],
+            "active": bool(r["active"]), "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _contact_detail(conn, cid):
+    row = conn.execute("SELECT * FROM contacts WHERE id=?", (cid,)).fetchone()
+    if row is None:
+        return None
+    out = _contact_public(row)
+    out["roles"] = [r[0] for r in conn.execute("SELECT role FROM contact_roles WHERE contact_id=? ORDER BY role", (cid,)).fetchall()]
+    out["addresses"] = [{"id": a["id"], "kind": a["kind"], "label": a["label"], "line1": a["line1"],
+                         "line2": a["line2"], "city": a["city"], "state": a["state"], "postal": a["postal"],
+                         "country": a["country"], "is_default": bool(a["is_default"])}
+                        for a in conn.execute("SELECT * FROM contact_addresses WHERE contact_id=? ORDER BY kind, label", (cid,)).fetchall()]
+    out["persons"] = [{"id": p["id"], "name": p["name"], "job_title": p["job_title"], "phone": p["phone"],
+                       "email": p["email"], "notes": p["notes"], "active": bool(p["active"]),
+                       "is_primary": bool(p["is_primary"]) if "is_primary" in p.keys() else False}
+                      for p in conn.execute("SELECT * FROM contact_persons WHERE contact_id=? ORDER BY name", (cid,)).fetchall()]
+    tp = conn.execute("SELECT * FROM contact_tax_profiles WHERE contact_id=?", (cid,)).fetchone()
+    out["tax_profile"] = None if tp is None else {
+        "taxpayer_type": tp["taxpayer_type"], "rnc_cedula": tp["rnc_cedula"], "regime": tp["regime"],
+        "withholding_agent": bool(tp["withholding_agent"])}
+    return out
+
+
+def _rnc_expected_digit(body8):
+    weights = (7, 9, 8, 6, 5, 4, 3, 2)
+    r = sum(int(d) * w for w, d in zip(weights, body8)) % 11
+    return 2 if r == 0 else (1 if r == 1 else 11 - r)
+
+
+def _cedula_expected_digit(body10):
+    total = 0
+    for i, ch in enumerate(body10):
+        d = int(ch) * (2 if i % 2 else 1)
+        total += d - 9 if d > 9 else d
+    return (10 - (total % 10)) % 10
+
+
+def _valid_doc_number(doc_type, doc_number):
+    """Documento dominicano con digito verificador real (no solo longitud):
+    RNC 9 digitos (modulo 11, pesos 7..2) y cedula 11 (Luhn). Se aceptan
+    separadores -/espacios de formato; cualquier otro caracter no numerico
+    en rnc/cedula invalida (sin conversion arbitraria de caracteres).
+    Pasaporte: alfanumerico 5..20 sin chequeo dominicano. Otro/sin tipo:
+    texto acotado tal cual. Devuelve el documento normalizado o None."""
+    raw = str(doc_number or "")
+    if doc_type == "rnc":
+        d = re.sub(r"[\s\-]", "", raw)
+        if len(d) != 9 or not d.isdigit():
+            return None
+        return d if _rnc_expected_digit(d[:8]) == int(d[8]) else None
+    if doc_type == "cedula":
+        d = re.sub(r"[\s\-]", "", raw)
+        if len(d) != 11 or not d.isdigit():
+            return None
+        return d if _cedula_expected_digit(d[:10]) == int(d[10]) else None
+    if doc_type == "pasaporte":
+        v = re.sub(r"[\s\-]", "", raw).upper()
+        return v if 5 <= len(v) <= 20 and v.isalnum() else None
+    v = raw.strip()
+    return v[:40] if len(v) <= 40 else None
+
+
+def _valid_fiscal_doc(value):
+    """RNC (9, checksum mod-11) o cedula (11, Luhn) segun longitud; '' -> ''.
+    None si no cumple chequeo. Para campos fiscales sin tipo explicito."""
+    d = re.sub(r"[\s\-]", "", str(value or ""))
+    if d == "":
+        return ""
+    if len(d) == 9 and d.isdigit() and _rnc_expected_digit(d[:8]) == int(d[8]):
+        return d
+    if len(d) == 11 and d.isdigit() and _cedula_expected_digit(d[:10]) == int(d[10]):
+        return d
+    return None
+
+
+def _fiscal_profile_row(conn):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_fiscal_profile'").fetchone() is None:
+        return None
+    return conn.execute("SELECT * FROM company_fiscal_profile WHERE id='default'").fetchone()
+
+
+def _fiscal_public(r):
+    if r is None:
+        return {"legal_name": "", "trade_name": "", "rnc": "", "regime": "", "taxpayer_type": "",
+                "email": "", "phone": "", "address": ""}
+    return {"legal_name": r["legal_name"], "trade_name": r["trade_name"], "rnc": r["rnc"],
+            "regime": r["regime"], "taxpayer_type": r["taxpayer_type"], "email": r["email"],
+            "phone": r["phone"], "address": r["address"]}
+
+
+CONTACT_ROLES = ("cliente", "proveedor", "empleado", "otro")
+
+
+def _migrate_core_v5(conn):
+    """Core v4 -> v5 (cierre Etapa 3): contacts.type, persona principal
+    unica por contacto e indice de direccion predeterminada por tipo.
+    Aditiva e idempotente; no revalida documentos historicos (las claves
+    viejas se conservan tal cual, la validacion con checksum aplica en la
+    API de escritura). Sin commit() internos."""
+    def _cols(table):
+        return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table).fetchall()}
+    if _cols("contacts") and "type" not in _cols("contacts"):
+        conn.execute("ALTER TABLE contacts ADD COLUMN type TEXT NOT NULL DEFAULT 'company'")
+    if _cols("contacts"):
+        conn.execute("UPDATE contacts SET type='person' WHERE doc_type='cedula' AND (type='' OR type IS NULL) OR (doc_type='cedula' AND type='company' AND doc_number<>'')")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_contacts_type ON contacts(type)")
+    if _cols("contact_persons") and "is_primary" not in _cols("contact_persons"):
+        conn.execute("ALTER TABLE contact_persons ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0")
+    if _cols("contact_persons"):
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_persons_one_primary ON contact_persons(contact_id) WHERE is_primary=1 AND active=1")
+    if _cols("contact_addresses"):
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_addresses_one_default_kind ON contact_addresses(contact_id, kind) WHERE is_default=1")
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -2466,6 +2700,557 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
 
+    # ---------- Etapa 3: contactos y perfil fiscal unico ----------
+    def _contacts_route(self, method, path, q):
+        """Rutas del nucleo /api/contacts/* y /api/company/fiscal-profile."""
+        if path == "/api/company/fiscal-profile":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    self.json({"fiscal_profile": _fiscal_public(_fiscal_profile_row(conn))})
+                finally:
+                    conn.close()
+                return True
+            if method == "PUT":
+                user = self._org_admin("company_fiscal_update")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    cur = _fiscal_profile_row(conn)
+                    if cur is None:
+                        cur = {"legal_name": "", "trade_name": "", "rnc": "", "regime": "",
+                               "taxpayer_type": "", "email": "", "phone": "", "address": ""}
+                    rnc = _valid_fiscal_doc(data.get("rnc", cur["rnc"]))
+                    if rnc is None:
+                        self.json({"error": "RNC/cedula invalido (9 digitos RNC o 11 cedula, con digito verificador)"}, 400)
+                        return True
+                    vals = {
+                        "legal_name": clean_str(data.get("legal_name", cur["legal_name"]), 160),
+                        "trade_name": clean_str(data.get("trade_name", cur["trade_name"]), 160),
+                        "rnc": rnc,
+                        "regime": clean_str(data.get("regime", cur["regime"]), 60),
+                        "taxpayer_type": clean_str(data.get("taxpayer_type", cur["taxpayer_type"]), 60),
+                        "email": clean_str(data.get("email", cur["email"]), 120),
+                        "phone": clean_str(data.get("phone", cur["phone"]), 40),
+                        "address": clean_str(data.get("address", cur["address"]), 300),
+                    }
+                    ts = now_iso()
+                    conn.execute("INSERT INTO company_fiscal_profile (id,legal_name,trade_name,rnc,regime,taxpayer_type,email,phone,address,created_at,updated_at) "
+                                 "VALUES ('default',?,?,?,?,?,?,?,?,?,?) "
+                                 "ON CONFLICT(id) DO UPDATE SET legal_name=excluded.legal_name, trade_name=excluded.trade_name, "
+                                 "rnc=excluded.rnc, regime=excluded.regime, taxpayer_type=excluded.taxpayer_type, "
+                                 "email=excluded.email, phone=excluded.phone, address=excluded.address, updated_at=excluded.updated_at",
+                                 (vals["legal_name"], vals["trade_name"], vals["rnc"], vals["regime"],
+                                  vals["taxpayer_type"], vals["email"], vals["phone"], vals["address"], ts, ts))
+                    conn.commit()
+                    self.audit("company_fiscal_update", "default", {"rnc": vals["rnc"], "keys": sorted(data.keys())})
+                    self.json({"fiscal_profile": _fiscal_public(_fiscal_profile_row(conn))})
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        if path == "/api/contacts":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        limit = int(clean_str((q.get("limit") or ["100"])[0], 10))
+                        offset = int(clean_str((q.get("offset") or ["0"])[0], 10))
+                    except (TypeError, ValueError):
+                        self.json({"error": "limit/offset invalidos"}, 400)
+                        return True
+                    if not (1 <= limit <= 500) or offset < 0:
+                        self.json({"error": "limit debe estar entre 1 y 500 y offset >= 0"}, 400)
+                        return True
+                    term = clean_str((q.get("q") or [""])[0], 80)
+                    role = clean_str((q.get("role") or [""])[0], 20)
+                    sql = "SELECT DISTINCT c.* FROM contacts c"
+                    where = []
+                    params = []
+                    if role in CONTACT_ROLES:
+                        sql += " JOIN contact_roles cr ON cr.contact_id=c.id AND cr.role=?"
+                        params.append(role)
+                    if term:
+                        digits_term = re.sub(r"\D", "", term)
+                        where.append("(c.name LIKE ? COLLATE NOCASE OR c.legal_name LIKE ? COLLATE NOCASE OR c.doc_number LIKE ?)")
+                        params += ["%" + term + "%", "%" + term + "%", "%" + (digits_term or term) + "%"]
+                    if where:
+                        sql += " WHERE " + " AND ".join(where)
+                    count_sql = "SELECT COUNT(DISTINCT c.id) FROM contacts c"
+                    if role in CONTACT_ROLES:
+                        count_sql += " JOIN contact_roles cr ON cr.contact_id=c.id AND cr.role=?"
+                    if where:
+                        count_sql += " WHERE " + " AND ".join(where)
+                    total = conn.execute(count_sql, params).fetchone()[0]
+                    sql += " ORDER BY c.active DESC, c.name COLLATE NOCASE LIMIT ? OFFSET ?"
+                    rows = conn.execute(sql, params + [limit, offset]).fetchall()
+                    out = []
+                    for r in rows:
+                        d = _contact_public(r)
+                        d["roles"] = [x[0] for x in conn.execute("SELECT role FROM contact_roles WHERE contact_id=? ORDER BY role", (r["id"],)).fetchall()]
+                        out.append(d)
+                    self.json({"contacts": out, "pagination": {"total": total, "limit": limit,
+                                                               "offset": offset, "has_more": offset + len(out) < total}})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 160)
+                if not name:
+                    self.json({"error": "nombre requerido"}, 400)
+                    return True
+                doc_type = clean_str(data.get("doc_type"), 20).lower()
+                if "type" in data and clean_str(data.get("type"), 20).lower() not in ("person", "company"):
+                    self.json({"error": "type invalido (person/company)"}, 400)
+                    return True
+                doc_number = _valid_doc_number(doc_type, data.get("doc_number") or "")
+                if doc_number is None:
+                    self.json({"error": "documento invalido: RNC/cedula debe tener 9 u 11 digitos"}, 400)
+                    return True
+                roles = data.get("roles") or ([data.get("role")] if data.get("role") else [])
+                if not isinstance(roles, list) or any(r not in CONTACT_ROLES for r in roles):
+                    self.json({"error": "roles invalidos (cliente/proveedor/empleado/otro)"}, 400)
+                    return True
+                tp = data.get("tax_profile") if isinstance(data.get("tax_profile"), dict) else None
+                tp_rnc = ""
+                tp_wa = 0
+                if tp is not None:
+                    tp_rnc = _valid_fiscal_doc(tp.get("rnc_cedula") or "")
+                    if tp_rnc is None:
+                        self.json({"error": "RNC/cedula del perfil fiscal invalido (digito verificador)"}, 400)
+                        return True
+                    if "withholding_agent" in tp and type(tp["withholding_agent"]) is not bool:
+                        self.json({"error": "withholding_agent debe ser booleano (true/false)"}, 400)
+                        return True
+                    tp_wa = 1 if tp.get("withholding_agent") else 0
+                    if tp_rnc and not doc_number:
+                        doc_number = tp_rnc
+                        if not doc_type:
+                            doc_type = "rnc" if len(tp_rnc) == 9 else "cedula"
+                conn = self.db()
+                try:
+                    ts = now_iso()
+                    cid = new_id("ct_")
+                    ctype = clean_str(data.get("type"), 20).lower() or ("person" if doc_type == "cedula" else "company")
+                    try:
+                        conn.execute("INSERT INTO contacts (id,name,legal_name,type,doc_type,doc_number,email,phone,notes,active,created_at,updated_at) "
+                                     "VALUES (?,?,?,?,?,?,?,?,?,1,?,?)",
+                                     (cid, name, clean_str(data.get("legal_name"), 160), ctype, doc_type, doc_number,
+                                      clean_str(data.get("email"), 120), clean_str(data.get("phone"), 40),
+                                      clean_str(data.get("notes"), 500), ts, ts))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe un contacto con ese documento"}, 409)
+                        return True
+                    for role in roles:
+                        conn.execute("INSERT OR IGNORE INTO contact_roles (contact_id, role) VALUES (?,?)", (cid, role))
+                    if tp is not None:
+                        conn.execute("INSERT INTO contact_tax_profiles (contact_id,taxpayer_type,rnc_cedula,regime,withholding_agent,created_at,updated_at) "
+                                     "VALUES (?,?,?,?,?,?,?)",
+                                     (cid, clean_str(tp.get("taxpayer_type"), 60), tp_rnc or doc_number,
+                                      clean_str(tp.get("regime"), 60), tp_wa, ts, ts))
+                    conn.commit()
+                    self.audit("contact_create", cid, {"roles": roles, "doc_type": doc_type})
+                    self.json({"contact": _contact_detail(conn, cid)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)$", path)
+        if m:
+            cid = m.group(1)
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    d = _contact_detail(conn, cid)
+                    if d is None:
+                        self.json({"error": "contacto no encontrado"}, 404)
+                        return True
+                    self.json({"contact": d})
+                finally:
+                    conn.close()
+                return True
+            if method == "PATCH":
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    row = conn.execute("SELECT * FROM contacts WHERE id=?", (cid,)).fetchone()
+                    if row is None:
+                        self.json({"error": "contacto no encontrado"}, 404)
+                        return True
+                    if "active" in data:
+                        _oka, _act = None, None
+                        if type(data["active"]) is not bool:
+                            self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                            return True
+                        _act = int(data["active"])
+                        if _act != row["active"]:
+                            if not self._org_admin("contact_active:" + cid):
+                                return True
+                    if "type" in data and clean_str(data.get("type"), 20).lower() not in ("person", "company"):
+                        self.json({"error": "type invalido (person/company)"}, 400)
+                        return True
+                    doc_type = clean_str(data.get("doc_type", row["doc_type"]), 20).lower()
+                    doc_number = _valid_doc_number(doc_type, data.get("doc_number", row["doc_number"]))
+                    if doc_number is None:
+                        self.json({"error": "documento invalido: RNC/cedula debe tener 9 u 11 digitos"}, 400)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 160) or row["name"]
+                    if not clean_str(data.get("name", row["name"]), 160):
+                        self.json({"error": "nombre no puede estar vacio"}, 400)
+                        return True
+                    active = int(data["active"]) if ("active" in data and type(data["active"]) is bool) else row["active"]
+                    try:
+                        conn.execute("UPDATE contacts SET name=?, legal_name=?, type=?, doc_type=?, doc_number=?, email=?, phone=?, notes=?, active=?, updated_at=? WHERE id=?",
+                                     (name, clean_str(data.get("legal_name", row["legal_name"]), 160),
+                                      clean_str(data.get("type", row["type"] if "type" in row.keys() else ("person" if row["doc_type"] == "cedula" else "company")), 20).lower(),
+                                      doc_type, doc_number,
+                                      clean_str(data.get("email", row["email"]), 120), clean_str(data.get("phone", row["phone"]), 40),
+                                      clean_str(data.get("notes", row["notes"]), 500), active, now_iso(), cid))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe un contacto con ese documento"}, 409)
+                        return True
+                    conn.commit()
+                    if active != row["active"]:
+                        self.audit("contact_activate" if active else "contact_deactivate", cid)
+                    else:
+                        self.audit("contact_update", cid)
+                    self.json({"contact": _contact_detail(conn, cid)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                # Borrado logico: desactivar (nunca se pierden vinculos ni historico).
+                user = self._org_admin("contact_delete:" + cid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    row = conn.execute("SELECT * FROM contacts WHERE id=?", (cid,)).fetchone()
+                    if row is None:
+                        self.json({"error": "contacto no encontrado"}, 404)
+                        return True
+                    conn.execute("UPDATE contacts SET active=0, updated_at=? WHERE id=?", (now_iso(), cid))
+                    conn.commit()
+                    self.audit("contact_deactivate", cid)
+                    self.json({"ok": True, "deactivated": True, "contact": _contact_detail(conn, cid)})
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/roles$", path)
+        if m and method == "POST":
+            cid = m.group(1)
+            user = self.require_auth()
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            role = clean_str(data.get("role"), 20)
+            if role not in CONTACT_ROLES:
+                self.json({"error": "rol invalido (cliente/proveedor/empleado/otro)"}, 400)
+                return True
+            conn = self.db()
+            try:
+                if conn.execute("SELECT 1 FROM contacts WHERE id=?", (cid,)).fetchone() is None:
+                    self.json({"error": "contacto no encontrado"}, 404)
+                    return True
+                conn.execute("INSERT OR IGNORE INTO contact_roles (contact_id, role) VALUES (?,?)", (cid, role))
+                conn.commit()
+                self.audit("contact_role_grant", cid, {"role": role})
+                self.json({"contact": _contact_detail(conn, cid)})
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/roles/([a-z]+)$", path)
+        if m and method == "DELETE":
+            cid, role = m.group(1), m.group(2)
+            user = self.require_auth()
+            if not user:
+                return True
+            conn = self.db()
+            try:
+                if conn.execute("SELECT 1 FROM contacts WHERE id=?", (cid,)).fetchone() is None:
+                    self.json({"error": "contacto no encontrado"}, 404)
+                    return True
+                conn.execute("DELETE FROM contact_roles WHERE contact_id=? AND role=?", (cid, role))
+                conn.commit()
+                self.audit("contact_role_revoke", cid, {"role": role})
+                self.json({"contact": _contact_detail(conn, cid)})
+            finally:
+                conn.close()
+            return True
+
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/tax-profile$", path)
+        if m and method == "PUT":
+            cid = m.group(1)
+            user = self.require_auth()
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            rnc = _valid_fiscal_doc(data.get("rnc_cedula") or "")
+            if rnc is None:
+                self.json({"error": "RNC/cedula invalido (digito verificador)"}, 400)
+                return True
+            if "withholding_agent" in data and type(data["withholding_agent"]) is not bool:
+                self.json({"error": "withholding_agent debe ser booleano (true/false)"}, 400)
+                return True
+            conn = self.db()
+            try:
+                crow = conn.execute("SELECT * FROM contacts WHERE id=?", (cid,)).fetchone()
+                if crow is None:
+                    self.json({"error": "contacto no encontrado"}, 404)
+                    return True
+                ts = now_iso()
+                cur = conn.execute("SELECT * FROM contact_tax_profiles WHERE contact_id=?", (cid,)).fetchone()
+                wa = int(bool(data["withholding_agent"])) if "withholding_agent" in data else (cur["withholding_agent"] if cur else 0)
+                try:
+                    conn.execute("INSERT INTO contact_tax_profiles (contact_id,taxpayer_type,rnc_cedula,regime,withholding_agent,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?) ON CONFLICT(contact_id) DO UPDATE SET taxpayer_type=excluded.taxpayer_type, "
+                                 "rnc_cedula=excluded.rnc_cedula, regime=excluded.regime, withholding_agent=excluded.withholding_agent, updated_at=excluded.updated_at",
+                                 (cid, clean_str(data.get("taxpayer_type", cur["taxpayer_type"] if cur else ""), 60),
+                                  rnc if "rnc_cedula" in data else (cur["rnc_cedula"] if cur else ""),
+                                  clean_str(data.get("regime", cur["regime"] if cur else ""), 60), wa, ts, ts))
+                    if rnc and not crow["doc_number"]:
+                        conn.execute("UPDATE contacts SET doc_type=?, doc_number=?, updated_at=? WHERE id=?",
+                                     ("rnc" if len(rnc) == 9 else "cedula", rnc, ts, cid))
+                except sqlite3.IntegrityError:
+                    conn.rollback()
+                    self.json({"error": "ya existe un contacto con ese documento"}, 409)
+                    return True
+                conn.commit()
+                self.audit("contact_tax_profile_update", cid, {"regime": clean_str(data.get("regime", ""), 60)})
+                self.json({"contact": _contact_detail(conn, cid)})
+            finally:
+                conn.close()
+            return True
+
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/addresses$", path)
+        if m and method == "POST":
+            cid = m.group(1)
+            user = self.require_auth()
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            if "is_default" in data and type(data["is_default"]) is not bool:
+                self.json({"error": "is_default debe ser booleano (true/false)"}, 400)
+                return True
+            conn = self.db()
+            try:
+                if conn.execute("SELECT 1 FROM contacts WHERE id=?", (cid,)).fetchone() is None:
+                    self.json({"error": "contacto no encontrado"}, 404)
+                    return True
+                ts = now_iso()
+                aid = new_id("ca_")
+                if data.get("is_default"):
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except Exception:
+                        pass
+                    conn.execute("UPDATE contact_addresses SET is_default=0 WHERE contact_id=? AND kind=?",
+                                 (cid, clean_str(data.get("kind") or "fiscal", 30)))
+                conn.execute("INSERT INTO contact_addresses (id,contact_id,kind,label,line1,line2,city,state,postal,country,is_default,created_at,updated_at) "
+                             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (aid, cid, clean_str(data.get("kind") or "fiscal", 30), clean_str(data.get("label"), 60),
+                              clean_str(data.get("line1"), 200), clean_str(data.get("line2"), 200),
+                              clean_str(data.get("city"), 80), clean_str(data.get("state"), 80),
+                              clean_str(data.get("postal"), 20), clean_str(data.get("country") or "DO", 10),
+                              1 if data.get("is_default") else 0, ts, ts))
+                conn.commit()
+                self.audit("contact_address_create", cid, {"address_id": aid})
+                self.json({"contact": _contact_detail(conn, cid)}, 201)
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/addresses/([A-Za-z0-9_]+)$", path)
+        if m and method in ("PATCH", "DELETE"):
+            cid, aid = m.group(1), m.group(2)
+            user = self.require_auth()
+            if not user:
+                return True
+            conn = self.db()
+            try:
+                row = conn.execute("SELECT * FROM contact_addresses WHERE id=? AND contact_id=?", (aid, cid)).fetchone()
+                if row is None:
+                    self.json({"error": "direccion no encontrada"}, 404)
+                    return True
+                if method == "DELETE":
+                    conn.execute("DELETE FROM contact_addresses WHERE id=?", (aid,))
+                    conn.commit()
+                    self.audit("contact_address_delete", cid, {"address_id": aid})
+                    self.json({"contact": _contact_detail(conn, cid)})
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                if "is_default" in data and type(data["is_default"]) is not bool:
+                    self.json({"error": "is_default debe ser booleano (true/false)"}, 400)
+                    return True
+                if data.get("is_default"):
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except Exception:
+                        pass
+                    conn.execute("UPDATE contact_addresses SET is_default=0 WHERE contact_id=? AND kind=? AND id<>?",
+                                 (cid, clean_str(data.get("kind", row["kind"]), 30), aid))
+                conn.execute("UPDATE contact_addresses SET kind=?, label=?, line1=?, line2=?, city=?, state=?, postal=?, country=?, is_default=?, updated_at=? WHERE id=?",
+                             (clean_str(data.get("kind", row["kind"]), 30), clean_str(data.get("label", row["label"]), 60),
+                              clean_str(data.get("line1", row["line1"]), 200), clean_str(data.get("line2", row["line2"]), 200),
+                              clean_str(data.get("city", row["city"]), 80), clean_str(data.get("state", row["state"]), 80),
+                              clean_str(data.get("postal", row["postal"]), 20), clean_str(data.get("country", row["country"]), 10),
+                              int(bool(data["is_default"])) if "is_default" in data else row["is_default"], now_iso(), aid))
+                conn.commit()
+                self.audit("contact_address_update", cid, {"address_id": aid})
+                self.json({"contact": _contact_detail(conn, cid)})
+            finally:
+                conn.close()
+            return True
+
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/persons$", path)
+        if m and method == "POST":
+            cid = m.group(1)
+            user = self.require_auth()
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            name = clean_str(data.get("name"), 120)
+            if not name:
+                self.json({"error": "nombre de la persona requerido"}, 400)
+                return True
+            if "is_primary" in data and type(data["is_primary"]) is not bool:
+                self.json({"error": "is_primary debe ser booleano (true/false)"}, 400)
+                return True
+            conn = self.db()
+            try:
+                if conn.execute("SELECT 1 FROM contacts WHERE id=?", (cid,)).fetchone() is None:
+                    self.json({"error": "contacto no encontrado"}, 404)
+                    return True
+                ts = now_iso()
+                pid = new_id("cp_")
+                _primary = bool(data.get("is_primary"))
+                if _primary:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except Exception:
+                        pass
+                    conn.execute("UPDATE contact_persons SET is_primary=0 WHERE contact_id=? AND is_primary=1", (cid,))
+                try:
+                    conn.execute("INSERT INTO contact_persons (id,contact_id,name,job_title,phone,email,notes,active,is_primary,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?,?,1,?,?,?)",
+                                 (pid, cid, name, clean_str(data.get("job_title"), 80), clean_str(data.get("phone"), 40),
+                                  clean_str(data.get("email"), 120), clean_str(data.get("notes"), 300),
+                                  1 if _primary else 0, ts, ts))
+                except sqlite3.IntegrityError:
+                    conn.rollback()
+                    self.json({"error": "ya hay una persona principal activa en este contacto"}, 409)
+                    return True
+                conn.commit()
+                self.audit("contact_person_create", cid, {"person_id": pid})
+                self.json({"contact": _contact_detail(conn, cid)}, 201)
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/contacts/([A-Za-z0-9_]+)/persons/([A-Za-z0-9_]+)$", path)
+        if m and method in ("PATCH", "DELETE"):
+            cid, pid = m.group(1), m.group(2)
+            user = self.require_auth()
+            if not user:
+                return True
+            conn = self.db()
+            try:
+                row = conn.execute("SELECT * FROM contact_persons WHERE id=? AND contact_id=?", (pid, cid)).fetchone()
+                if row is None:
+                    self.json({"error": "persona no encontrada"}, 404)
+                    return True
+                if method == "DELETE":
+                    conn.execute("DELETE FROM contact_persons WHERE id=?", (pid,))
+                    conn.commit()
+                    self.audit("contact_person_delete", cid, {"person_id": pid})
+                    self.json({"contact": _contact_detail(conn, cid)})
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                if "active" in data and type(data["active"]) is not bool:
+                    self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                    return True
+                if "is_primary" in data and type(data["is_primary"]) is not bool:
+                    self.json({"error": "is_primary debe ser booleano (true/false)"}, 400)
+                    return True
+                _new_active = int(bool(data["active"])) if "active" in data else row["active"]
+                _new_primary = int(bool(data["is_primary"])) if "is_primary" in data else row["is_primary"]
+                if not _new_active:
+                    _new_primary = 0
+                if _new_primary and not row["is_primary"]:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except Exception:
+                        pass
+                    conn.execute("UPDATE contact_persons SET is_primary=0 WHERE contact_id=? AND is_primary=1 AND id<>?", (cid, pid))
+                try:
+                    conn.execute("UPDATE contact_persons SET name=?, job_title=?, phone=?, email=?, notes=?, active=?, is_primary=?, updated_at=? WHERE id=?",
+                                 (clean_str(data.get("name", row["name"]), 120) or row["name"],
+                                  clean_str(data.get("job_title", row["job_title"]), 80),
+                                  clean_str(data.get("phone", row["phone"]), 40),
+                                  clean_str(data.get("email", row["email"]), 120),
+                                  clean_str(data.get("notes", row["notes"]), 300),
+                                  _new_active, _new_primary, now_iso(), pid))
+                except sqlite3.IntegrityError:
+                    conn.rollback()
+                    self.json({"error": "ya hay una persona principal activa en este contacto"}, 409)
+                    return True
+                conn.commit()
+                self.audit("contact_person_update", cid, {"person_id": pid})
+                self.json({"contact": _contact_detail(conn, cid)})
+            finally:
+                conn.close()
+            return True
+        return False
+
     def require_super(self):
         user = self.require_auth()
         if not user:
@@ -2766,6 +3551,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         self._guarded(self._do_PATCH, mutating=True)
 
+    def do_PUT(self):
+        self._guarded(self._do_PUT, mutating=True)
+
+    def _do_PUT(self):
+        parsed = urlparse(self.path)
+        path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        if self._contacts_route("PUT", path, q):
+            return
+        self.json({"error": "no encontrado"}, 404)
+
     def do_DELETE(self):
         self._guarded(self._do_DELETE, mutating=True)
 
@@ -2795,7 +3590,7 @@ class Handler(BaseHTTPRequestHandler):
             if _fname and os.path.splitext(_fname)[1] in STATIC_EXTS:
                 return self._serve_static_file(os.path.join(LANDING_DIR, _fname))
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
-        if self._org_route("GET", path, q):
+        if self._org_route("GET", path, q) or self._contacts_route("GET", path, q):
             return
         if path == "/ui-kit" or path.startswith("/ui-kit/"):
             # Laboratorio y sus assets: la MISMA guardia para HTML, JS y CSS.
@@ -3166,7 +3961,7 @@ class Handler(BaseHTTPRequestHandler):
     def _do_POST(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
-        if self._org_route("POST", path, q):
+        if self._org_route("POST", path, q) or self._contacts_route("POST", path, q):
             return
 
         if path == "/api/track":
@@ -3753,7 +4548,7 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
-        if self._org_route("PATCH", path, q):
+        if self._org_route("PATCH", path, q) or self._contacts_route("PATCH", path, q):
             return
         m = re.match(r"^/api/super/plans/([A-Za-z0-9_]+)$", path)
         if m:
@@ -3894,7 +4689,7 @@ class Handler(BaseHTTPRequestHandler):
     def _do_DELETE(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
-        if self._org_route("DELETE", path, q):
+        if self._org_route("DELETE", path, q) or self._contacts_route("DELETE", path, q):
             return
         if path == "/api/ai/history":
             user = self.require_auth()

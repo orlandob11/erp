@@ -340,8 +340,25 @@ def valid_period(p):
 # Configuracion del modulo (settings del tenant)
 # ---------------------------------------------------------------------------
 
+def _fiscal_profile_rnc(conn):
+    """RNC del perfil fiscal unico (Etapa 3). Devuelve None SOLO si la
+    instalacion aun no tiene perfil (sin tabla o sin fila: fallback legado
+    a f606_tax_id). Si el perfil existe, manda su valor tal cual — incluso
+    vacio: nunca se recupera en silencio el f606_tax_id antiguo."""
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_fiscal_profile'").fetchone() is None:
+            return None
+        row = conn.execute("SELECT rnc FROM company_fiscal_profile WHERE id='default'").fetchone()
+        return digits(row[0]) if row else None
+    except Exception:
+        return None
+
+
 def get_cfg(h, conn):
-    tax_id = digits(h.setting(conn, "f606_tax_id", ""))
+    # Dual-read Etapa 3: manda el CompanyFiscalProfile; fallback legado
+    # f606_tax_id durante la transicion (una version).
+    _prof_rnc = _fiscal_profile_rnc(conn)
+    tax_id = _prof_rnc if _prof_rnc is not None else digits(h.setting(conn, "f606_tax_id", ""))
     allow_past = h.setting(conn, "f606_allow_past", "1") not in ("0", "", "false", "False")
     prefixes_raw = clean_str(h.setting(conn, "f606_prefixes", ""), 200)
     prefixes = [p.strip().upper() for p in prefixes_raw.split(",") if p.strip()]
@@ -877,7 +894,17 @@ def post_settings(h, m, q):
         return h.json({"error": "datos invalidos"}, 400)
     conn = h.db()
     if "tax_id" in data or "taxId" in data:
-        h.set_setting(conn, "f606_tax_id", digits(_pick(data, "tax_id", "taxId")))
+        _new_rnc = digits(_pick(data, "tax_id", "taxId"))
+        h.set_setting(conn, "f606_tax_id", _new_rnc)
+        # Convergencia: el mismo valor queda en el perfil fiscal unico.
+        try:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_fiscal_profile'").fetchone() is not None:
+                _fts = now_iso()
+                conn.execute("INSERT INTO company_fiscal_profile (id,legal_name,trade_name,rnc,regime,taxpayer_type,email,phone,address,created_at,updated_at) "
+                             "VALUES ('default',?,'',?,'','','','','',?,?) ON CONFLICT(id) DO UPDATE SET rnc=excluded.rnc, updated_at=excluded.updated_at",
+                             (clean_str(h.setting(conn, "company", ""), 160), _new_rnc, _fts, _fts))
+        except Exception:
+            pass
     alt = _pick(data, "allow_past_dates", "allowPastDates", default=None)
     if alt is not None:
         h.set_setting(conn, "f606_allow_past", "0" if alt in (False, 0, "0", "false") else "1")

@@ -171,7 +171,7 @@ function showView(v) {
   $("#modTitle").classList.toggle("hidden", isHome);
   $("#modTitle").textContent = "Cuenta";
   $("#topTitle").textContent = "ERP";
-  if (currentView === "cuenta") { loadModulesAdmin().catch(() => {}); loadOrg().catch(() => {}); }
+  if (currentView === "cuenta") { loadModulesAdmin().catch(() => {}); loadOrg().catch(() => {}); loadFiscal().catch(() => {}); }
   window.scrollTo({top: 0});
 }
 $("#btnHome").addEventListener("click", () => { showView("inicio"); loadDashboard().catch(() => {}); });
@@ -182,7 +182,7 @@ $("#tenantSwitch").addEventListener("change", async (e) => {
 });
 $("#btnRefresh").addEventListener("click", () => {
   if (currentView === "inicio") loadDashboard().catch((e) => toast(e.message, true));
-  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); loadOrg().catch(() => {}); }
+  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); loadOrg().catch(() => {}); loadFiscal().catch(() => {}); }
 });
 
 /* ================= HOME (apps descubiertas) ================= */
@@ -598,6 +598,23 @@ $("#orgLocationForm").addEventListener("submit", async (e) => {
 });
 $("#olWarehouse").addEventListener("change", () => { orgReloadLocations().catch((e) => orgShowErr(e)); });
 
+
+/* ================= CONTACTOS Y PERFIL FISCAL (Etapa 3) ================= */
+let fiscalProfile = null;
+async function loadFiscal() {
+  const r = await api("/erp/api/company/fiscal-profile");
+  fiscalProfile = r.fiscal_profile || {};
+  $("#fiscalRnc").value = fiscalProfile.rnc || "";
+  $("#fiscalRegime").value = fiscalProfile.regime || "";
+  $("#btnSaveFiscal").classList.toggle("hidden", !orgIsAdmin());
+}
+$("#btnSaveFiscal").addEventListener("click", async () => {
+  try {
+    const r = await api("/erp/api/company/fiscal-profile", {method: "PUT", body: {rnc: $("#fiscalRnc").value.trim(), regime: $("#fiscalRegime").value.trim()}});
+    fiscalProfile = r.fiscal_profile || fiscalProfile;
+    toast("Perfil fiscal guardado.");
+  } catch (e) { toast(e.message, true); }
+});
 
 async function loadUsers() {
   const r = await api("/erp/api/users");

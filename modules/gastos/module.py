@@ -48,7 +48,8 @@ def init_db(conn):
         id TEXT PRIMARY KEY, date TEXT NOT NULL, description TEXT NOT NULL,
         amount_cents INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '',
         vendor TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
-        photo TEXT NOT NULL DEFAULT '', report_id TEXT REFERENCES exp_reports(id) ON DELETE SET NULL,
+        photo TEXT NOT NULL DEFAULT '', contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+        report_id TEXT REFERENCES exp_reports(id) ON DELETE SET NULL,
         created_by TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS exp_photos (
@@ -70,6 +71,89 @@ def migrate_v2(conn):
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exp_expenses'").fetchone():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_date ON exp_expenses(date)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_report ON exp_expenses(report_id)")
+
+
+def _has_table(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def migrate_v3(conn):
+    """v2 -> v3 (Etapa 3): enlace opcional gasto -> contacto (proveedor).
+    El vendor sigue siendo texto/snapshot en el gasto; contact_id solo
+    referencia al contacto cuando el usuario lo selecciono. Sin reescribir
+    historicos: columna nueva con DEFAULT '' e indice."""
+    if _has_table(conn, "exp_expenses"):
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(exp_expenses)")}
+        if "contact_id" not in cols:
+            conn.execute("ALTER TABLE exp_expenses ADD COLUMN contact_id TEXT NOT NULL DEFAULT ''")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+
+
+def _expenses_rebuild_contact_fk(conn, source):
+    """Recrea exp_expenses con FK real contact_id -> contacts(id), copiando
+    desde la tabla indicada. Solo conserva enlaces a contactos existentes
+    (el resto queda '' sin asociar por aproximacion). Reanudable si un
+    intento previo dejo la tabla legacy renombrada."""
+    conn.commit()  # PRAGMA foreign_keys es no-op dentro de una transaccion
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        if source == "exp_expenses":
+            conn.execute("ALTER TABLE exp_expenses RENAME TO exp_expenses_legacy_contact")
+            source = "exp_expenses_legacy_contact"
+        conn.execute("""CREATE TABLE exp_expenses (
+            id TEXT PRIMARY KEY, date TEXT NOT NULL, description TEXT NOT NULL,
+            amount_cents INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '',
+            vendor TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            photo TEXT NOT NULL DEFAULT '', contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+            report_id TEXT REFERENCES exp_reports(id) ON DELETE SET NULL,
+            created_by TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        conn.execute("INSERT INTO exp_expenses (id,date,description,amount_cents,category,vendor,notes,photo,contact_id,report_id,created_by,client_id,created_at,updated_at) "
+                     "SELECT id,date,description,amount_cents,category,vendor,notes,photo,"
+                     "CASE WHEN contact_id<>'' AND EXISTS(SELECT 1 FROM contacts WHERE id=exp_expenses_legacy_contact.contact_id) THEN contact_id ELSE NULL END,"
+                     "report_id,created_by,client_id,created_at,updated_at FROM " + source)
+        conn.execute("DROP TABLE " + source)
+    finally:
+        conn.execute("PRAGMA legacy_alter_table=OFF")
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def migrate_v4(conn):
+    """v3 -> v4 (cierre Etapa 3): contact_id deja de ser texto libre y pasa
+    a FK real hacia contacts. Idempotente y reanudable (patron Nomina)."""
+    if not _has_table(conn, "exp_expenses"):
+        if _has_table(conn, "exp_expenses_legacy_contact"):
+            _expenses_rebuild_contact_fk(conn, "exp_expenses_legacy_contact")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_date ON exp_expenses(date)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_report ON exp_expenses(report_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+        return
+    fks = conn.execute("PRAGMA foreign_key_list(exp_expenses)").fetchall()
+    if any(r[3] == "contact_id" for r in fks):
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+        return
+    _expenses_rebuild_contact_fk(conn, "exp_expenses")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_date ON exp_expenses(date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_report ON exp_expenses(report_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exp_contact ON exp_expenses(contact_id)")
+
+
+def _resolve_contact_vendor(conn, data, vendor):
+    """Si el payload trae contact_id (seleccion desde contactos), valida que
+    exista y este activo, y el vendor guardado es el nombre del contacto
+    (snapshot canonico). Devuelve (contact_id, vendor, error)."""
+    cid = clean_str(data.get("contact_id"), 64)
+    if not cid:
+        return "", vendor, None
+    if not _has_table(conn, "contacts"):
+        return None, None, "contacto no valido"
+    crow = conn.execute(
+        "SELECT c.* FROM contacts c JOIN contact_roles r ON r.contact_id=c.id AND r.role='proveedor' "
+        "WHERE c.id=? AND c.active=1", (cid,)).fetchone()
+    if crow is None:
+        return None, None, "contacto no valido (debe existir, estar activo y tener rol proveedor)"
+    return cid, crow["name"], None
 
 
 def now_iso():
@@ -223,6 +307,7 @@ def public_expense(row, photos=None):
         "photo_is_pdf": first.endswith(".pdf"),
         "photos": [{"filename": fn, "url": "/erp/api/modules/gastos/photos/" + fn, "is_pdf": fn.endswith(".pdf")} for fn in photos],
         "photo_count": len(photos), "report_id": row["report_id"], "created_by": row["created_by"],
+        "contact_id": (row["contact_id"] or "") if "contact_id" in row.keys() else "",
         "created_at": row["created_at"], "updated_at": row["updated_at"],
     }
 
@@ -599,7 +684,16 @@ def get_vendors(h, m, q):
     conn = h.db()
     try:
         rows = conn.execute("SELECT DISTINCT vendor FROM exp_expenses WHERE vendor<>'' ORDER BY vendor COLLATE NOCASE").fetchall()
-        h.json({"vendors": [r["vendor"] for r in rows]})
+        by_lower = {r["vendor"].lower(): r["vendor"] for r in rows}
+        contacts = []
+        if _has_table(conn, "contacts"):
+            contacts = [{"id": r["id"], "name": r["name"]} for r in conn.execute(
+                "SELECT c.id, c.name FROM contacts c WHERE c.active=1 AND EXISTS "
+                "(SELECT 1 FROM contact_roles cr WHERE cr.contact_id=c.id AND cr.role='proveedor') "
+                "ORDER BY c.name COLLATE NOCASE").fetchall()]
+            for c in contacts:
+                by_lower[c["name"].lower()] = c["name"]
+        h.json({"vendors": sorted(by_lower.values(), key=lambda x: x.lower()), "contacts": contacts})
     finally:
         conn.close()
 
@@ -671,6 +765,9 @@ def post_expense(h, m, q):
     client_id = clean_str(data.get("client_id"), 64)
     conn = h.db()
     try:
+        contact_id, vendor, _cerr = _resolve_contact_vendor(conn, data, vendor)
+        if _cerr:
+            return h.json({"error": _cerr}, 400)
         if client_id:
             dup = conn.execute("SELECT * FROM exp_expenses WHERE client_id=?", (client_id,)).fetchone()
             if dup:
@@ -681,9 +778,9 @@ def post_expense(h, m, q):
         except ValueError as e:
             return h.json({"error": str(e)}, 400)
         eid, ts = new_id("e_"), now_iso()
-        conn.execute("""INSERT INTO exp_expenses (id,date,description,amount_cents,category,vendor,notes,photo,report_id,created_by,client_id,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,?)""",
-                     (eid, date_s, desc, cents, cat, vendor, notes, names[0] if names else "", user["id"], client_id, ts, ts))
+        conn.execute("""INSERT INTO exp_expenses (id,date,description,amount_cents,category,vendor,notes,photo,contact_id,report_id,created_by,client_id,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)""",
+                     (eid, date_s, desc, cents, cat, vendor, notes, names[0] if names else "", contact_id or None, user["id"], client_id, ts, ts))
         conn.executemany("INSERT INTO exp_photos (expense_id,filename,ord) VALUES (?,?,?)",
                          [(eid, fn, i) for i, fn in enumerate(names)])
         conn.commit()
@@ -729,8 +826,11 @@ def patch_expense(h, m, q):
             first = names[0] if names else ""
         else:
             first = row["photo"]
-        conn.execute("""UPDATE exp_expenses SET date=?, description=?, amount_cents=?, category=?, vendor=?, notes=?, photo=?, updated_at=? WHERE id=?""",
-                     (date_s, desc, cents, cat, vendor, notes, first, now_iso(), row["id"]))
+        contact_id, vendor, _cerr = _resolve_contact_vendor(conn, data, vendor)
+        if _cerr:
+            return h.json({"error": _cerr}, 400)
+        conn.execute("""UPDATE exp_expenses SET date=?, description=?, amount_cents=?, category=?, vendor=?, notes=?, photo=?, contact_id=?, updated_at=? WHERE id=?""",
+                     (date_s, desc, cents, cat, vendor, notes, first, contact_id or None, now_iso(), row["id"]))
         conn.commit()
         r2 = conn.execute("SELECT * FROM exp_expenses WHERE id=?", (row["id"],)).fetchone()
         h.audit("gastos.expense_update", r2["id"], {"amount_cents": r2["amount_cents"]})
@@ -1190,4 +1290,4 @@ def search(ctx, conn, user, q):
 def register(ctx):
     _CTX[0] = ctx
     return {"init_db": init_db, "routes": ROUTES, "dashboard": dashboard, "tools": TOOLS, "search": search,
-            "schema_version": 2, "migrations": {2: migrate_v2}}
+            "schema_version": 4, "migrations": {2: migrate_v2, 3: migrate_v3, 4: migrate_v4}}

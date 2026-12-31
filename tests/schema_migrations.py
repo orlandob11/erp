@@ -142,7 +142,7 @@ def downgrade_to_v1(conn):
         conn.execute("PRAGMA legacy_alter_table=OFF")
         conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("DROP INDEX IF EXISTS idx_exp_report")
-    conn.execute("DELETE FROM schema_versions WHERE version=2 AND scope IN ('nomina','gastos')")
+    conn.execute("DELETE FROM schema_versions WHERE (scope='nomina' AND version=2) OR (scope='gastos' AND version>=2)")
     ts = "2026-12-01T00:00:00"
     conn.execute("""INSERT INTO pay_employees (id,nombre,salario_cents,fecha_ingreso,created_at,updated_at)
         VALUES ('emp_old','Viejo Migra',2500000,'2024-01-01',?,?)""", (ts, ts))
@@ -172,7 +172,7 @@ def main():
     conn = open_db(srv, "co_fresh")
     srv._init_tenant(conn, "co_fresh")
     vs = versions(conn)
-    check("fresco: versiones registradas", vs.get("core") == 3 and vs.get("gastos") == 2
+    check("fresco: versiones registradas", vs.get("core") == 5 and vs.get("gastos") == 4
           and vs.get("nomina") == 2 and vs.get("impuestos") == 3, vs)
     check("fresco: pay_periods con tipo/titulo/fecha",
           {"tipo", "titulo", "fecha"} <= cols(conn, "pay_periods"), cols(conn, "pay_periods"))
@@ -207,7 +207,7 @@ def main():
     conn = open_db(srv, "co_up")
     srv._init_tenant(conn, "co_up")
     vs2 = versions(conn)
-    check("upgrade: versiones a 2", vs2.get("nomina") == 2 and vs2.get("gastos") == 2, vs2)
+    check("upgrade: versiones a 2 (nomina) y 4 (gastos)", vs2.get("nomina") == 2 and vs2.get("gastos") == 4, vs2)
     check("upgrade: pay_periods gana tipo", "tipo" in cols(conn, "pay_periods"))
     row = conn.execute("SELECT tipo,pagada FROM pay_periods WHERE id='per_old'").fetchone()
     check("upgrade: fila de periodo conservada como nomina",

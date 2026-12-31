@@ -13,6 +13,7 @@ erp/
 │                          #   shell SPA, kit compartido (topbar/tabbar/dialogos/chat/escaner)
 ├── modules/               # ← cada aplicación instalada vive aquí
 │   ├── _template/         # plantilla para crear un módulo (se ignora al descubrir)
+│   ├── contactos/         # contactos compartidos (clientes/proveedores)
 │   ├── gastos/            # gastos reembolsables con foto
 │   ├── nomina/            # empleados, quincenas, vacaciones
 │   └── impuestos/         # submódulo 606 (compras DGII)
@@ -69,6 +70,7 @@ aparecerá en el Home.
 
 | Módulo | Carpeta | Estado |
 |---|---|---|
+| 📇 **Contactos** | `modules/contactos/` | ✅ Activo. Módulo principal propio: clientes y proveedores en una sola entidad con roles N:M, direcciones, personas de contacto y perfil fiscal de terceros; es la fuente que consumen Gastos e Impuestos. |
 | 🧾 **Gastos** | `modules/gastos/` | ✅ Activo. Gastos reembolsables con foto (hasta 6), escaneo QR (monto/fecha/vendedor), búsqueda/filtros, selección múltiple y reportes por periodo (borrador → enviado → pagos parciales/totales), CSV/TXT/PDF/ZIP. |
 | 👥 **Nómina** | `modules/nomina/` | ✅ Activo. Empleados y contratos, corridas quincenales y pagos especiales, regalía, vacaciones y feriados, exports (CSV, archivo BHD, PDFs). |
 | 🧾 **Impuestos (606)** | `modules/impuestos/` | ✅ Activo. Compras DGII por periodo: captura manual, escaneo QR (local y móvil emparejado), consulta DGII, import TXT/CSV, exportación TXT/CSV/XLSX byte-compatible, colaboración en vivo y cola offline. |
@@ -245,7 +247,14 @@ usuario que ejecutó la acción.
 - Organización multi-sucursal (Cuenta → Organización): sucursales, almacenes
   y ubicaciones con permisos por usuario validados en el backend. Por ahora
   Gastos, Nómina e Impuestos operan con alcance de empresa completa; la
-  integración de cada módulo con sucursal/almacén es posterior.
+  integración de cada módulo con sucursal/almacén es posterior. Los
+  Los **contactos** (clientes/proveedores únicos con roles, direcciones,
+  personas y perfil fiscal de terceros) son un **módulo principal propio**
+  (`modules/contactos/`, visible en el Home; en su rama ya sobre Design System,
+  pendiente de auditoría y fusión a `development`), no una sección de Cuenta; el
+  **perfil fiscal de la propia empresa** sí vive en Cuenta (Configuración
+  empresarial). Gastos resuelve proveedores contra contactos sin cambiar el
+  texto histórico de sus gastos.
 - Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
   actives: la cookie no viajaría por HTTP).
 - Respaldo completo manual: copia `erp.db` (central) + `tenants/` (una BD por
@@ -328,7 +337,7 @@ ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py restore /ruta/backups/erp-
 
 - `docs/ARCHITECTURE.md` — arquitectura real y objetivo (Core SaaS, tenant, monolito modular).
 - `docs/DESIGN_SYSTEM.md` — sistema de diseño del Core: tokens v2, arquitectura, inventario con decisiones, catálogo de 40 componentes, APIs y reglas para módulos nuevos (laboratorio interactivo en `/ui-kit`, solo administradores de tenant o plataforma). Evidencia de pruebas en `docs/UI_KIT_TEST_REPORT.md` y `docs/ui-kit-evidence/`; auditoría final de arquitectura, APIs, accesibilidad y CI en `docs/UI_KIT_FINAL_AUDIT.md`.
-- `docs/CORE_DOMAIN_MODEL.md` — modelo de dominio central (organización, contactos, productos, inventario, ventas, fiscal, compras, finanzas). Diseño; aún sin implementar.
+- `docs/CORE_DOMAIN_MODEL.md` — modelo de dominio central (organización, contactos, productos, inventario, ventas, fiscal, compras, finanzas). Diseño aprobado; organización y contactos ya implementados (Etapas 2–3), el resto llega por etapas.
 - `docs/MIGRATION_PLAN.md` — etapas de evolución, riesgos y criterios de salida.
 - `docs/TECHNICAL_AUDIT.md` — auditoría técnica (hallazgos, severidad y recomendaciones).
 - `docs/AGENT_DEVELOPMENT_RULES.md` — reglas obligatorias de desarrollo (contrato de módulos, persistencia, autorización, pruebas).
