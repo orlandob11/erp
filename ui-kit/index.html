@@ -432,7 +432,7 @@ la tarjeta de resumen prioriza una cifra. Gastos: .expense-item especializado.</
 
 <script src="/erp/app/topbar.js?v=3"></script>
 <script src="/erp/app/tabbar.js?v=7"></script>
-<script src="/erp/app/kit.js?v=16"></script>
+<script src="/erp/app/kit.js?v=17"></script>
 <script>
 (function () {
   "use strict";
@@ -532,7 +532,8 @@ la tarjeta de resumen prioriza una cifra. Gastos: .expense-item especializado.</
     $("#fDropName").textContent = f ? ("Archivo: " + f.name + " · " + f.size + " bytes (demo local)") : "";
   });
   /* Color picker (componente compartido del kit) */
-  ERP.colorPicker($("#ukColorPicker"), {value: "#0f766e", onChange: (c) => { $("#ukColorOut").textContent = c; }});
+  if (ERP.colorPicker) ERP.colorPicker($("#ukColorPicker"), {value: "#0f766e", onChange: (c) => { $("#ukColorOut").textContent = c; }});
+  else $("#ukColorPicker").innerHTML = '<p class="hint">Actualiza el kit (kit.js v17) para usar el selector de color.</p>';
   /* Sliders */
   ERP.bindRange($("#s1"), $("#s1Badge"), (v) => v + "%");
   const _s1num = () => { $("#sNum").value = $("#s1").value; };
