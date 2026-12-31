@@ -172,7 +172,7 @@ def main():
     conn = open_db(srv, "co_fresh")
     srv._init_tenant(conn, "co_fresh")
     vs = versions(conn)
-    check("fresco: versiones registradas", vs.get("core") == 2 and vs.get("gastos") == 2
+    check("fresco: versiones registradas", vs.get("core") == 3 and vs.get("gastos") == 2
           and vs.get("nomina") == 2 and vs.get("impuestos") == 3, vs)
     check("fresco: pay_periods con tipo/titulo/fecha",
           {"tipo", "titulo", "fecha"} <= cols(conn, "pay_periods"), cols(conn, "pay_periods"))
@@ -184,6 +184,10 @@ def main():
           {"sort_order", "source_url"} <= cols(conn, "f606_invoices"))
     check("fresco: sin tabla legacy residual", not has_table(conn, "pay_periods_legacy_tipo"))
     check("fresco: audit_outbox del tenant creada (core v2)", has_table(conn, "audit_outbox"))
+    check("fresco: organizacion core v3 sembrada (Casa Matriz/CM + Almacen principal/AP)",
+          has_table(conn, "branches") and has_table(conn, "warehouses")
+          and conn.execute("SELECT name FROM branches WHERE id='br_default'").fetchone()["name"] == "Casa Matriz"
+          and conn.execute("SELECT name FROM warehouses WHERE id='wh_default'").fetchone()["name"] == "Almacén principal")
     conn.close()
 
     # ---------- 2. re-arranque idempotente ----------

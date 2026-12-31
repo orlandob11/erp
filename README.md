@@ -242,6 +242,10 @@ usuario que ejecutó la acción.
 - Backups cifrados, restauración verificada, programación con alertas y
   retención de eventos: ver la sección «Backups, restauración y retención»
   más abajo (operación con `scripts/backup.py`).
+- Organización multi-sucursal (Cuenta → Organización): sucursales, almacenes
+  y ubicaciones con permisos por usuario validados en el backend. Por ahora
+  Gastos, Nómina e Impuestos operan con alcance de empresa completa; la
+  integración de cada módulo con sucursal/almacén es posterior.
 - Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
   actives: la cookie no viajaría por HTTP).
 - Respaldo completo manual: copia `erp.db` (central) + `tenants/` (una BD por

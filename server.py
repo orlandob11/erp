@@ -248,6 +248,20 @@ def _init_tenant(conn, cid):
         _create_tenant_schema(conn)
         _record_schema_version(conn, "core", 2)
         conn.commit()
+    if _schema_version(conn, "core") < 3:
+        # v3: fundacion organizacional (branches/warehouses/locations/accesos).
+        # Paso controlado por el nucleo: BEGIN explicito (el DDL de SQLite en
+        # modo legacy de sqlite3 no abre transaccion solo) para que un fallo
+        # revierta el paso completo; sin commit() internos en la migracion.
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v3(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v3 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v3 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 3)
+        conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
         conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
@@ -470,6 +484,183 @@ def _apply_retention(conn):
         if total:
             print("ERP: retencion %s: %d fila(s) eliminadas (anteriores a %s)" % (table, total, cutoff), flush=True)
     return results
+
+
+def _migrate_core_v3(conn):
+    """Core v2 -> v3 (Etapa 2): estructura organizacional del tenant.
+
+    Crea branches/warehouses/warehouse_locations y las tablas de acceso por
+    usuario, con indices para FKs/codigos/autorizacion, y siembra de forma
+    idempotente la sucursal y el almacen predeterminados. Sin commit()
+    internos: la transaccion la cierra _init_tenant al registrar la version.
+    Reintentable: todo es CREATE/INSERT OR IGNORE, sin reconstruir tablas."""
+    ts = now_iso()
+    conn.execute("""CREATE TABLE IF NOT EXISTS branches (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(code))""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_branches_one_default ON branches(is_default) WHERE is_default=1")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_branches_active ON branches(active)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS warehouses (
+        id TEXT PRIMARY KEY, branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+        name TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(branch_id, code))""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_warehouses_one_default ON warehouses(branch_id) WHERE is_default=1")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_warehouses_branch ON warehouses(branch_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS warehouse_locations (
+        id TEXT PRIMARY KEY, warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        name TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE(warehouse_id, code))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_locations_warehouse ON warehouse_locations(warehouse_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS user_branch_access (
+        user_id TEXT NOT NULL, branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(user_id, branch_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_uba_branch ON user_branch_access(branch_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS user_warehouse_access (
+        user_id TEXT NOT NULL, warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(user_id, warehouse_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_uwa_warehouse ON user_warehouse_access(warehouse_id)")
+    conn.execute("INSERT OR IGNORE INTO branches (id,name,code,active,is_default,created_at,updated_at) "
+                 "VALUES ('br_default','Casa Matriz','CM',1,1,?,?)", (ts, ts))
+    conn.execute("INSERT OR IGNORE INTO warehouses (id,branch_id,name,code,active,is_default,created_at,updated_at) "
+                 "VALUES ('wh_default','br_default','Almacén principal','AP',1,1,?,?)", (ts, ts))
+
+
+def _org_is_bypass(user):
+    return bool(user and (user.get("role") == "admin" or user.get("is_super")))
+
+
+def _org_membership_ok(company_id, user_id):
+    """El Core manda: usuario existente y activo con membresia activa en la
+    empresa del contexto. Las filas de acceso del tenant por si solas nunca
+    conceden nada si esto no se cumple (permisos residuales denegados)."""
+    if not company_id or not user_id:
+        return False
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT u.active AS ua, m.active AS ma FROM users u "
+                         "JOIN memberships m ON m.user_id=u.id AND m.company_id=? WHERE u.id=?",
+                         (company_id, user_id)).fetchone()
+        return bool(r and r["ua"] == 1 and r["ma"] == 1)
+    finally:
+        conn.close()
+
+
+def _org_branch_row(conn, branch_id):
+    if not branch_id:
+        return None
+    return conn.execute("SELECT * FROM branches WHERE id=?", (branch_id,)).fetchone()
+
+
+def _org_warehouse_row(conn, warehouse_id):
+    if not warehouse_id:
+        return None
+    return conn.execute("SELECT * FROM warehouses WHERE id=?", (warehouse_id,)).fetchone()
+
+
+def _org_location_row(conn, location_id):
+    if not location_id:
+        return None
+    return conn.execute("SELECT * FROM warehouse_locations WHERE id=?", (location_id,)).fetchone()
+
+
+def _org_can_branch(conn, user, branch_id):
+    """Acceso OPERATIVO a una sucursal: debe existir, estar activa y
+    (bypass admin/super o membresia activa + asignacion). Un recurso
+    inactivo no es usable operativamente ni por administradores (estos
+    pueden verlo/gestionarlo por las rutas administrativas)."""
+    row = _org_branch_row(conn, branch_id)
+    if row is None or not row["active"]:
+        return False
+    if _org_is_bypass(user):
+        return True
+    if not _org_membership_ok(user.get("company_id"), user.get("id")):
+        return False
+    return conn.execute("SELECT 1 FROM user_branch_access WHERE user_id=? AND branch_id=?",
+                        (user["id"], branch_id)).fetchone() is not None
+
+
+def _org_can_warehouse(conn, user, warehouse_id):
+    wh = _org_warehouse_row(conn, warehouse_id)
+    if wh is None or not wh["active"]:
+        return False
+    brow = _org_branch_row(conn, wh["branch_id"])
+    if brow is None or not brow["active"]:
+        return False
+    if _org_is_bypass(user):
+        return True
+    if not _org_membership_ok(user.get("company_id"), user.get("id")):
+        return False
+    if conn.execute("SELECT 1 FROM user_branch_access WHERE user_id=? AND branch_id=?",
+                    (user["id"], wh["branch_id"])).fetchone() is None:
+        return False
+    return conn.execute("SELECT 1 FROM user_warehouse_access WHERE user_id=? AND warehouse_id=?",
+                        (user["id"], warehouse_id)).fetchone() is not None
+
+
+def _org_can_location(conn, user, location_id):
+    loc = _org_location_row(conn, location_id)
+    if loc is None or not loc["active"]:
+        return False
+    return _org_can_warehouse(conn, user, loc["warehouse_id"])
+
+
+def _org_bool(data, key, current=None):
+    """Booleano estricto para campos de organizacion: solo se acepta un
+    booleano JSON real (true/false). Texto "false", numeros 0/1 u otros
+    tipos -> (False, None) para responder 400, nunca int(bool(x))."""
+    if key not in data:
+        return True, current
+    v = data[key]
+    if type(v) is bool:
+        return True, int(v)
+    return False, None
+
+
+def _org_prune_access(conn, company_id):
+    """Elimina filas de acceso cuyos usuarios ya no tienen membresia activa
+    en el Core. Idempotente; devuelve (usuarios_purgados, filas_eliminadas).
+    La denegacion en tiempo real no depende de esta limpieza (los helpers
+    validan contra el Core en cada chequeo)."""
+    central = get_db()
+    try:
+        valid = {r[0] for r in central.execute(
+            "SELECT u.id FROM users u JOIN memberships m ON m.user_id=u.id AND m.company_id=? "
+            "WHERE u.active=1 AND m.active=1", (company_id,)).fetchall()}
+    finally:
+        central.close()
+    stale = set()
+    for tbl in ("user_branch_access", "user_warehouse_access"):
+        stale |= {r[0] for r in conn.execute("SELECT DISTINCT user_id FROM %s" % tbl).fetchall()}
+    stale -= valid
+    removed = 0
+    for uid in stale:
+        for tbl in ("user_branch_access", "user_warehouse_access"):
+            cur = conn.execute("DELETE FROM %s WHERE user_id=?" % tbl, (uid,))
+            removed += cur.rowcount or 0
+    if removed:
+        conn.commit()
+    return len(stale), removed
+
+
+def _branch_public(r):
+    return {"id": r["id"], "name": r["name"], "code": r["code"], "active": bool(r["active"]),
+            "is_default": bool(r["is_default"]), "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _warehouse_public(r):
+    d = _branch_public(r)
+    d["branch_id"] = r["branch_id"]
+    return d
+
+
+def _location_public(r):
+    return {"id": r["id"], "warehouse_id": r["warehouse_id"], "name": r["name"], "code": r["code"],
+            "active": bool(r["active"]), "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -1635,6 +1826,646 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return user
 
+    # ---------- Etapa 2: organizacion (sucursales/almacenes/ubicaciones) ----------
+    def require_branch_access(self, branch_id):
+        user = self.require_auth()
+        if not user:
+            return None
+        conn = self.db()
+        try:
+            if not _org_branch_row(conn, branch_id):
+                self.json({"error": "sucursal no encontrada"}, 404)
+                return None
+            if not _org_can_branch(conn, user, branch_id):
+                self.json({"error": "sin acceso a esta sucursal"}, 403)
+                return None
+            return user
+        finally:
+            conn.close()
+
+    def require_warehouse_access(self, warehouse_id):
+        user = self.require_auth()
+        if not user:
+            return None
+        conn = self.db()
+        try:
+            if not _org_warehouse_row(conn, warehouse_id):
+                self.json({"error": "almacen no encontrado"}, 404)
+                return None
+            if not _org_can_warehouse(conn, user, warehouse_id):
+                self.json({"error": "sin acceso a este almacen"}, 403)
+                return None
+            return user
+        finally:
+            conn.close()
+
+    def require_location_access(self, location_id):
+        user = self.require_auth()
+        if not user:
+            return None
+        conn = self.db()
+        try:
+            if not _org_location_row(conn, location_id):
+                self.json({"error": "ubicacion no encontrada"}, 404)
+                return None
+            if not _org_can_location(conn, user, location_id):
+                self.json({"error": "sin acceso a esta ubicacion"}, 403)
+                return None
+            return user
+        finally:
+            conn.close()
+
+    def _org_admin(self, resource):
+        user = self.require_admin()
+        if not user:
+            self.audit("org.admin_denied", resource)
+            return None
+        return user
+
+    def _org_route(self, method, path, q):
+        """Rutas organizacionales del Core (/api/org/*). True si manejo la ruta."""
+        # ---- sucursales ----
+        if path == "/api/org/branches":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    if _org_is_bypass(user):
+                        rows = conn.execute("SELECT * FROM branches ORDER BY is_default DESC, name").fetchall()
+                    else:
+                        rows = conn.execute("SELECT b.* FROM branches b JOIN user_branch_access a ON a.branch_id=b.id "
+                                            "WHERE a.user_id=? ORDER BY b.is_default DESC, b.name", (user["id"],)).fetchall()
+                    self.json({"branches": [_branch_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._org_admin("branch_create")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 80)
+                code = clean_str(data.get("code"), 30)
+                _okb, _is_def = _org_bool(data, "is_default", 0)
+                if not _okb:
+                    self.json({"error": "is_default debe ser booleano (true/false)"}, 400)
+                    return True
+                if not name or not code:
+                    self.json({"error": "nombre y codigo son requeridos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    ts = now_iso()
+                    bid = new_id("br_")
+                    if _is_def:
+                        conn.execute("UPDATE branches SET is_default=0 WHERE is_default=1")
+                    try:
+                        conn.execute("INSERT INTO branches (id,name,code,active,is_default,created_at,updated_at) "
+                                     "VALUES (?,?,?,?,?,?,?)", (bid, name, code, 1, _is_def, ts, ts))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe una sucursal con ese codigo"}, 409)
+                        return True
+                    conn.commit()
+                    row = _org_branch_row(conn, bid)
+                    self.audit("org.branch_create", bid, {"code": code})
+                    self.json({"branch": _branch_public(row)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/org/branches/([A-Za-z0-9_]+)$", path)
+        if m:
+            bid = m.group(1)
+            if method == "PATCH":
+                user = self._org_admin("branch_update:" + bid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    row = _org_branch_row(conn, bid)
+                    if not row:
+                        self.json({"error": "sucursal no encontrada"}, 404)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 80) or row["name"]
+                    code = clean_str(data.get("code", row["code"]), 30) or row["code"]
+                    if not clean_str(data.get("name", row["name"]), 80) or not clean_str(data.get("code", row["code"]), 30):
+                        self.json({"error": "nombre y codigo no pueden estar vacios"}, 400)
+                        return True
+                    _oka, active = _org_bool(data, "active", row["active"])
+                    _okd, is_def = _org_bool(data, "is_default", row["is_default"])
+                    if not _oka or not _okd:
+                        self.json({"error": "active/is_default deben ser booleanos (true/false)"}, 400)
+                        return True
+                    if is_def:
+                        conn.execute("UPDATE branches SET is_default=0 WHERE is_default=1 AND id<>?", (bid,))
+                    try:
+                        conn.execute("UPDATE branches SET name=?, code=?, active=?, is_default=?, updated_at=? WHERE id=?",
+                                     (name, code, active, is_def, now_iso(), bid))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe una sucursal con ese codigo"}, 409)
+                        return True
+                    conn.commit()
+                    out = _org_branch_row(conn, bid)
+                    if active != row["active"]:
+                        self.audit("org.branch_activate" if active else "org.branch_deactivate", bid, {"code": code})
+                    else:
+                        self.audit("org.branch_update", bid, {"code": code})
+                    self.json({"branch": _branch_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._org_admin("branch_delete:" + bid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    if not _org_branch_row(conn, bid):
+                        self.json({"error": "sucursal no encontrada"}, 404)
+                        return True
+                    nwh = conn.execute("SELECT COUNT(*) c FROM warehouses WHERE branch_id=?", (bid,)).fetchone()["c"]
+                    nacc = conn.execute("SELECT COUNT(*) c FROM user_branch_access WHERE branch_id=?", (bid,)).fetchone()["c"]
+                    if nwh or nacc:
+                        self.json({"error": "la sucursal tiene almacenes o asignaciones: no se elimina fisicamente (desactivala)"}, 409)
+                        return True
+                    conn.execute("DELETE FROM branches WHERE id=?", (bid,))
+                    conn.commit()
+                    self.audit("org.branch_delete", bid)
+                    self.json({"ok": True})
+                finally:
+                    conn.close()
+                return True
+            return False
+        # ---- almacenes ----
+        if path == "/api/org/warehouses":
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    bf = clean_str((q.get("branch_id") or [""])[0], 64)
+                    if _org_is_bypass(user):
+                        if bf:
+                            rows = conn.execute("SELECT * FROM warehouses WHERE branch_id=? ORDER BY is_default DESC, name", (bf,)).fetchall()
+                        else:
+                            rows = conn.execute("SELECT * FROM warehouses ORDER BY branch_id, is_default DESC, name").fetchall()
+                    else:
+                        if bf:
+                            rows = conn.execute(
+                                "SELECT w.* FROM warehouses w JOIN user_branch_access ba ON ba.branch_id=w.branch_id "
+                                "JOIN user_warehouse_access wa ON wa.warehouse_id=w.id "
+                                "WHERE wa.user_id=? AND w.branch_id=? ORDER BY w.is_default DESC, w.name",
+                                (user["id"], bf)).fetchall()
+                        else:
+                            rows = conn.execute(
+                                "SELECT w.* FROM warehouses w JOIN user_branch_access ba ON ba.branch_id=w.branch_id "
+                                "JOIN user_warehouse_access wa ON wa.warehouse_id=w.id "
+                                "WHERE wa.user_id=? ORDER BY w.branch_id, w.is_default DESC, w.name",
+                                (user["id"],)).fetchall()
+                    self.json({"warehouses": [_warehouse_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._org_admin("warehouse_create")
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                branch_id = clean_str(data.get("branch_id"), 64)
+                name = clean_str(data.get("name"), 80)
+                code = clean_str(data.get("code"), 30)
+                _okb, _is_def = _org_bool(data, "is_default", 0)
+                if not _okb:
+                    self.json({"error": "is_default debe ser booleano (true/false)"}, 400)
+                    return True
+                if not branch_id or not name or not code:
+                    self.json({"error": "sucursal, nombre y codigo son requeridos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    brow = _org_branch_row(conn, branch_id)
+                    if not brow:
+                        self.json({"error": "sucursal no encontrada"}, 404)
+                        return True
+                    if not brow["active"]:
+                        self.json({"error": "la sucursal esta inactiva: no acepta almacenes nuevos"}, 400)
+                        return True
+                    ts = now_iso()
+                    wid = new_id("wh_")
+                    if _is_def:
+                        conn.execute("UPDATE warehouses SET is_default=0 WHERE branch_id=? AND is_default=1", (branch_id,))
+                    try:
+                        conn.execute("INSERT INTO warehouses (id,branch_id,name,code,active,is_default,created_at,updated_at) "
+                                     "VALUES (?,?,?,?,?,?,?,?)", (wid, branch_id, name, code, 1, _is_def, ts, ts))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe un almacen con ese codigo en la sucursal"}, 409)
+                        return True
+                    conn.commit()
+                    self.audit("org.warehouse_create", wid, {"branch_id": branch_id, "code": code})
+                    self.json({"warehouse": _warehouse_public(_org_warehouse_row(conn, wid))}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/org/warehouses/([A-Za-z0-9_]+)/locations$", path)
+        if m:
+            wid = m.group(1)
+            if method == "GET":
+                if not self.require_warehouse_access(wid):
+                    return True
+                conn = self.db()
+                try:
+                    rows = conn.execute("SELECT * FROM warehouse_locations WHERE warehouse_id=? ORDER BY code, name", (wid,)).fetchall()
+                    self.json({"locations": [_location_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._org_admin("location_create:" + wid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                name = clean_str(data.get("name"), 80)
+                code = clean_str(data.get("code"), 30)
+                if not name or not code:
+                    self.json({"error": "nombre y codigo son requeridos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    _whrow = _org_warehouse_row(conn, wid)
+                    if not _whrow:
+                        self.json({"error": "almacen no encontrado"}, 404)
+                        return True
+                    if not _whrow["active"]:
+                        self.json({"error": "el almacen esta inactivo: no acepta ubicaciones nuevas"}, 400)
+                        return True
+                    _brow3 = _org_branch_row(conn, _whrow["branch_id"])
+                    if _brow3 is None or not _brow3["active"]:
+                        self.json({"error": "la sucursal del almacen esta inactiva"}, 400)
+                        return True
+                    ts = now_iso()
+                    lid = new_id("wl_")
+                    try:
+                        conn.execute("INSERT INTO warehouse_locations (id,warehouse_id,name,code,active,created_at,updated_at) "
+                                     "VALUES (?,?,?,?,?,?,?)", (lid, wid, name, code, 1, ts, ts))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe una ubicacion con ese codigo en el almacen"}, 409)
+                        return True
+                    conn.commit()
+                    self.audit("org.location_create", lid, {"warehouse_id": wid, "code": code})
+                    self.json({"location": _location_public(_org_location_row(conn, lid))}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/org/warehouses/([A-Za-z0-9_]+)$", path)
+        if m:
+            wid = m.group(1)
+            if method == "PATCH":
+                user = self._org_admin("warehouse_update:" + wid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    row = _org_warehouse_row(conn, wid)
+                    if not row:
+                        self.json({"error": "almacen no encontrado"}, 404)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 80) or row["name"]
+                    code = clean_str(data.get("code", row["code"]), 30) or row["code"]
+                    if not clean_str(data.get("name", row["name"]), 80) or not clean_str(data.get("code", row["code"]), 30):
+                        self.json({"error": "nombre y codigo no pueden estar vacios"}, 400)
+                        return True
+                    branch_id = clean_str(data.get("branch_id", row["branch_id"]), 64) or row["branch_id"]
+                    if branch_id != row["branch_id"]:
+                        brow = _org_branch_row(conn, branch_id)
+                        if not brow:
+                            self.json({"error": "sucursal no encontrada"}, 404)
+                            return True
+                        if not brow["active"]:
+                            self.json({"error": "la sucursal destino esta inactiva"}, 400)
+                            return True
+                    _oka, active = _org_bool(data, "active", row["active"])
+                    _okd, is_def = _org_bool(data, "is_default", row["is_default"])
+                    if not _oka or not _okd:
+                        self.json({"error": "active/is_default deben ser booleanos (true/false)"}, 400)
+                        return True
+                    if active and not row["active"]:
+                        _brow2 = _org_branch_row(conn, branch_id)
+                        if _brow2 is None or not _brow2["active"]:
+                            self.json({"error": "no se puede reactivar el almacen: su sucursal esta inactiva"}, 400)
+                            return True
+                    if is_def:
+                        conn.execute("UPDATE warehouses SET is_default=0 WHERE branch_id=? AND is_default=1 AND id<>?",
+                                     (branch_id, wid))
+                    try:
+                        conn.execute("UPDATE warehouses SET branch_id=?, name=?, code=?, active=?, is_default=?, updated_at=? WHERE id=?",
+                                     (branch_id, name, code, active, is_def, now_iso(), wid))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe un almacen con ese codigo en la sucursal"}, 409)
+                        return True
+                    conn.commit()
+                    out = _org_warehouse_row(conn, wid)
+                    if active != row["active"]:
+                        self.audit("org.warehouse_activate" if active else "org.warehouse_deactivate", wid, {"code": code})
+                    else:
+                        self.audit("org.warehouse_update", wid, {"code": code, "branch_id": branch_id})
+                    self.json({"warehouse": _warehouse_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._org_admin("warehouse_delete:" + wid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    if not _org_warehouse_row(conn, wid):
+                        self.json({"error": "almacen no encontrado"}, 404)
+                        return True
+                    nloc = conn.execute("SELECT COUNT(*) c FROM warehouse_locations WHERE warehouse_id=?", (wid,)).fetchone()["c"]
+                    nacc = conn.execute("SELECT COUNT(*) c FROM user_warehouse_access WHERE warehouse_id=?", (wid,)).fetchone()["c"]
+                    if nloc or nacc:
+                        self.json({"error": "el almacen tiene ubicaciones o asignaciones: no se elimina fisicamente (desactivalo)"}, 409)
+                        return True
+                    conn.execute("DELETE FROM warehouses WHERE id=?", (wid,))
+                    conn.commit()
+                    self.audit("org.warehouse_delete", wid)
+                    self.json({"ok": True})
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/org/locations/([A-Za-z0-9_]+)$", path)
+        if m:
+            lid = m.group(1)
+            if method == "PATCH":
+                user = self._org_admin("location_update:" + lid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    row = _org_location_row(conn, lid)
+                    if not row:
+                        self.json({"error": "ubicacion no encontrada"}, 404)
+                        return True
+                    name = clean_str(data.get("name", row["name"]), 80) or row["name"]
+                    code = clean_str(data.get("code", row["code"]), 30) or row["code"]
+                    if not clean_str(data.get("name", row["name"]), 80) or not clean_str(data.get("code", row["code"]), 30):
+                        self.json({"error": "nombre y codigo no pueden estar vacios"}, 400)
+                        return True
+                    _oka, active = _org_bool(data, "active", row["active"])
+                    if not _oka:
+                        self.json({"error": "active debe ser booleano (true/false)"}, 400)
+                        return True
+                    if active and not row["active"]:
+                        _wh2 = _org_warehouse_row(conn, row["warehouse_id"])
+                        _br2 = _org_branch_row(conn, _wh2["branch_id"]) if _wh2 else None
+                        if not _wh2 or not _wh2["active"] or _br2 is None or not _br2["active"]:
+                            self.json({"error": "no se puede reactivar la ubicacion: su almacen o sucursal esta inactivo"}, 400)
+                            return True
+                    try:
+                        conn.execute("UPDATE warehouse_locations SET name=?, code=?, active=?, updated_at=? WHERE id=?",
+                                     (name, code, active, now_iso(), lid))
+                    except sqlite3.IntegrityError:
+                        conn.rollback()
+                        self.json({"error": "ya existe una ubicacion con ese codigo en el almacen"}, 409)
+                        return True
+                    conn.commit()
+                    out = _org_location_row(conn, lid)
+                    if active != row["active"]:
+                        self.audit("org.location_activate" if active else "org.location_deactivate", lid, {"code": code})
+                    else:
+                        self.audit("org.location_update", lid, {"code": code})
+                    self.json({"location": _location_public(out)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._org_admin("location_delete:" + lid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    if not _org_location_row(conn, lid):
+                        self.json({"error": "ubicacion no encontrada"}, 404)
+                        return True
+                    conn.execute("DELETE FROM warehouse_locations WHERE id=?", (lid,))
+                    conn.commit()
+                    self.audit("org.location_delete", lid)
+                    self.json({"ok": True})
+                finally:
+                    conn.close()
+                return True
+            return False
+        # ---- permisos por usuario ----
+        if path == "/api/org/users":
+            if method == "GET":
+                user = self._org_admin("users_list")
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    npruned, nrows = _org_prune_access(conn, user.get("company_id") or "")
+                    if nrows:
+                        self.audit("org.access_pruned", "", {"users": npruned, "rows": nrows})
+                    central = get_db()
+                    try:
+                        members = central.execute(
+                            "SELECT u.id, u.name, u.username, m.role FROM memberships m JOIN users u ON u.id=m.user_id "
+                            "WHERE m.company_id=? AND m.active=1 AND u.active=1 ORDER BY u.name",
+                            (user.get("company_id") or "",)).fetchall()
+                    finally:
+                        central.close()
+                    out = []
+                    for mu in members:
+                        ba = [r[0] for r in conn.execute("SELECT branch_id FROM user_branch_access WHERE user_id=?", (mu["id"],)).fetchall()]
+                        wa = [r[0] for r in conn.execute("SELECT warehouse_id FROM user_warehouse_access WHERE user_id=?", (mu["id"],)).fetchall()]
+                        out.append({"id": mu["id"], "name": mu["name"], "username": mu["username"],
+                                    "role": mu["role"], "admin": mu["role"] == "admin",
+                                    "branch_access": ba, "warehouse_access": wa})
+                    self.json({"users": out})
+                finally:
+                    conn.close()
+                return True
+            return False
+        m = re.match(r"^/api/org/users/([A-Za-z0-9_]+)/access$", path)
+        if m and method == "GET":
+            uid = m.group(1)
+            user = self.require_auth()
+            if not user:
+                return True
+            if uid != user["id"] and not _org_is_bypass(user):
+                self.json({"error": "sin acceso a los permisos de otro usuario"}, 403)
+                return True
+            conn = self.db()
+            try:
+                if _org_is_bypass(user):
+                    npruned, nrows = _org_prune_access(conn, user.get("company_id") or "")
+                    if nrows:
+                        self.audit("org.access_pruned", uid, {"users": npruned, "rows": nrows})
+                if not _org_membership_ok(user.get("company_id"), uid):
+                    self.json({"error": "usuario sin membresia activa"}, 404)
+                    return True
+                ba = [r[0] for r in conn.execute("SELECT branch_id FROM user_branch_access WHERE user_id=?", (uid,)).fetchall()]
+                wa_raw = [r[0] for r in conn.execute("SELECT warehouse_id FROM user_warehouse_access WHERE user_id=?", (uid,)).fetchall()]
+                wa = []
+                for wid in wa_raw:
+                    wh = _org_warehouse_row(conn, wid)
+                    if wh and wh["branch_id"] in ba:
+                        wa.append(wid)
+                central = get_db()
+                try:
+                    _mr = central.execute("SELECT role FROM memberships WHERE user_id=? AND company_id=? AND active=1",
+                                          (uid, user.get("company_id") or "")).fetchone()
+                finally:
+                    central.close()
+                is_admin = bool(_mr and _mr["role"] == "admin")
+                if is_admin:
+                    ba_eff = [r["id"] for r in conn.execute("SELECT id FROM branches").fetchall()]
+                    wa_eff = [r["id"] for r in conn.execute("SELECT id FROM warehouses").fetchall()]
+                else:
+                    ba_eff, wa_eff = ba, wa
+                self.json({"user_id": uid, "admin": is_admin, "effective_all": is_admin,
+                           "branches": ba_eff, "warehouses": wa_eff,
+                           "assigned_branches": ba, "assigned_warehouses": wa_raw})
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/org/users/([A-Za-z0-9_]+)/branch-access$", path)
+        if m and method == "POST":
+            uid = m.group(1)
+            user = self._org_admin("access_grant_branch:" + uid)
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            branch_id = clean_str(data.get("branch_id"), 64)
+            conn = self.db()
+            try:
+                if not branch_id or not _org_branch_row(conn, branch_id):
+                    self.json({"error": "sucursal no encontrada"}, 404)
+                    return True
+                if not _org_membership_ok(user.get("company_id"), uid):
+                    self.json({"error": "usuario inexistente, inactivo o sin membresia activa"}, 400)
+                    return True
+                conn.execute("INSERT OR IGNORE INTO user_branch_access (user_id,branch_id,created_at,created_by) VALUES (?,?,?,?)",
+                             (uid, branch_id, now_iso(), user["id"]))
+                conn.commit()
+                self.audit("org.access_grant_branch", uid, {"branch_id": branch_id})
+                ba = [r[0] for r in conn.execute("SELECT branch_id FROM user_branch_access WHERE user_id=?", (uid,)).fetchall()]
+                self.json({"ok": True, "branch_access": ba})
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/org/users/([A-Za-z0-9_]+)/branch-access/([A-Za-z0-9_]+)$", path)
+        if m and method == "DELETE":
+            uid, bid = m.group(1), m.group(2)
+            user = self._org_admin("access_revoke_branch:" + uid)
+            if not user:
+                return True
+            conn = self.db()
+            try:
+                conn.execute("DELETE FROM user_branch_access WHERE user_id=? AND branch_id=?", (uid, bid))
+                cur = conn.execute("DELETE FROM user_warehouse_access WHERE user_id=? AND warehouse_id IN "
+                                   "(SELECT id FROM warehouses WHERE branch_id=?)", (uid, bid))
+                nwa = cur.rowcount or 0
+                conn.commit()
+                self.audit("org.access_revoke_branch", uid, {"branch_id": bid, "warehouses_revoked": nwa})
+                self.json({"ok": True, "warehouses_revoked": nwa})
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/org/users/([A-Za-z0-9_]+)/warehouse-access$", path)
+        if m and method == "POST":
+            uid = m.group(1)
+            user = self._org_admin("access_grant_warehouse:" + uid)
+            if not user:
+                return True
+            data = self.body()
+            if data is None:
+                self.json({"error": "datos invalidos"}, 400)
+                return True
+            warehouse_id = clean_str(data.get("warehouse_id"), 64)
+            conn = self.db()
+            try:
+                wh = _org_warehouse_row(conn, warehouse_id) if warehouse_id else None
+                if not wh:
+                    self.json({"error": "almacen no encontrado"}, 404)
+                    return True
+                if not _org_membership_ok(user.get("company_id"), uid):
+                    self.json({"error": "usuario inexistente, inactivo o sin membresia activa"}, 400)
+                    return True
+                _central = get_db()
+                try:
+                    _mr = _central.execute("SELECT role FROM memberships WHERE user_id=? AND company_id=? AND active=1",
+                                           (uid, user.get("company_id") or "")).fetchone()
+                finally:
+                    _central.close()
+                _target_admin = bool(_mr and _mr["role"] == "admin")
+                _has_branch = conn.execute("SELECT 1 FROM user_branch_access WHERE user_id=? AND branch_id=?",
+                                           (uid, wh["branch_id"])).fetchone() is not None
+                if not (_target_admin or _has_branch):
+                    self.json({"error": "la asignacion de almacen exige primero acceso a su sucursal"}, 400)
+                    return True
+                conn.execute("INSERT OR IGNORE INTO user_warehouse_access (user_id,warehouse_id,created_at,created_by) VALUES (?,?,?,?)",
+                             (uid, warehouse_id, now_iso(), user["id"]))
+                conn.commit()
+                self.audit("org.access_grant_warehouse", uid, {"warehouse_id": warehouse_id, "branch_id": wh["branch_id"]})
+                wa = [r[0] for r in conn.execute("SELECT warehouse_id FROM user_warehouse_access WHERE user_id=?", (uid,)).fetchall()]
+                self.json({"ok": True, "warehouse_access": wa})
+            finally:
+                conn.close()
+            return True
+        m = re.match(r"^/api/org/users/([A-Za-z0-9_]+)/warehouse-access/([A-Za-z0-9_]+)$", path)
+        if m and method == "DELETE":
+            uid, wid = m.group(1), m.group(2)
+            user = self._org_admin("access_revoke_warehouse:" + uid)
+            if not user:
+                return True
+            conn = self.db()
+            try:
+                conn.execute("DELETE FROM user_warehouse_access WHERE user_id=? AND warehouse_id=?", (uid, wid))
+                conn.commit()
+                self.audit("org.access_revoke_warehouse", uid, {"warehouse_id": wid})
+                self.json({"ok": True})
+            finally:
+                conn.close()
+            return True
+        return False
+
+
     def require_super(self):
         user = self.require_auth()
         if not user:
@@ -1964,6 +2795,8 @@ class Handler(BaseHTTPRequestHandler):
             if _fname and os.path.splitext(_fname)[1] in STATIC_EXTS:
                 return self._serve_static_file(os.path.join(LANDING_DIR, _fname))
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
+        if self._org_route("GET", path, q):
+            return
         if path == "/super" or path.startswith("/super/"):
             _fname = path[len("/super/"):].strip("/") or "index.html"
             if "/" in _fname or os.path.splitext(_fname)[1] not in STATIC_EXTS:
@@ -2313,6 +3146,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_POST(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        if self._org_route("POST", path, q):
+            return
 
         if path == "/api/track":
             data = self.body() or {}
@@ -2898,6 +3733,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        if self._org_route("PATCH", path, q):
+            return
         m = re.match(r"^/api/super/plans/([A-Za-z0-9_]+)$", path)
         if m:
             if not self.require_super():
@@ -3037,6 +3874,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_DELETE(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        if self._org_route("DELETE", path, q):
+            return
         if path == "/api/ai/history":
             user = self.require_auth()
             if not user:

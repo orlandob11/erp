@@ -170,7 +170,7 @@ function showView(v) {
   $("#modTitle").classList.toggle("hidden", isHome);
   $("#modTitle").textContent = "Cuenta";
   $("#topTitle").textContent = "ERP";
-  if (currentView === "cuenta") loadModulesAdmin().catch(() => {});
+  if (currentView === "cuenta") { loadModulesAdmin().catch(() => {}); loadOrg().catch(() => {}); }
   window.scrollTo({top: 0});
 }
 $("#btnHome").addEventListener("click", () => { showView("inicio"); loadDashboard().catch(() => {}); });
@@ -181,7 +181,7 @@ $("#tenantSwitch").addEventListener("change", async (e) => {
 });
 $("#btnRefresh").addEventListener("click", () => {
   if (currentView === "inicio") loadDashboard().catch((e) => toast(e.message, true));
-  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); }
+  else { loadModulesAdmin().catch(() => {}); loadUsers().catch(() => {}); loadOrg().catch(() => {}); }
 });
 
 /* ================= HOME (apps descubiertas) ================= */
@@ -404,6 +404,200 @@ $("#createCompanyForm").addEventListener("submit", async (e) => {
 });
 
 /* ================= USUARIOS (solo admin los ve; acotados a su empresa) ================= */
+/* ================= ORGANIZACION (Etapa 2) ================= */
+let orgBranches = [], orgWarehouses = [], orgUsers = [];
+function orgIsAdmin() { return !!(me && (me.role === "admin" || me.is_super)); }
+function orgShowErr(e) { const p = $("#orgErr"); if (p) { p.textContent = e && e.message ? e.message : String(e || ""); p.classList.toggle("hidden", !e); } }
+function orgBadges(x) {
+  return (x.is_default ? ' <span class="badge badge-paid">predeterminada</span>' : "")
+    + (x.active ? "" : ' <span class="badge">inactiva</span>');
+}
+async function orgReloadLocations() {
+  const wid = $("#olWarehouse").value;
+  const box = $("#orgLocations");
+  if (!wid) { box.innerHTML = '<p class="hint">Sin almacenes accesibles.</p>'; return; }
+  const r = await api("/erp/api/org/warehouses/" + wid + "/locations");
+  const admin = orgIsAdmin();
+  box.innerHTML = (r.locations || []).map((l) =>
+    '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(l.name) + orgBadges(l) +
+    '</div><div class="user-meta">Código ' + esc(l.code) + "</div></div>" +
+    (admin ? '<button type="button" class="btn-mini" data-ol-edit="' + l.id + '">Editar</button>'
+      + '<button type="button" class="btn-mini" data-ol-active="' + l.id + '">' + (l.active ? "Desactivar" : "Activar") + "</button>"
+      + '<button type="button" class="btn-mini danger" data-ol-del="' + l.id + '">Eliminar</button>' : "") +
+    "</div>").join("") || '<p class="hint">Este almacén no tiene ubicaciones.</p>';
+  box.querySelectorAll("[data-ol-edit]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const loc = (await api("/erp/api/org/warehouses/" + wid + "/locations")).locations.find((x) => x.id === b.dataset.olEdit);
+      const nm = await promptDialog({title: "Editar ubicación", label: "Nombre", value: loc.name});
+      if (nm === null) return;
+      const cd = await promptDialog({title: "Editar ubicación", label: "Código", value: loc.code});
+      if (cd === null) return;
+      await api("/erp/api/org/locations/" + loc.id, {method: "PATCH", body: {name: nm, code: cd}});
+      await orgReloadLocations();
+    } catch (e) { orgShowErr(e); }
+  }));
+  box.querySelectorAll("[data-ol-active]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const loc = (await api("/erp/api/org/warehouses/" + wid + "/locations")).locations.find((x) => x.id === b.dataset.olActive);
+      await api("/erp/api/org/locations/" + loc.id, {method: "PATCH", body: {active: !loc.active}});
+      await orgReloadLocations();
+    } catch (e) { orgShowErr(e); }
+  }));
+  box.querySelectorAll("[data-ol-del]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      if (!await confirmDialog({title: "Eliminar ubicación", message: "Se eliminará físicamente esta ubicación. Esta acción no se puede deshacer.", confirmText: "Eliminar", danger: true})) return;
+      await api("/erp/api/org/locations/" + b.dataset.olDel, {method: "DELETE"});
+      await orgReloadLocations();
+    } catch (e) { orgShowErr(e); }
+  }));
+}
+async function loadOrg() {
+  orgShowErr(null);
+  const admin = orgIsAdmin();
+  document.querySelectorAll(".org-admin-only").forEach((el) => el.classList.toggle("hidden", !admin));
+  const [rb, rw] = await Promise.all([api("/erp/api/org/branches"), api("/erp/api/org/warehouses")]);
+  orgBranches = rb.branches || [];
+  orgWarehouses = rw.warehouses || [];
+  const bname = (id) => (orgBranches.find((b) => b.id === id) || {}).name || "—";
+  $("#orgBranches").innerHTML = orgBranches.map((b) =>
+    '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(b.name) + orgBadges(b) +
+    '</div><div class="user-meta">Código ' + esc(b.code) + "</div></div>" +
+    (admin ? '<button type="button" class="btn-mini" data-ob-edit="' + b.id + '">Editar</button>'
+      + '<button type="button" class="btn-mini" data-ob-active="' + b.id + '">' + (b.active ? "Desactivar" : "Activar") + "</button>"
+      + '<button type="button" class="btn-mini danger" data-ob-del="' + b.id + '">Eliminar</button>' : "") +
+    "</div>").join("") || '<p class="hint">Sin sucursales accesibles.</p>';
+  $("#orgBranches").querySelectorAll("[data-ob-edit]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      const b = orgBranches.find((x) => x.id === btn.dataset.obEdit);
+      const nm = await promptDialog({title: "Editar sucursal", label: "Nombre", value: b.name});
+      if (nm === null) return;
+      const cd = await promptDialog({title: "Editar sucursal", label: "Código", value: b.code});
+      if (cd === null) return;
+      await api("/erp/api/org/branches/" + b.id, {method: "PATCH", body: {name: nm, code: cd}});
+      await loadOrg();
+    } catch (e) { orgShowErr(e); }
+  }));
+  $("#orgBranches").querySelectorAll("[data-ob-active]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      const b = orgBranches.find((x) => x.id === btn.dataset.obActive);
+      if (b.active && !await confirmDialog({title: "Desactivar sucursal", message: "La sucursal dejará de aceptar almacenes nuevos; sus datos históricos se conservan.", confirmText: "Desactivar", danger: true})) return;
+      await api("/erp/api/org/branches/" + b.id, {method: "PATCH", body: {active: !b.active}});
+      await loadOrg();
+    } catch (e) { orgShowErr(e); }
+  }));
+  $("#orgBranches").querySelectorAll("[data-ob-del]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      if (!await confirmDialog({title: "Eliminar sucursal", message: "Solo se elimina si no tiene almacenes ni asignaciones. Si las tiene, desactívala.", confirmText: "Eliminar", danger: true})) return;
+      await api("/erp/api/org/branches/" + btn.dataset.obDel, {method: "DELETE"});
+      await loadOrg();
+    } catch (e) { orgShowErr(e); }
+  }));
+  $("#orgWarehouses").innerHTML = orgWarehouses.map((w) =>
+    '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(w.name) + orgBadges(w) +
+    '</div><div class="user-meta">' + esc(bname(w.branch_id)) + " · Código " + esc(w.code) + "</div></div>" +
+    (admin ? '<button type="button" class="btn-mini" data-ow-edit="' + w.id + '">Editar</button>'
+      + '<button type="button" class="btn-mini" data-ow-active="' + w.id + '">' + (w.active ? "Desactivar" : "Activar") + "</button>"
+      + '<button type="button" class="btn-mini danger" data-ow-del="' + w.id + '">Eliminar</button>' : "") +
+    "</div>").join("") || '<p class="hint">Sin almacenes accesibles.</p>';
+  if (admin) bindOrgWarehouseButtons();
+  const bsel = $("#owBranch");
+  bsel.innerHTML = orgBranches.map((b) => '<option value="' + esc(b.id) + '">' + esc(b.name) + (b.active ? "" : " (inactiva)") + "</option>").join("");
+  const lsel = $("#olWarehouse");
+  const prevLoc = lsel.value;
+  lsel.innerHTML = orgWarehouses.map((w) => '<option value="' + esc(w.id) + '">' + esc(w.name) + " — " + esc(bname(w.branch_id)) + "</option>").join("");
+  if (prevLoc && orgWarehouses.some((w) => w.id === prevLoc)) lsel.value = prevLoc;
+  await orgReloadLocations();
+  if (admin) {
+    const ru = await api("/erp/api/org/users");
+    orgUsers = ru.users || [];
+    $("#orgUsers").innerHTML = orgUsers.map((u) => {
+      const bchecks = orgBranches.map((b) =>
+        '<label class="check-row"><input type="checkbox" data-org-branch="' + u.id + '" value="' + esc(b.id) + '"'
+        + (u.branch_access.includes(b.id) ? " checked" : "") + "><span>" + esc(b.name) + "</span></label>").join("");
+      const wchecks = orgWarehouses.map((w) => {
+        const hasB = u.branch_access.includes(w.branch_id) || u.admin;
+        return '<label class="check-row"><input type="checkbox" data-org-warehouse="' + u.id + '" value="' + esc(w.id) + '"'
+          + (u.warehouse_access.includes(w.id) ? " checked" : "") + (hasB ? "" : " disabled")
+          + "><span>" + esc(w.name) + " (" + esc(bname(w.branch_id)) + ")" + (hasB ? "" : " — requiere la sucursal") + "</span></label>";
+      }).join("");
+      return '<div class="user-row"><div class="user-main"><div class="user-name">' + esc(u.name)
+        + (u.id === me.id ? ' <span class="badge badge-paid">tú</span>' : "")
+        + '</div><div class="user-meta">' + esc(u.username) + " · " + (u.admin ? "Administrador (acceso total)" : "Miembro") + "</div>"
+        + (u.admin ? '<p class="hint">Los administradores ven todo sin asignaciones.</p>'
+          : "<div><strong>Sucursales</strong>" + bchecks + "</div><div><strong>Almacenes</strong>" + wchecks + "</div>")
+        + "</div></div>";
+    }).join("") || '<p class="hint">Sin usuarios con membresía activa.</p>';
+    document.querySelectorAll("[data-org-branch]").forEach((cb) => cb.addEventListener("change", async () => {
+      try {
+        const uid = cb.dataset.orgBranch, bid = cb.value;
+        if (cb.checked) await api("/erp/api/org/users/" + uid + "/branch-access", {method: "POST", body: {branch_id: bid}});
+        else await api("/erp/api/org/users/" + uid + "/branch-access/" + bid, {method: "DELETE"});
+        await loadOrg();
+      } catch (e) { orgShowErr(e); await loadOrg().catch(() => {}); }
+    }));
+    document.querySelectorAll("[data-org-warehouse]").forEach((cb) => cb.addEventListener("change", async () => {
+      try {
+        const uid = cb.dataset.orgWarehouse, wid = cb.value;
+        if (cb.checked) await api("/erp/api/org/users/" + uid + "/warehouse-access", {method: "POST", body: {warehouse_id: wid}});
+        else await api("/erp/api/org/users/" + uid + "/warehouse-access/" + wid, {method: "DELETE"});
+        await loadOrg();
+      } catch (e) { orgShowErr(e); await loadOrg().catch(() => {}); }
+    }));
+  }
+}
+function bindOrgWarehouseButtons() {
+  $("#orgWarehouses").querySelectorAll("[data-ow-edit]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      const w = orgWarehouses.find((x) => x.id === btn.dataset.owEdit);
+      const nm = await promptDialog({title: "Editar almacén", label: "Nombre", value: w.name});
+      if (nm === null) return;
+      const cd = await promptDialog({title: "Editar almacén", label: "Código", value: w.code});
+      if (cd === null) return;
+      await api("/erp/api/org/warehouses/" + w.id, {method: "PATCH", body: {name: nm, code: cd}});
+      await loadOrg();
+    } catch (e) { orgShowErr(e); }
+  }));
+  $("#orgWarehouses").querySelectorAll("[data-ow-active]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      const w = orgWarehouses.find((x) => x.id === btn.dataset.owActive);
+      await api("/erp/api/org/warehouses/" + w.id, {method: "PATCH", body: {active: !w.active}});
+      await loadOrg();
+    } catch (e) { orgShowErr(e); }
+  }));
+  $("#orgWarehouses").querySelectorAll("[data-ow-del]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      if (!await confirmDialog({title: "Eliminar almacén", message: "Solo se elimina si no tiene ubicaciones ni asignaciones. Si las tiene, desactívalo.", confirmText: "Eliminar", danger: true})) return;
+      await api("/erp/api/org/warehouses/" + btn.dataset.owDel, {method: "DELETE"});
+      await loadOrg();
+    } catch (e) { orgShowErr(e); }
+  }));
+}
+$("#orgBranchForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/erp/api/org/branches", {method: "POST", body: {name: $("#obName").value.trim(), code: $("#obCode").value.trim()}});
+    e.target.reset(); await loadOrg(); toast("Sucursal creada.");
+  } catch (err) { orgShowErr(err); }
+});
+$("#orgWarehouseForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/erp/api/org/warehouses", {method: "POST", body: {branch_id: $("#owBranch").value, name: $("#owName").value.trim(), code: $("#owCode").value.trim()}});
+    e.target.reset(); await loadOrg(); toast("Almacén creado.");
+  } catch (err) { orgShowErr(err); }
+});
+$("#orgLocationForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const wid = $("#olWarehouse").value;
+    if (!wid) return orgShowErr(new Error("Selecciona primero un almacén."));
+    await api("/erp/api/org/warehouses/" + wid + "/locations", {method: "POST", body: {name: $("#olName").value.trim(), code: $("#olCode").value.trim()}});
+    e.target.reset(); await orgReloadLocations(); toast("Ubicación creada.");
+  } catch (err) { orgShowErr(err); }
+});
+$("#olWarehouse").addEventListener("change", () => { orgReloadLocations().catch((e) => orgShowErr(e)); });
+
+
 async function loadUsers() {
   const r = await api("/erp/api/users");
   $("#usersCard").classList.remove("hidden");
