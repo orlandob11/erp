@@ -1,7 +1,7 @@
 # Modelo de dominio del Core
 
-- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) existe en la BD del tenant (core v3, Etapa 2); los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa existen (core v4/v5, Etapa 3, fusionada a `development`); el **catálogo de productos y servicios** existe en core v7/Etapa 4 (`products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices`, `product_images`; ver `PRODUCTS.md`); y el **inventario centralizado por almacén y ubicación** existe en core v9/Etapa 5 (`stock_movements`, `stock_balances`, `stock_reservations`, `stock_transfers`, `stock_transfer_lines`, `stock_counts`, `stock_count_lines`; ver `INVENTORY.md`, rama `foundation/inventory-domain`, correcciones de auditoría); ventas, compras y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
-- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` (Etapas 1–4 fusionadas; Etapa 5 en `foundation/inventory-domain`; ver `ARCHITECTURE.md`).
+- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) existe en la BD del tenant (core v3, Etapa 2); los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa existen (core v4/v5, Etapa 3, fusionada a `development`); el **catálogo de productos y servicios** existe en core v7/Etapa 4 (`products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices`, `product_images`; ver `PRODUCTS.md`); y el **inventario centralizado por almacén y ubicación** existe en core v9/Etapa 5 (`stock_movements`, `stock_balances`, `stock_reservations`, `stock_transfers`, `stock_transfer_lines`, `stock_counts`, `stock_count_lines`; ver `INVENTORY.md`, fusionada a `development` en `029f95a`); ventas, compras y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
+- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` (Etapas 1–5 fusionadas; ver `ARCHITECTURE.md`).
 - **Contexto:** monolito modular Python + SQLite central del Core SaaS + SQLite independiente por tenant (ver `ARCHITECTURE.md` §2). Este documento define las entidades compartidas que los módulos presentes y futuros deben reutilizar en vez de duplicar.
 
 ## 1. Principios del modelo
@@ -106,7 +106,7 @@ erDiagram
 
 ## 5. Inventario (por almacén y ubicación)
 
-**Implementado en Etapa 5** (rama `foundation/inventory-domain`, core v9 con correcciones de auditoría; contrato y API en `docs/INVENTORY.md`). El inventario es del tenant y se controla por **variante × almacén × ubicación** (los almacenes, ubicaciones y accesos operativos provienen de la Etapa 2, core v3). No duplica el catálogo ni crea tablas en el módulo `modules/inventario/`: el módulo solo presenta la UI.
+**Implementado en Etapa 5** (fusionado a `development` en `029f95a`, core v9 con correcciones de auditoría; contrato y API en `docs/INVENTORY.md`). El inventario es del tenant y se controla por **variante × almacén × ubicación** (los almacenes, ubicaciones y accesos operativos provienen de la Etapa 2, core v3). No duplica el catálogo ni crea tablas en el módulo `modules/inventario/`: el módulo solo presenta la UI.
 
 ```mermaid
 erDiagram
@@ -244,7 +244,7 @@ Ninguna convergencia exige reescribir los módulos en esta fase: se documenta el
 
 ## 11. Fuera de alcance de la fase documental (ya cerrada)
 
-> Nota de estado: esta sección describe el límite de aquella fase documental original; a la fecha ya se implementaron la organización (Etapa 2, core v3), contactos/perfil fiscal (Etapa 3, core v4/v5), el catálogo de productos (Etapa 4, core v7, incluida imagen principal/galería) y el inventario centralizado por almacén y ubicación (Etapa 5, core v9, rama `foundation/inventory-domain`). Ventas, compras y finanzas siguen pendientes según sus etapas.
+> Nota de estado: esta sección describe el límite de aquella fase documental original; a la fecha ya se implementaron la organización (Etapa 2, core v3), contactos/perfil fiscal (Etapa 3, core v4/v5), el catálogo de productos (Etapa 4, core v7, incluida imagen principal/galería) y el inventario centralizado por almacén y ubicación (Etapa 5, core v9, fusionado en `development`, merge `029f95a`). Ventas, compras y finanzas siguen pendientes según sus etapas.
 
 - Crear cualquier tabla de Productos/Inventario/Ventas/Compras/Finanzas o de la jerarquía de sucursales (solo diseño; la implementación va por las etapas del plan de migración).
 - Marketplace y comercio electrónico (segunda etapa; el catálogo compartido los deja preparados).

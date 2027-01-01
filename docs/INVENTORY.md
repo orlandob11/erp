@@ -2,7 +2,7 @@
 
 Dominio central del tenant para **existencias reales por producto/variante, almacén y ubicación**, con movimientos inmutables como fuente de verdad, saldos como proyección transaccional por bucket, transferencias con cabecera y líneas (borrador/confirmada/cancelada), reservas de disponibilidad, conteos físicos con integridad temporal y política configurable de inventario negativo. No incluye documentos comerciales (compras, ventas, facturación) ni valorización/finanzas (ver §8).
 
-- **Rama:** `foundation/inventory-domain` (correcciones de auditoría de Etapa 5; pendiente de nueva auditoría y aprobación para fusionar a `development`).
+- **Rama:** `foundation/inventory-domain`, auditada, aprobada y fusionada a `development` con merge `029f95a` (core v9 con correcciones de auditoría).
 - **Propiedad:** el inventario vive en la **BD del tenant** (`tenants/<id>.db`) y se controla por **variante × almacén × ubicación**. Los almacenes, sucursales, ubicaciones y accesos provienen de la fundación organizacional (Etapa 2, core v3); el catálogo proviene de Productos (Etapa 4, core v6/v7).
 - **Implementación:** esquema y API en el núcleo (`server.py`, migración core **v9**, rutas `/api/inventory/*`); módulo principal `modules/inventario/` solo aporta manifiesto, icono propio, página, Home y buscador. No hay tablas duplicadas en el módulo ni almacenamiento externo.
 
