@@ -45,9 +45,15 @@
     const bd = document.createElement("div");
     bd.className = "drawer-backdrop" + (opts.modal ? "" : " drawer-nonmodal");
     const side = opts.side === "left" ? "left" : "right";
-    bd.innerHTML = '<aside class="drawer ' + side + '" role="dialog" aria-modal="' + (opts.modal ? "true" : "false") + '" aria-label="' + esc(opts.title || "Panel") + '" tabindex="-1">'
+    const actions = Array.isArray(opts.actions) ? opts.actions : [];
+    const actionsHTML = actions.map((a, i) => '<button type="button" class="' + esc(a.className || (a.danger ? "btn-danger" : a.primary ? "btn-primary" : "btn-ghost")) + '" data-drawer-action="' + i + '"' + (a.disabled ? " disabled" : "") + ">" + esc(a.label) + "</button>").join("");
+    const footerHTML = opts.footerHTML !== undefined ? String(opts.footerHTML || "") : actionsHTML;
+    const hasFooter = !!footerHTML || actions.length > 0;
+    bd.innerHTML = '<aside class="drawer ' + side + (hasFooter ? " has-footer" : "") + '" role="dialog" aria-modal="' + (opts.modal ? "true" : "false") + '" aria-label="' + esc(opts.title || "Panel") + '" tabindex="-1">'
       + '<div class="modal-head"><h3>' + esc(opts.title || "Panel") + '</h3><button type="button" class="sheet-close modal-x" data-drawer-x aria-label="Cerrar">' + icon("x") + "</button></div>"
-      + '<div class="drawer-body">' + (opts.bodyHTML || "") + "</div></aside>";
+      + '<div class="drawer-body">' + (opts.bodyHTML || "") + "</div>"
+      + (hasFooter ? '<div class="drawer-footer" role="group" aria-label="Acciones del panel">' + footerHTML + "</div>" : "")
+      + "</aside>";
     document.body.appendChild(bd);
     const panel = bd.querySelector(".drawer");
     let resolveResult; const result = new Promise((r) => { resolveResult = r; });
@@ -56,6 +62,12 @@
     const close = (v) => DS._layers.close(record, v);
     bd.addEventListener("click", (e) => { if (e.target === bd && opts.outside !== false && DS._layers.top() === record) close(null); });
     panel.querySelector("[data-drawer-x]").addEventListener("click", () => close(null));
+    panel.querySelectorAll("[data-drawer-action]").forEach((b) => b.addEventListener("click", () => {
+      const a = actions[+b.dataset.drawerAction];
+      if (!a) return;
+      if (a.onClick) { if (a.onClick(close, panel) === false) return; }
+      if (a.keepOpen !== true) close(a.value !== undefined ? a.value : true);
+    }));
     if (opts.onMount) opts.onMount(panel, close);
     return {close, result, el: panel};
   };

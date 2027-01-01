@@ -28,7 +28,7 @@ D. Patrones      cada módulo sobre A–C  ← Gastos, Impuestos 606, Nómina, C
 E. Catálogo      ui-kit/                 ← laboratorio solo-admin que consume A–C reales.
 ```
 
-- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=14`, `kit-ds.js` tras `kit.js?v=20`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
+- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=15`, `kit-ds.js` tras `kit.js?v=20`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
 - **Los módulos no tienen copias visuales exclusivas del catálogo**: las demos se montan en un iframe aislado del mismo origen que carga las hojas reales del kit y de Gastos/Impuestos. La tabla 606 y las tarjetas de Gastos se preservan tal cual.
 - **CSP:** todo el laboratorio usa scripts externos versionados (sin scripts inline). El servidor sirve `ui-kit/frame.html` con `X-Frame-Options: SAMEORIGIN` y `frame-ancestors 'self'` exclusivamente para permitir el selector de viewport real; `/erp/ui-kit` conserva `X-Frame-Options: DENY` y `frame-ancestors 'none'`.
 
@@ -115,7 +115,7 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 | 3. Formularios (6) | Texto/email/password/number/search/textarea/readonly/disabled/validación · Select/multi-select/combobox/autocomplete · Checkbox/radio/toggle/segmented · Moneda/porcentaje/teléfono/stepper · Fecha/hora/date picker/rango · File input/drag & drop/image preview |
 | 4. Color picker (1) | Selector nativo, HEX/RGB/HSL, alpha, muestras, historial temporal, copiar, restablecer, preview |
 | 5. Sliders y rangos (2) | Slider simple (min/max/step/marcas/tooltip/número/disabled) · Doble rango normalizado |
-| 6. Overlays (4) | Modal Playground (confirmación/destructivo/formulario/grande/fullscreen/scroll, Escape/click/foco/ancho) · Sheets y drawers (bottom sheet expandible, drawer izq/der, no modal) · Popover/dropdown/context menu/tooltip · Command palette y selector de registros |
+| 6. Overlays (4) | Modal Playground (confirmación/destructivo/formulario/grande/fullscreen/scroll, Escape/click/foco/ancho) · Sheets y drawers (bottom sheet expandible, drawer izq/der, drawer con pie fijo de acciones, no modal) · Popover/dropdown/context menu/tooltip · Command palette y selector de registros |
 | 7. Loaders (3) | Spinners/button/section/page/overlay con duración y resultado · Progreso lineal y circular · Skeletons y carga prolongada con éxito/error/reintento |
 | 8. Notificaciones (2) | Toasts (success/error/warning/info/acción/persistente) · Banners, alert, feedback inline, empty, no results, offline, permiso, error y success |
 | 9. Tablas (2) | Data Table Playground (simple/compacta/densa, orden, filtro, paginación, selección masiva, acciones por fila, columnas configurables, columna fijada, loading/empty/responsive/datos extensos) · Tabla especializada 606 |
@@ -148,8 +148,8 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 
 ### CSS (`app/kit.css`)
 
-- Base existente: `.btn-primary/.btn-success/.btn-ghost/.btn-danger(-ghost)/.btn-sm/.btn-lg/.btn-big/.btn-mini(.danger)/.icon-btn/.btn-secondary/.btn-warning/.btn-text/.btn-link`, `.btn-loading + .btn-spin`, `.btn-group`, `.seg`, `.item*`, `.card`, `.badge(.success/.warning/.error/.info/.badge-neutral)`, `.tbl-wrap > .tbl(.num, .dense, .compact, .sticky)`, `.pager-row/.pager-info`, `.banner.*`, `.empty`, `.skel*`, `.spinner(.sm/.lg/.inline)`, `.progress(.circular/.success/.warning/.error)`, `.drawer-backdrop > .drawer.left/.right/.drawer-nonmodal`, `.popover > .menu-item`, `[data-tooltip]`, `.switch > input + .switch-track`, `.input-group`, `.stepper`, `.ds-slider`, `.range-tooltip/.range-marks`, `.avatar(.sm/.lg)`, `.avatar-group`, `.status-dot`, `.anim-*`, `.cmdk*`, `.cp-*` (compatibilidad).
-- Nuevos: `.modal-head/.modal-x/.modal-body/.modal-lg/.modal-sm/.modal-full/.modal-scroll`, `.drawer-body`, `.record-pick-list`, `.cal-pop/.cal-inline/.cal-anchor/.cal-grid/.cal-day(.today/.selected/.in-range)`, `.cb-wrap/.cb-list/.cb-option`, `.ds-color-picker/.cp-main/.cp-fields/.cp-history`, `.file-drop/.file-chip/.drop-zone`, `.ds-table/.table-toolbar/.table-bulk`, `.ds-tabs/.ds-tab-panel`, `.accordion/.acc-trigger/.acc-panel`, `.steps/.step/.timeline`, `.field-help/.field-error/.field-success/.control-static/.check-row`, `.loading-overlay/.loading-region/.section-loader`, `.state-illustration`, `.badge-*` semánticos, `.tag/.filter-chips`.
+- Base existente: `.btn-primary/.btn-success/.btn-ghost/.btn-danger(-ghost)/.btn-sm/.btn-lg/.btn-big/.btn-mini(.danger)/.icon-btn/.btn-secondary/.btn-warning/.btn-text/.btn-link`, `.btn-loading + .btn-spin`, `.btn-group`, `.seg`, `.item*`, `.card`, `.badge(.success/.warning/.error/.info/.badge-neutral)`, `.tbl-wrap > .tbl(.num, .dense, .compact, .sticky)`, `.pager-row/.pager-info`, `.banner.*`, `.empty`, `.skel*`, `.spinner(.sm/.lg/.inline)`, `.progress(.circular/.success/.warning/.error)`, `.drawer-backdrop > .drawer.left/.right/.drawer.has-footer/.drawer-nonmodal`, `.popover > .menu-item`, `[data-tooltip]`, `.switch > input + .switch-track`, `.input-group`, `.stepper`, `.ds-slider`, `.range-tooltip/.range-marks`, `.avatar(.sm/.lg)`, `.avatar-group`, `.status-dot`, `.anim-*`, `.cmdk*`, `.cp-*` (compatibilidad).
+- Nuevos: `.modal-head/.modal-x/.modal-body/.modal-lg/.modal-sm/.modal-full/.modal-scroll`, `.drawer-body`, `.drawer-footer`, `.record-pick-list`, `.cal-pop/.cal-inline/.cal-anchor/.cal-grid/.cal-day(.today/.selected/.in-range)`, `.cb-wrap/.cb-list/.cb-option`, `.ds-color-picker/.cp-main/.cp-fields/.cp-history`, `.file-drop/.file-chip/.drop-zone`, `.ds-table/.table-toolbar/.table-bulk`, `.ds-tabs/.ds-tab-panel`, `.accordion/.acc-trigger/.acc-panel`, `.steps/.step/.timeline`, `.field-help/.field-error/.field-success/.control-static/.check-row`, `.loading-overlay/.loading-region/.section-loader`, `.state-illustration`, `.badge-*` semánticos, `.tag/.filter-chips`.
 
 ### JavaScript
 
@@ -163,7 +163,7 @@ Referencia capturada con Playwright en una copia aislada del ERP con datos de de
 
 **`app/kit-ds.js` (componentes DS nuevos):**
 - `ERP.modal({title,message|bodyHTML,size,fullscreen,scroll,outside,escape,actions,onMount})` → `{close, result, el}`. `result` es Promise con el `value` de la acción.
-- `ERP.drawer({title,side,modal,bodyHTML,outside,onMount})` → `{close, result, el}`.
+- `ERP.drawer({title,side,modal,bodyHTML,footerHTML,actions,outside,onMount})` → `{close, result, el}`; `actions`/`footerHTML` activan `.drawer.has-footer` con cabecera fija, `.drawer-body` desplazable y `.drawer-footer` fijo abajo (Cancelar/Guardar/Aceptar, `safe-area-inset-bottom`).
 - `ERP.recordPicker({title,records,onSelect})` → modal con búsqueda local.
 - `ERP.combobox(input, {options,max,onSelect})` → `{close,refresh,destroy}` (ARIA combobox/listbox, teclado).
 - `ERP.decimalInput(input, {decimals,min,max,live,onChange})` → `{get,set,destroy}` (formato moneda/porcentaje).
@@ -227,7 +227,7 @@ Esta matriz es normativa para módulos nuevos (y para código nuevo dentro de m�
 
 | Ámbito | Obligatorio (usar del núcleo) | Especialización permitida (conservar) | Prohibido en módulos nuevos |
 |---|---|---|---|
-| Carga de assets | Orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=14`, `style.css` propio mínimo, `kit.js?v=20`, `kit-ds.js?v=2`, `spa.js?v=16` | `style.css` propio solo con reglas de dominio justificadas | Copiar tokens, `.wrap`, botones, formularios, sheets, diálogos, calendarios, tablas, badges, toasts o CSS del chat IA |
+| Carga de assets | Orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=15`, `style.css` propio mínimo, `kit.js?v=20`, `kit-ds.js?v=3`, `spa.js?v=16` | `style.css` propio solo con reglas de dominio justificadas | Copiar tokens, `.wrap`, botones, formularios, sheets, diálogos, calendarios, tablas, badges, toasts o CSS del chat IA |
 | Layout y navegación | `.wrap` / `.wrap--wide`, topbar/tabbar del núcleo, `ERP.initModuleTabs`, `.seg`, `.item`, `.card`, `.empty` | Home (`app/`) y el grid de iconos; layout específico de un documento fiscal si no sustituye contenedores compartidos | Redefinir `.wrap`, topbar/tabbar o crear navegación paralela |
 | Formularios | `label` + inputs, `.row-2`, `.check-row`, `.switch`, `.input-group`, `.field-help/.field-error/.field-success`, `aria-invalid`, `ERP.combobox`, `ERP.decimalInput`, `ERP.datePicker/dateRange/calendar`, `ERP.fileDrop` | Reglas de máscara/validación de dominio en JS; campos especializados del 606/nómina existentes | Copiar calendarios (`openCalendar`), switches, checkboxes o validación visual ad hoc |
 | Botones y acciones | `.btn-primary/.btn-secondary/.btn-ghost/.btn-danger/.btn-danger-ghost/.btn-success/.btn-warning/.btn-sm/.btn-lg/.btn-mini/.icon-btn`, `ERP.setBtnLoading`, `confirmDialog`, `undoableDelete` | Botones de barra de herramientas propios del módulo solo si reutilizan tokens y variantes del kit | Inventar colores/clases de botón o duplicar confirmaciones |

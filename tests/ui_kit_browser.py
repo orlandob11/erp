@@ -259,6 +259,51 @@ def main():
             f.locator("[data-right]").click(); page.wait_for_timeout(150)
             check("drawer modal: bloquea y atrapa", page.frames[1].evaluate("document.body.classList.contains('erp-modal-open')"), "sin modal")
             page.keyboard.press("Escape"); page.wait_for_timeout(120)
+            # Drawer modal con barra fija inferior (patron de formulario de cotizacion)
+            f.locator("[data-right-footer]").click(); page.wait_for_timeout(220)
+            check("drawer pie fijo: abre modal con cabecera, cuerpo y barra inferior fija de acciones",
+                  f.locator(".drawer.has-footer").count() == 1
+                  and f.locator(".drawer.has-footer .drawer-footer[role=group]").count() == 1
+                  and f.locator(".drawer.has-footer [data-drawer-action]").count() == 2
+                  and f.locator(".drawer-footer [data-drawer-action]").nth(0).inner_text() == "Cancelar"
+                  and f.locator(".drawer-footer [data-drawer-action]").nth(1).inner_text() == "Guardar",
+                  f.locator(".drawer.has-footer").inner_text()[:220])
+            _foot = f.locator(".drawer.has-footer .drawer-footer").bounding_box()
+            _body = f.locator(".drawer.has-footer .drawer-body")
+            _scrollable = _body.evaluate("(el) => { el.scrollTop = el.scrollHeight; return {sh: el.scrollHeight, ch: el.clientHeight, top: el.scrollTop}; }")
+            page.wait_for_timeout(120)
+            _foot2 = f.locator(".drawer.has-footer .drawer-footer").bounding_box()
+            check("drawer pie fijo: el cuerpo se desplaza y la barra inferior permanece fija",
+                  _scrollable["sh"] > _scrollable["ch"] and _scrollable["top"] > 0
+                  and abs((_foot or {}).get("y", 0) - (_foot2 or {}).get("y", 0)) < 2
+                  and f.locator(".drawer-footer").is_visible(),
+                  (_scrollable, _foot, _foot2))
+            f.locator('.drawer.has-footer [name="drawer_name"]').fill("")
+            f.locator('.drawer-footer [data-drawer-action="1"]').click(); page.wait_for_timeout(150)
+            check("drawer pie fijo: Guardar valida sin cerrar ni perder datos",
+                  f.locator(".drawer.has-footer").count() == 1
+                  and f.locator("[data-drawer-error]").is_visible()
+                  and "obligatorio" in f.locator("[data-drawer-error]").inner_text()
+                  and f.locator('.drawer.has-footer [name="drawer_name"]').input_value() == "",
+                  f.locator("[data-drawer-error]").inner_text() if f.locator("[data-drawer-error]").count() else "sin error")
+            f.locator('.drawer.has-footer [name="drawer_name"]').fill("Registro guardado demo")
+            f.locator('.drawer-footer [data-drawer-action="1"]').click(); page.wait_for_timeout(180)
+            check("drawer pie fijo: Guardar cierra y devuelve resultado",
+                  f.locator(".drawer.has-footer").count() == 0
+                  and "Drawer guardado: Registro guardado demo" in f.locator(".demo-output").inner_text(),
+                  f.locator(".demo-output").inner_text())
+            f.locator("[data-right-footer]").click(); page.wait_for_timeout(180)
+            f.locator('.drawer-footer [data-drawer-action="0"]').click(); page.wait_for_timeout(150)
+            check("drawer pie fijo: Cancelar cierra sin guardar",
+                  f.locator(".drawer.has-footer").count() == 0
+                  and "cancelado" in f.locator(".demo-output").inner_text().lower(),
+                  f.locator(".demo-output").inner_text())
+            f.locator("[data-right-footer]").click(); page.wait_for_timeout(180)
+            page.keyboard.press("Escape"); page.wait_for_timeout(180)
+            check("drawer pie fijo: Escape cierra y devuelve foco al disparador",
+                  f.locator(".drawer.has-footer").count() == 0
+                  and page.frames[1].evaluate("document.activeElement.hasAttribute('data-right-footer')"),
+                  page.frames[1].evaluate("document.activeElement.outerHTML.slice(0,120)"))
 
             f = open_comp("data")
             check("tabla: filtro, orden y paginación", f.locator("tbody tr").count() == 6 and "de 28" in f.locator(".pager-info").inner_text(), f.locator(".pager-info").inner_text())

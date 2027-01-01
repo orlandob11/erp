@@ -280,8 +280,8 @@ def main():
                   _ico.ok and "image/png" in (_ico.headers.get("content-type") or "") and len(_ico.body()) > 1500,
                   (_ico.status, _ico.headers.get("content-type")))
             check("hojas del Design System v14/v2 enlazadas",
-                  "kit.css?v=14" in page.content() and "design-tokens.css?v=2" in page.content()
-                  and "kit-ds.js?v=2" in page.content())
+                  "kit.css?v=15" in page.content() and "design-tokens.css?v=2" in page.content()
+                  and "kit-ds.js?v=3" in page.content())
 
             # ---------- Navegacion: panel Mas, teclado, Escape, estado activo ----------
             _top_more = page.locator("#btnMoreSections")

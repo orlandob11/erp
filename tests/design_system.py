@@ -124,11 +124,11 @@ def main():
                 "modules/inventario/app/index.html", "modules/ventas/app/index.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("kit-ds.js cargado tras kit.js en %s" % rel,
-              "kit-ds.js?v=2" in html and html.index("kit.js?v=20") < html.index("kit-ds.js?v=2"))
+              "kit-ds.js?v=3" in html and html.index("kit.js?v=20") < html.index("kit-ds.js?v=3"))
         check("spa.js v16 en %s" % rel, "spa.js?v=16" in html)
         check("tokens v2 y kit v14 en %s" % rel,
-              "design-tokens.css?v=2" in html and "kit.css?v=14" in html
-              and html.index("design-tokens.css?v=2") < html.index("kit.css?v=14"))
+              "design-tokens.css?v=2" in html and "kit.css?v=15" in html
+              and html.index("design-tokens.css?v=2") < html.index("kit.css?v=15"))
     for mod in ("gastos", "nomina", "impuestos", "_template", "contactos", "productos", "inventario", "ventas"):
         css = open(os.path.join(ROOT, "modules", mod, "app", "style.css"), encoding="utf-8").read()
         check("sin .wrap base propio en %s (overrides de escritorio permitidos)" % mod,
@@ -182,12 +182,12 @@ def main():
           'id="uiKitCard"' in _home_html and 'href="/erp/ui-kit"' in _home_html
           and '$("#uiKitCard").classList.toggle("hidden", !(me.is_super || me.role === "admin"))' in _home_js)
     check("catalogo: sin contenido fuera del kit como sistema propio",
-          "kit.css?v=14" in cat and "DESIGN_SYSTEM.md" in cat and "ui-kit/lab.js" in cat)
+          "kit.css?v=15" in cat and "DESIGN_SYSTEM.md" in cat and "ui-kit/lab.js" in cat)
     check("catalogo: sidebar + buscador + selector de viewport + frame",
           all(i in cat for i in ('id="labNav"', 'id="labSearch"', 'id="labViewport"', 'id="labFrame"',
                                  'id="labConfig"', 'id="labCompare"', 'id="labCodePanel"')))
     check("catalogo: frame aislado con las hojas reales y kit-ds",
-          "design-tokens.css?v=2" in frame and "kit.css?v=14" in frame and "kit-ds.js?v=2" in frame
+          "design-tokens.css?v=2" in frame and "kit.css?v=15" in frame and "kit-ds.js?v=3" in frame
           and "modules/gastos/style.css" in frame and "modules/impuestos/style.css" in frame)
     check("catalogo: sin scripts inline (compatible con CSP)",
           not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", cat)

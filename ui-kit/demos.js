@@ -193,17 +193,47 @@
     code: (c) => 'const modal = ERP.modal({\n  title: ' + JSON.stringify(c.title) + ',\n  message: ' + JSON.stringify(c.message) + ',\n  size: "' + (c.type === "lg" ? "lg" : "sm") + '", fullscreen: ' + (c.type === "fullscreen") + ', scroll: ' + (c.type === "scroll") + ',\n  outside: ' + c.outside + ', escape: ' + c.escape + ',\n  actions: [{label:"Cancelar",value:false},{label:"Aceptar",primary:true,value:true}]\n});\nconst result = await modal.result; // null al descartar',
   }, doc("ERP.modal({title,message/bodyHTML,size,fullscreen,scroll,outside,escape,actions,onMount})", [["result", "Promise con el value de la acción o null al cerrar."], ["close(value)", "Cierre programático; devuelve foco y libera la capa."]], {a11y: "role=dialog, aria-modal, título enlazado, focus trap, Escape solo capa superior y retorno al opener.", limitations: "bodyHTML es para markup interno confiable; message escapa texto de usuario."}));
 
-  D("overlays", "sheets", "Sheets y drawers", "Bottom sheet expandible, drawers laterales y panel no modal; apertura/cierre reales.", {
-    render: () => '<div class="action-row"><button class="btn-primary" data-sheet>Bottom sheet</button><button class="btn-ghost" data-left>Drawer izquierdo</button><button class="btn-ghost" data-right>Drawer derecho modal</button><button class="btn-ghost" data-nonmodal>Panel no modal</button></div><output class="demo-output">Sheet: arrastra el asa o doble clic para expandir. Drawer no modal no bloquea ni atrapa foco.</output><div id="demo-lab-sheet" class="sheet-backdrop hidden"><div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grip"></div><button class="sheet-close" data-sheet-close aria-label="Cerrar">' + icon("x") + '</button><h3>Detalle del gasto</h3><p>Bottom sheet real del kit. Doble clic en el título o arrastre vertical para expandir.</p><label>Nota editable<textarea rows="3">Revisado por administración.</textarea></label><div class="sheet-actions"><button class="btn-ghost" data-expand>Expandir / contraer</button><button class="btn-primary" data-sheet-close>Listo</button></div></div></div><div id="demo-lab-left" class="drawer-backdrop hidden"><aside class="drawer left" role="dialog" aria-modal="false" aria-label="Navegación"><h3>Drawer izquierdo</h3><p class="hint">Panel lateral no modal: no bloquea el fondo.</p><button class="btn-ghost" data-drawer-close>Cerrar</button></aside></div>',
+  D("overlays", "sheets", "Sheets y drawers", "Bottom sheet expandible, drawers laterales, panel no modal y drawer con pie fijo de acciones; apertura/cierre reales.", {
+    render: () => '<div class="action-row"><button class="btn-primary" data-sheet>Bottom sheet</button><button class="btn-ghost" data-left>Drawer izquierdo</button><button class="btn-ghost" data-right>Drawer derecho modal</button><button class="btn-ghost" data-right-footer>Drawer con pie fijo</button><button class="btn-ghost" data-nonmodal>Panel no modal</button></div><output class="demo-output">Sheet: arrastra el asa o doble clic para expandir. Drawer no modal no bloquea ni atrapa foco.</output><div id="demo-lab-sheet" class="sheet-backdrop hidden"><div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grip"></div><button class="sheet-close" data-sheet-close aria-label="Cerrar">' + icon("x") + '</button><h3>Detalle del gasto</h3><p>Bottom sheet real del kit. Doble clic en el título o arrastre vertical para expandir.</p><label>Nota editable<textarea rows="3">Revisado por administración.</textarea></label><div class="sheet-actions"><button class="btn-ghost" data-expand>Expandir / contraer</button><button class="btn-primary" data-sheet-close>Listo</button></div></div></div><div id="demo-lab-left" class="drawer-backdrop hidden"><aside class="drawer left" role="dialog" aria-modal="false" aria-label="Navegación"><h3>Drawer izquierdo</h3><p class="hint">Panel lateral no modal: no bloquea el fondo.</p><button class="btn-ghost" data-drawer-close>Cerrar</button></aside></div>',
     mount(root, c, ctx) {
       click(root, "[data-sheet]", () => openSheet("demo-lab-sheet")); click(root, "[data-left]", () => ERP.openDrawer("demo-lab-left"));
       click(root, "[data-expand]", () => q(root, "#demo-lab-sheet .sheet").classList.toggle("expanded"));
       click(root, "[data-right]", () => ERP.drawer({title: "Drawer derecho modal", modal: true, bodyHTML: '<p>Bloquea fondo, atrapa foco y cierra con Escape o clic exterior.</p><label>Campo editable<input value="Valor de detalle"></label>'}));
+      click(root, "[data-right-footer]", () => {
+        const out = q(root, ".demo-output");
+        const rows = Array.from({length: 15}, (_, i) => '<div class="item"><div class="item-main"><div class="item-title">Detalle ' + (i + 1) + '</div><div class="item-meta">Contenido para demostrar que el pie permanece fijo mientras el cuerpo se desplaza.</div></div></div>').join("");
+        ERP.drawer({
+          title: "Editar registro · pie fijo",
+          modal: true,
+          bodyHTML: '<p>Drawer modal con cabecera fija, cuerpo desplazable y barra inferior fija con Cancelar y Guardar (mismo patrón que el formulario de crear cotización).</p>'
+            + '<form data-drawer-form><label>Nombre del registro<input name="drawer_name" value="Registro de demostración" autofocus></label>'
+            + '<label>Descripción<textarea rows="2">Contenido editable de ejemplo.</textarea></label>'
+            + '<p class="form-err hidden" data-drawer-error role="alert"></p></form>' + rows,
+          actions: [
+            {label: "Cancelar", value: null},
+            {label: "Guardar", primary: true, keepOpen: true, onClick: (close, panel) => {
+              const input = panel.querySelector('[name="drawer_name"]');
+              const err = panel.querySelector("[data-drawer-error]");
+              if (!input || !input.value.trim()) {
+                if (err) { err.textContent = "El nombre es obligatorio."; err.classList.remove("hidden"); }
+                if (input) input.focus();
+                return false;
+              }
+              close({name: input.value.trim()});
+            }}
+          ],
+          onMount: (panel) => { const input = panel.querySelector('[name="drawer_name"]'); if (input) setTimeout(() => { try { input.focus(); } catch (e) {} }, 50); },
+          onClose: (v) => {
+            if (v && v.name) { out.textContent = "Drawer guardado: " + v.name; toast("Guardado local del drawer", {type: "success"}); }
+            else { out.textContent = "Drawer con pie fijo cancelado"; toast("Drawer cancelado"); }
+          }
+        });
+      });
       click(root, "[data-nonmodal]", () => ERP.drawer({title: "Panel no modal", modal: false, bodyHTML: '<p>aria-modal=false; el resto de la página sigue disponible y no se bloquea el scroll.</p><button class="btn-primary" data-panel-action>Acción dentro del panel</button>', onMount: (panel) => { panel.querySelector("[data-panel-action]").addEventListener("click", () => toast("Acción del panel no modal")); }}));
       ctx.clean(() => { closeSheet("demo-lab-sheet"); ERP.closeDrawer("demo-lab-left"); });
     },
-    code: () => 'openSheet("expenseSheet"); closeSheet("expenseSheet");\nERP.openDrawer("detailDrawer"); // aria-modal=false en markup\nERP.closeDrawer("detailDrawer");\nconst modalDrawer = ERP.drawer({title:"Detalle", modal:true, bodyHTML:"…"});',
-  }, doc("openSheet/closeSheet · ERP.openDrawer(id,{modal}) · ERP.drawer(opts)", [["expanded", ".sheet.expanded lleva el sheet a pantalla completa."], ["modal", "true bloquea y atrapa; false mantiene panel no modal."]], {a11y: "Sheet/drawer modal con foco gestionado; panel no modal explícitamente aria-modal=false."}));
+    code: () => 'openSheet("expenseSheet"); closeSheet("expenseSheet");\nERP.openDrawer("detailDrawer"); // aria-modal=false en markup\nERP.closeDrawer("detailDrawer");\nconst modalDrawer = ERP.drawer({title:"Detalle", modal:true, bodyHTML:"…"});\nconst formDrawer = ERP.drawer({\n  title:"Editar registro", modal:true, bodyHTML:"…",\n  actions:[{label:"Cancelar", value:null}, {label:"Guardar", primary:true, value:true}]\n});',
+  }, doc("openSheet/closeSheet · ERP.openDrawer(id,{modal}) · ERP.drawer(opts)", [["expanded", ".sheet.expanded lleva el sheet a pantalla completa."], ["modal", "true bloquea y atrapa; false mantiene panel no modal."], ["actions", "Botones de la barra fija inferior: {label, value, primary, danger, disabled, keepOpen, onClick(close,panel)}."], ["footerHTML", "HTML propio para la barra fija inferior (alternativa a actions)."]], {a11y: "Sheet/drawer modal con foco gestionado; panel no modal explícitamente aria-modal=false; pie fijo con role=group y botones reales."}));
 
   D("overlays", "floating", "Popover, dropdown, context menu y tooltip", "Flotantes anclados con posición, teclado y acciones; tooltip accesible por hover/focus.", {
     render: () => '<div class="action-row"><button class="btn-primary" data-pop>Popover</button><button class="btn-ghost" data-menu aria-haspopup="menu">Dropdown ▾</button><button class="btn-ghost" data-context>Menú contextual (clic derecho)</button><button class="btn-ghost" data-tooltip="Información complementaria visible también con foco">Tooltip hover/focus</button></div><output class="demo-output" role="status">Escape cierra solo el flotante superior y devuelve el foco al ancla.</output>',

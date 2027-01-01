@@ -570,6 +570,20 @@ input[aria-invalid="false"]{border-color:var(--success)}
 .dialog.modal-scroll .modal-body{max-height:55dvh;overflow-y:auto;padding-right:4px}
 .modal-body{min-width:0}
 .drawer-body{padding-top:4px}
+/* Drawer con pie fijo de acciones (mismo patron que el formulario de cotizacion):
+   cabecera fija, cuerpo desplazable y barra inferior siempre visible. */
+.drawer.has-footer{display:flex;flex-direction:column;overflow:hidden;padding:0}
+.drawer.has-footer .modal-head{flex:none;padding:18px 18px 8px;align-items:center}
+.drawer.has-footer .modal-head h3{margin:0 40px 0 0;overflow-wrap:anywhere}
+.drawer.has-footer .modal-x{right:14px;top:16px}
+.drawer.has-footer .drawer-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:4px 18px 16px;padding-top:4px;scroll-padding-bottom:84px}
+.drawer-footer{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;
+  padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);
+  background:var(--card);box-shadow:0 -6px 18px rgba(16,40,36,.08)}
+.drawer-footer .btn{min-height:var(--control-h);flex:0 1 auto}
+.drawer-footer .spacer{flex:1}
+@media(max-width:480px){.drawer-footer .btn{flex:1 1 auto}}
 .drawer-backdrop.drawer-nonmodal{background:rgba(10,25,22,.18)}
 .record-pick-list{display:grid;gap:8px;max-height:52dvh;overflow:auto}
 button.item.record-pick{cursor:pointer;border:1px solid var(--line);font:inherit}
