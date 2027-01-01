@@ -6319,16 +6319,34 @@ class Handler(BaseHTTPRequestHandler):
                         return True
                     term = clean_str((q.get("q") or [""])[0], 80)
                     role = clean_str((q.get("role") or [""])[0], 20)
+                    act_raw = clean_str((q.get("active") or [""])[0], 10).lower()
+                    if act_raw in ("", "todos", "all"):
+                        act_filter = None
+                    elif act_raw in ("1", "true"):
+                        act_filter = 1
+                    elif act_raw in ("0", "false"):
+                        act_filter = 0
+                    else:
+                        self.json({"error": "active invalido (true/false)"}, 400)
+                        return True
                     sql = "SELECT DISTINCT c.* FROM contacts c"
                     where = []
                     params = []
                     if role in CONTACT_ROLES:
                         sql += " JOIN contact_roles cr ON cr.contact_id=c.id AND cr.role=?"
                         params.append(role)
+                    if act_filter is not None:
+                        where.append("c.active=?")
+                        params.append(act_filter)
                     if term:
                         digits_term = re.sub(r"\D", "", term)
-                        where.append("(c.name LIKE ? COLLATE NOCASE OR c.legal_name LIKE ? COLLATE NOCASE OR c.doc_number LIKE ?)")
-                        params += ["%" + term + "%", "%" + term + "%", "%" + (digits_term or term) + "%"]
+                        like = "%" + term + "%"
+                        dlike = "%" + (digits_term or term) + "%"
+                        phone_norm = ("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone,'-',''),' ',''),'(',''),')',''),'+','')")
+                        where.append("(c.name LIKE ? COLLATE NOCASE OR c.legal_name LIKE ? COLLATE NOCASE "
+                                     "OR c.doc_number LIKE ? OR c.email LIKE ? COLLATE NOCASE "
+                                     "OR c.phone LIKE ? COLLATE NOCASE OR (?<>'' AND " + phone_norm + " LIKE ?))")
+                        params += [like, like, dlike, like, like, digits_term, dlike]
                     if where:
                         sql += " WHERE " + " AND ".join(where)
                     count_sql = "SELECT COUNT(DISTINCT c.id) FROM contacts c"
@@ -9634,6 +9652,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not user:
                     return True
                 term = qp("q")
+                lim_raw = (q.get("limit") or [""])[0]
+                if str(lim_raw).strip():
+                    try:
+                        limit = int(str(lim_raw).strip())
+                        offset = int(str((q.get("offset") or ["0"])[0]).strip())
+                    except ValueError:
+                        raise _SalesError(400, "limit/offset invalidos")
+                    if not (1 <= limit <= 200) or offset < 0:
+                        raise _SalesError(400, "limit debe estar entre 1 y 200 y offset >= 0")
+                    paginated = True
+                else:
+                    limit, offset, paginated = 500, 0, False
                 conn = self.db()
                 try:
                     where = ["p.active=1", "v.active=1"]
@@ -9641,21 +9671,51 @@ class Handler(BaseHTTPRequestHandler):
                     if term:
                         like = "%" + term + "%"
                         where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
-                                     "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE)")
-                        params.extend([like] * 4)
+                                     "OR p.description LIKE ? COLLATE NOCASE OR v.name LIKE ? COLLATE NOCASE "
+                                     "OR v.sku LIKE ? COLLATE NOCASE OR v.barcode LIKE ? COLLATE NOCASE)")
+                        params.extend([like] * 6)
+                    wsql = " WHERE " + " AND ".join(where)
+                    total = conn.execute(
+                        "SELECT COUNT(*) FROM product_variants v JOIN products p ON p.id=v.product_id" + wsql,
+                        params).fetchone()[0]
                     rows = conn.execute(
-                        "SELECT v.*, p.name AS product_name, p.code AS product_code, p.type AS product_type, "
-                        "u.code AS unit_code FROM product_variants v JOIN products p ON p.id=v.product_id "
-                        "JOIN units_of_measure u ON u.id=p.unit_id WHERE " + " AND ".join(where) +
-                        " ORDER BY p.name COLLATE NOCASE, v.name COLLATE NOCASE, v.id LIMIT 500",
-                        params).fetchall()
-                    self.json({"variants": [
-                        {"id": r["id"], "product_id": r["product_id"],
-                         "product_name": r["product_name"], "product_code": r["product_code"] or "",
-                         "product_type": r["product_type"], "variant_name": r["name"],
-                         "sku": r["sku"], "barcode": r["barcode"],
-                         "is_default": bool(r["is_default"]), "unit_code": r["unit_code"] or ""}
-                        for r in rows]})
+                        "SELECT v.*, p.name AS product_name, p.description AS product_description, "
+                        "p.code AS product_code, p.type AS product_type, p.unit_id AS unit_id, "
+                        "u.code AS unit_code, u.name AS unit_name, "
+                        "(SELECT COUNT(*) FROM product_variants v2 WHERE v2.product_id=p.id AND v2.active=1) AS variants_count "
+                        "FROM product_variants v JOIN products p ON p.id=v.product_id "
+                        "JOIN units_of_measure u ON u.id=p.unit_id" + wsql +
+                        " ORDER BY p.name COLLATE NOCASE, v.is_default DESC, v.name COLLATE NOCASE, v.id "
+                        "LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
+                    out = []
+                    for r in rows:
+                        try:
+                            attrs = json.loads(r["attributes_json"] or "{}")
+                            if not isinstance(attrs, dict):
+                                attrs = {}
+                        except Exception:
+                            attrs = {}
+                        pimg = conn.execute(
+                            "SELECT * FROM product_images WHERE product_id=? "
+                            "ORDER BY is_primary DESC, sort_order ASC, created_at ASC, id ASC LIMIT 1",
+                            (r["product_id"],)).fetchone()
+                        out.append({
+                            "id": r["id"], "product_id": r["product_id"],
+                            "product_name": r["product_name"], "product_code": r["product_code"] or "",
+                            "product_description": r["product_description"] or "",
+                            "product_type": r["product_type"], "variant_name": r["name"],
+                            "attributes": attrs, "sku": r["sku"], "barcode": r["barcode"],
+                            "is_default": bool(r["is_default"]), "unit_id": r["unit_id"],
+                            "unit_code": r["unit_code"] or "", "unit_name": r["unit_name"] or "",
+                            "variants_count": int(r["variants_count"] or 1),
+                            "primary_image": _cat_image_public(pimg) if pimg else None})
+                    resp = {"variants": out}
+                    if paginated:
+                        resp["pagination"] = {"total": total, "limit": limit, "offset": offset,
+                                              "has_more": offset + len(out) < total}
+                    else:
+                        resp["total"] = total
+                    self.json(resp)
                 finally:
                     conn.close()
                 return True

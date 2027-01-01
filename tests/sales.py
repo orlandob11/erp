@@ -153,7 +153,8 @@ def main():
 
         # ---------- contactos y productos ----------
         s, j = req(admin, "POST", "/api/contacts", {"name": "Cliente Uno SA", "type": "company",
-                                                    "roles": ["cliente"], "email": "cliente@uno.do"})
+                                                    "roles": ["cliente"], "email": "cliente@uno.do",
+                                                    "phone": "809-555-0101"})
         cli = _id(j, "contact")
         check("contacto cliente existente", s == 201 and cli, (s, j))
         s, j = req(admin, "POST", "/api/contacts", {"name": "Solo Proveedor SRL", "type": "company",
@@ -181,6 +182,39 @@ def main():
             st, jj = req(admin, "POST", "/api/inventory/movements",
                          {"variant_id": var, "warehouse_id": "wh_default", "movement_type": "in", "quantity": qty})
             check("stock inicial de producto/variante", st == 201, (st, jj))
+        # busqueda remota de clientes sobre API oficial Contactos (nombre, documento, correo, telefono)
+        s, j = req(member, "GET", "/api/contacts?role=cliente&active=true&q=cliente@uno.do")
+        check("contactos: busqueda oficial por correo devuelve cliente activo",
+              s == 200 and any(c["id"] == cli for c in j.get("contacts") or []), (s, j))
+        s, j = req(member, "GET", "/api/contacts?role=cliente&active=true&q=8095550101")
+        check("contactos: busqueda oficial por telefono normalizado devuelve cliente",
+              s == 200 and any(c["id"] == cli for c in j.get("contacts") or []), (s, j))
+        s, j = req(member, "GET", "/api/contacts?role=cliente&active=true&limit=1")
+        check("contactos: filtro active=true y paginacion para buscador remoto",
+              s == 200 and len(j.get("contacts") or []) == 1
+              and all(c["active"] for c in j.get("contacts") or [])
+              and "pagination" in j, (s, j))
+        s, j = req(member, "GET", "/api/contacts?active=maybe")
+        check("contactos: filtro active invalido -> 400", s == 400, (s, j))
+        # buscador remoto de productos/servicios por variante con paginacion e imagen
+        s, j = req(member, "GET", "/api/sales/variants?q=Laptop&limit=1&offset=0")
+        _vp0 = j.get("variants") or []
+        check("variantes: busqueda remota paginada por nombre con metadata de producto",
+              s == 200 and len(_vp0) == 1 and (j.get("pagination") or {}).get("total") == 2
+              and (j.get("pagination") or {}).get("has_more") is True
+              and _vp0[0].get("variants_count") == 2
+              and "primary_image" in _vp0[0] and "unit_code" in _vp0[0], (s, j))
+        s2, j2 = req(member, "GET", "/api/sales/variants?q=Laptop&limit=1&offset=1")
+        check("variantes: segunda pagina remota devuelve la otra variante",
+              s2 == 200 and len(j2.get("variants") or []) == 1
+              and j2["variants"][0]["id"] != _vp0[0]["id"]
+              and (j2.get("pagination") or {}).get("has_more") is False, (s2, j2))
+        s, j = req(member, "GET", "/api/sales/variants?q=zzz-no-existe&limit=8&offset=0")
+        check("variantes: busqueda sin resultados devuelve lista vacia paginada",
+              s == 200 and (j.get("variants") or []) == []
+              and (j.get("pagination") or {}).get("total") == 0, (s, j))
+        s, j = req(member, "GET", "/api/sales/variants?limit=9999")
+        check("variantes: limite de paginacion fuera de rango -> 400", s == 400, (s, j))
         s, j = req(admin, "GET", "/api/sales/payment-methods")
         pms = j.get("payment_methods") or []
         check("metodos de pago semilla disponibles (Efectivo/Transferencia/Tarjeta/Cheque)",

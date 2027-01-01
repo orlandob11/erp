@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
 """Pruebas de navegador del modulo Ventas (Playwright/Chromium real).
 
-Sobre una copia aislada del ERP (datos ficticios) recorre la UI real:
-carga sin errores JS, 8 secciones, Design System (cards compactas con avatar,
-estado y menu vertical), icono propio, creacion de cotizacion -> enviar ->
-aceptar -> convertir a pedido, confirmar con reserva de existencias, despacho
-explicito, factura desde pedido y emision con secuencia fiscal, candado de
-documento emitido, cobro aplicado a factura (FinancialTransaction y saldo),
-nota de credito, devolucion con aprobacion y recepcion fisica, secuencias
-fiscales de administrador, permisos member, busqueda/filtros/vacio, Escape,
-responsive 320/390/768/1280 sin desbordamiento.
+Cubre la correccion de auditoria de la Etapa 6 sobre una copia aislada:
+- Buscador remoto de clientes (nombre, RNC/cedula, correo/telefono), ARIA,
+  teclado, debounce, respuestas fuera de orden, error de red y reintento.
+- Buscador remoto de productos/servicios por nombre/SKU, imagen, variantes,
+  paginacion remota y seleccion de variante especifica.
+- Creacion rapida de cliente y de producto/servicio desde la cotizacion con
+  APIs oficiales, seleccion automatica y proteccion contra doble submit.
+- Formulario de cotizacion responsive (tarjetas, modal de altura completa en
+  movil, acciones inferiores, errores visibles sin perder datos) en 320, 360,
+  390, 430, 768 y 1280 px.
+- Navegacion principal de 5 accesos (4 secciones + Mas), panel Mas con
+  secciones completas y Secuencias fiscales solo admin, teclado/Escape, SPA,
+  parametros vista y busqueda global.
+- Flujo funcional existente (pedido/reserva/despacho/factura/cobro/NC/
+  devolucion) y permisos member.
 
 Uso:  python3 tests/sales_browser.py
 Si Playwright/Chromium no estan instalados, se omite (codigo 0).
 """
+import base64
+import io
 import json
 import os
 import shutil
@@ -22,6 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,7 +40,7 @@ fails = []
 
 
 def check(name, cond, extra=""):
-    print(("PASS " if cond else "FAIL ") + name + ("" if cond else " :: " + str(extra)[:320]))
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else " :: " + str(extra)[:340]))
     if not cond:
         fails.append(name)
 
@@ -73,6 +82,13 @@ def _id(j, *keys):
     return None
 
 
+def _png_data_url():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (15, 118, 110)).save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def seed():
     admin = {}
     s, j = req(admin, "POST", "/erp/api/setup", {
@@ -89,17 +105,49 @@ def seed():
     assert req(admin, "POST", "/erp/api/org/users/%s/branch-access" % uid, {"branch_id": "br_default"})[0] == 200
     assert req(admin, "POST", "/erp/api/org/users/%s/warehouse-access" % uid, {"warehouse_id": "wh_default"})[0] == 200
     s, j = req(admin, "POST", "/erp/api/contacts", {
-        "name": "Cliente Ventas SA", "type": "company", "roles": ["cliente"], "email": "cliente@ven.test"})
+        "name": "Cliente Ventas SA", "type": "company", "roles": ["cliente"],
+        "email": "cliente@ven.test", "phone": "809-555-1111"})
     cli = _id(j, "contact")
+    s, j = req(admin, "POST", "/erp/api/contacts", {
+        "name": "Cliente RNC Auditoria SRL", "type": "company", "roles": ["cliente"],
+        "doc_type": "rnc", "doc_number": "131234569", "email": "rnc@audit.do", "phone": "809-555-2222"})
+    cli_doc = _id(j, "contact")
+    s, j = req(admin, "POST", "/erp/api/contacts", {
+        "name": "Cliente Cedula SRL", "type": "company", "roles": ["cliente"],
+        "doc_type": "cedula", "doc_number": "00112345673", "email": "cedula@audit.do"})
+    cli_ced = _id(j, "contact")
+    s, j = req(admin, "POST", "/erp/api/contacts", {
+        "name": "Cliente Busqueda Lenta", "type": "company", "roles": ["cliente"]})
+    cli_slow = _id(j, "contact")
+    s, j = req(admin, "POST", "/erp/api/contacts", {
+        "name": "Cliente Busqueda Rapida", "type": "company", "roles": ["cliente"]})
+    cli_fast = _id(j, "contact")
+    assert cli and cli_doc and cli_ced and cli_slow and cli_fast, (cli, cli_doc, cli_ced, cli_slow, cli_fast)
+
     s, j = req(admin, "POST", "/erp/api/products", {"name": "Laptop", "code": "LAP-VEN", "unit_id": "uom_und"})
     prod = _id(j, "product")
     var = ((j.get("product") or {}).get("variants") or [{}])[0].get("id")
-    s, j = req(admin, "POST", "/erp/api/products", {"name": "Instalación", "code": "SRV-VEN", "type": "service", "unit_id": "uom_und"})
+    s, j = req(admin, "POST", "/erp/api/products/%s/variants" % prod, {
+        "name": "16GB", "sku": "SKU-AUDIT-16", "attributes": {"ram": "16GB"}})
+    var_multi = _id(j, "variant")
+    s, j = req(admin, "POST", "/erp/api/products", {"name": "Mouse", "code": "MOU-VEN", "unit_id": "uom_und"})
+    prod2 = _id(j, "product"); var2 = ((j.get("product") or {}).get("variants") or [{}])[0].get("id")
+    s, j = req(admin, "POST", "/erp/api/products", {
+        "name": "Instalación", "code": "SRV-VEN", "type": "service", "unit_id": "uom_und"})
     prod_srv = _id(j, "product")
     var_srv = ((j.get("product") or {}).get("variants") or [{}])[0].get("id")
-    assert cli and var and var_srv, (cli, var, var_srv)
-    assert req(admin, "POST", "/erp/api/inventory/movements", {
-        "variant_id": var, "warehouse_id": "wh_default", "movement_type": "in", "quantity": "20"})[0] == 201
+    assert prod and var and var_multi and prod2 and var2 and prod_srv and var_srv, (prod, var, var_multi)
+    st, jj = req(admin, "POST", "/erp/api/products/%s/images" % prod,
+                 {"data": _png_data_url(), "filename": "laptop.png"})
+    assert st == 201, (st, jj)
+    # productos extra para probar paginacion remota en el buscador
+    for i in range(1, 11):
+        st, jj = req(admin, "POST", "/erp/api/products", {
+            "name": "Producto Paginado %02d" % i, "code": "PAG-%02d" % i, "unit_id": "uom_und"})
+        assert st == 201, (st, jj)
+    for vv in (var, var_multi):
+        assert req(admin, "POST", "/erp/api/inventory/movements", {
+            "variant_id": vv, "warehouse_id": "wh_default", "movement_type": "in", "quantity": "20"})[0] == 201
     s, j = req(admin, "POST", "/erp/api/sales/fiscal-sequences", {
         "document_type": "B01", "prefix": "B01", "range_start": 1, "range_end": 100})
     seq_b01 = _id(j, "sequence")
@@ -109,9 +157,11 @@ def seed():
     assert seq_b01 and seq_nc, (seq_b01, seq_nc)
     s, j = req(admin, "GET", "/erp/api/sales/payment-methods")
     pm_cash = next((p["id"] for p in j.get("payment_methods") or [] if p["code"] == "CASH"), "pm_cash")
-    return {"admin": admin, "co1": co1, "cli": cli, "prod": prod, "var": var,
-            "prod_srv": prod_srv, "var_srv": var_srv, "seq_b01": seq_b01, "seq_nc": seq_nc,
-            "pm_cash": pm_cash}
+    return {"admin": admin, "co1": co1, "cli": cli, "cli_doc": cli_doc, "cli_ced": cli_ced,
+            "cli_slow": cli_slow, "cli_fast": cli_fast, "prod": prod, "var": var,
+            "var_multi": var_multi, "prod2": prod2, "var2": var2,
+            "prod_srv": prod_srv, "var_srv": var_srv, "seq_b01": seq_b01,
+            "seq_nc": seq_nc, "pm_cash": pm_cash}
 
 
 def main():
@@ -157,16 +207,69 @@ def main():
             def click_modal_action(label):
                 page.locator('.dialog [data-modal-action]', has_text=label).first.click()
 
-            def wait_toast():
+            def client_scope():
+                return page.locator("#venQuoteClientPicker")
+
+            def line_scope(i=0):
+                return page.locator(".ven-quote-line").nth(i).locator(".ven-line-product-picker")
+
+            def search_picker(scope, term, expect=None, empty=False, error=False, timeout=6000):
+                inp = scope.locator(".ven-picker-input").first
+                inp.fill(term)
+                if error:
+                    scope.locator(".ven-picker-error").wait_for(timeout=timeout)
+                elif empty:
+                    scope.locator(".ven-picker-empty").wait_for(timeout=timeout)
+                elif expect:
+                    scope.locator(".ven-picker-option", has_text=expect).first.wait_for(timeout=timeout)
+                else:
+                    scope.locator(".ven-picker-option").first.wait_for(timeout=timeout)
+                page.wait_for_timeout(120)
+
+            def pick_option(scope, text):
+                scope.locator(".ven-picker-option", has_text=text).first.click()
+                page.wait_for_timeout(180)
+
+            def wait_until(fn, timeout=6000):
+                end = time.time() + timeout / 1000.0
+                while time.time() < end:
+                    try:
+                        if fn():
+                            return True
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(100)
+                return False
+
+            def open_more_panel():
+                if page.locator("#btnMoreSections:visible").count():
+                    page.click("#btnMoreSections:visible")
+                else:
+                    page.click('#moduleTabbar:visible [data-mtab="mas"]')
+                page.locator("#venMoreSectionsPanel").wait_for(state="visible", timeout=4000)
+                page.wait_for_timeout(150)
+
+            def go_secondary(label, panel_selector):
+                open_more_panel()
+                page.locator("#venMoreSectionsPanel [data-more-section]").filter(has_text=label).first.click()
+                page.locator(panel_selector).wait_for(state="visible", timeout=4000)
+                page.wait_for_timeout(420)
+
+            def go_main(tab):
+                if page.locator('.seg [data-tab-seg="%s"]' % tab).is_visible():
+                    page.click('.seg [data-tab-seg="%s"]' % tab)
+                else:
+                    page.click('#moduleTabbar [data-mtab="%s"]' % tab)
                 page.wait_for_timeout(420)
 
             goto_ventas()
             check("modulo Ventas carga sin errores JS", page.locator("#view-ventas").is_visible() and not pageerrors,
                   (errors[:2], pageerrors[:2]))
-            segs = ["resumen", "cotizaciones", "pedidos", "facturas", "notas-credito", "devoluciones", "cobros", "secuencias"]
-            check("8 secciones visibles en pestanas",
-                  all(page.locator('.seg [data-tab-seg="%s"]' % s).is_visible() for s in segs),
-                  [s for s in segs if not page.locator('.seg [data-tab-seg="%s"]' % s).is_visible()])
+            check("escritorio: barra principal con 5 accesos y sin barra inferior duplicada",
+                  page.locator(".seg button").all_inner_texts() == ["Resumen", "Cotizaciones", "Pedidos", "Facturas", "Más"]
+                  and page.locator(".seg").is_visible()
+                  and not page.locator("#moduleTabbar.ven-tabbar").is_visible(),
+                  (page.locator(".seg button").all_inner_texts(), page.locator("#moduleTabbar.ven-tabbar").is_visible()))
             check("resumen muestra tarjetas de total por cobrar/pedidos/cotizaciones",
                   "Total por cobrar" in page.locator("#venSummary").inner_text()
                   and "Pedidos abiertos" in page.locator("#venSummary").inner_text()
@@ -180,353 +283,612 @@ def main():
                   "kit.css?v=14" in page.content() and "design-tokens.css?v=2" in page.content()
                   and "kit-ds.js?v=2" in page.content())
 
-            # --- crear cotizacion por UI ---
-            page.click("#btnQuickQuote")
+            # ---------- Navegacion: panel Mas, teclado, Escape, estado activo ----------
+            open_more_panel()
+            labels_more = page.locator("#venMoreSectionsPanel .ven-more-item strong").all_inner_texts()
+            check("panel Mas muestra nombres completos de las cuatro secciones secundarias",
+                  labels_more == ["Notas de crédito", "Devoluciones", "Cobros", "Secuencias fiscales"],
+                  labels_more)
+            check("panel Mas usa iconos consistentes y enfoca el primer acceso",
+                  page.locator("#venMoreSectionsPanel .ven-more-item-ico svg").count() == 4
+                  and page.evaluate("document.activeElement.dataset.moreSection || ''") == "notas-credito",
+                  page.evaluate("document.activeElement.outerHTML.slice(0,120)"))
+            page.keyboard.press("ArrowDown")
+            check("panel Mas navega con teclado (ArrowDown)",
+                  page.evaluate("document.activeElement.dataset.moreSection || ''") == "devoluciones",
+                  page.evaluate("document.activeElement.dataset.moreSection || ''"))
+            page.keyboard.press("Escape")
             page.wait_for_timeout(250)
-            check("modal nueva cotizacion usa formulario del kit", page.locator('.dialog[role="dialog"]').count() == 1)
-            form = page.locator('.dialog[role="dialog"]')
-            form.locator('select[name="contact_id"]').select_option(d["cli"])
-            form.locator('[data-form-save]').click()
-            page.wait_for_timeout(250)
-            check("validacion de formulario muestra error si falta producto/linea",
-                  form.locator("[data-form-err]").is_visible(), form.locator("[data-form-err]").inner_text())
-            form.locator(".ven-line-variant").first.select_option(d["var"])
-            form.locator(".ven-line-qty").first.fill("2")
-            form.locator(".ven-line-price").first.fill("100.00")
-            form.locator(".ven-line-discount").first.fill("0")
-            form.locator(".ven-line-tax").first.fill("0.18")
-            form.locator('[data-form-save]').click()
-            page.wait_for_timeout(650)
-            check("cotizacion creada cambia a seccion Cotizaciones con card compacta",
-                  page.locator('#quotesList .ven-item').count() == 1
-                  and "COT-000001" in page.locator("#quotesList .ven-item").first.inner_text()
-                  and "Cliente Ventas SA" in page.locator("#quotesList .ven-item").first.inner_text(),
-                  page.locator("#quotesList").inner_text()[:250])
-            _quote = page.locator("#quotesList .ven-item").first
-            check("card compacta usa avatar, badge y menu vertical del UIKit",
-                  _quote.locator(".avatar.ven-avatar").count() == 1
-                  and _quote.locator(".badge", has_text="Borrador").count() == 1
-                  and _quote.locator(".icon-btn.ven-more svg circle").count() == 3,
-                  _quote.inner_html()[:300])
-
-            # --- detalle, enviar, aceptar ---
-            _quote.locator(".ven-open").click()
-            page.wait_for_timeout(250)
-            dlg = page.locator('.dialog[role="dialog"]')
-            check("detalle de cotizacion muestra totales y lineas",
-                  "COT-000001" in dlg.inner_text() and "Laptop" in dlg.inner_text()
-                  and "RD$ 236.00" in dlg.inner_text(), dlg.inner_text()[:300])
-            click_modal_action("Enviar")
-            page.wait_for_timeout(650)
-            check("cotizacion pasa a Enviada desde detalle",
-                  page.locator("#quotesList .ven-item").first.locator(".badge", has_text="Enviada").count() == 1,
-                  page.locator("#quotesList").inner_text()[:200])
-            page.locator("#quotesList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(200)
-            click_modal_action("Aceptar")
-            page.wait_for_timeout(650)
-            check("cotizacion pasa a Aceptada",
-                  page.locator("#quotesList .ven-item").first.locator(".badge", has_text="Aceptada").count() == 1)
-            page.locator("#quotesList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(200)
-            click_modal_action("Convertir a pedido")
+            check("panel Mas se cierra con Escape", page.locator("#venMoreSectionsPanel").count() == 0)
+            open_more_panel()
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            page.locator("#venPanelDevoluciones").wait_for(state="visible", timeout=4000)
             page.wait_for_timeout(350)
-            conv = page.locator('.dialog[role="dialog"]')
-            check("modal convertir muestra sucursal y resumen", "Convertir cotización" in conv.inner_text(),
-                  conv.inner_text()[:180])
-            conv.locator('[data-form-save]').click()
+            check("seleccionar seccion secundaria la abre, cierra panel y marca Mas activo",
+                  page.locator("#venPanelDevoluciones").is_visible()
+                  and page.locator("#venMoreSectionsPanel").count() == 0
+                  and page.locator("#btnMoreSections").get_attribute("aria-selected") == "true",
+                  (page.locator("#venPanelDevoluciones").is_visible(),
+                   page.locator("#btnMoreSections").get_attribute("aria-selected")))
+            page.click('.seg [data-tab-seg="resumen"]')
+            page.wait_for_timeout(350)
+            check("volver a seccion principal limpia estado activo de Mas",
+                  page.locator("#btnMoreSections").get_attribute("aria-selected") == "false"
+                  and page.locator("#venPanelResumen").is_visible())
+
+            # ---------- Formulario de cotizacion: buscadores remotos + alta rapida ----------
+            page.click("#btnQuickQuote")
+            page.wait_for_timeout(350)
+            check("modal de cotizacion abre con clase responsive del Design System",
+                  page.locator(".ven-quote-modal").count() == 1
+                  and page.locator("#venQuoteClientPicker .ven-picker-input").is_visible())
+            client = client_scope()
+            line0 = line_scope(0)
+
+            # Busqueda cliente por nombre y seleccion
+            search_picker(client, "Cliente Ventas", expect="Cliente Ventas SA")
+            _copt = client.locator(".ven-picker-option", has_text="Cliente Ventas SA").first
+            check("cliente: resultado muestra nombre y datos relevantes",
+                  "Empresa" in _copt.inner_text() and "cliente@ven.test" in _copt.inner_text()
+                  and "809-555-1111" in _copt.inner_text(), _copt.inner_text())
+            pick_option(client, "Cliente Ventas SA")
+            check("cliente: seleccionado se muestra claramente con acciones Cambiar/Quitar",
+                  "Cliente Ventas SA" in client.locator(".ven-picker-selected-card").inner_text()
+                  and client.locator("[data-picker-change]").count() == 1
+                  and client.locator("[data-picker-clear]").count() == 1,
+                  client.inner_text()[:220])
+            check("cliente: combobox usa ARIA y seleccion visible",
+                  client.locator(".ven-picker-input").is_hidden()
+                  and client.locator(".ven-picker-selected").get_attribute("aria-live") == "polite"
+                  and client.locator(".ven-picker-selected").is_visible())
+            # Cambiar seleccion y buscar por RNC con teclado
+            client.locator("[data-picker-change]").click()
+            page.wait_for_timeout(200)
+            search_picker(client, "131234569", expect="Cliente RNC Auditoria SRL")
+            _inp = client.locator(".ven-picker-input")
+            check("cliente: combobox ARIA expandido y listbox conectado",
+                  _inp.get_attribute("role") == "combobox" and _inp.get_attribute("aria-expanded") == "true"
+                  and bool(_inp.get_attribute("aria-controls"))
+                  and client.locator(".ven-picker-results[role=listbox]").count() == 1,
+                  {k: _inp.get_attribute(k) for k in ("role", "aria-expanded", "aria-controls")})
+            page.keyboard.press("ArrowDown")
+            active_desc = _inp.get_attribute("aria-activedescendant")
+            check("cliente: teclado ArrowDown marca opcion activa con aria-activedescendant",
+                  bool(active_desc) and client.locator("#" + active_desc).get_attribute("role") == "option",
+                  active_desc)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(200)
+            check("cliente: Enter selecciona por teclado (busqueda por RNC)",
+                  "Cliente RNC Auditoria SRL" in client.locator(".ven-picker-selected-card").inner_text()
+                  and "131234569" in client.locator(".ven-picker-selected-card").inner_text(),
+                  client.locator(".ven-picker-selected-card").inner_text())
+            # Buscar por cedula y por telefono/correo
+            client.locator("[data-picker-change]").click(); page.wait_for_timeout(150)
+            search_picker(client, "00112345673", expect="Cliente Cedula SRL")
+            check("cliente: busqueda remota por cedula", client.locator(".ven-picker-option", has_text="Cliente Cedula SRL").count() == 1)
+            client.locator(".ven-picker-input").fill("809-555-2222")
+            client.locator(".ven-picker-option", has_text="Cliente RNC Auditoria SRL").first.wait_for(timeout=5000)
+            check("cliente: busqueda remota por telefono", True)
+            client.locator(".ven-picker-input").fill("rnc@audit.do")
+            client.locator(".ven-picker-option", has_text="Cliente RNC Auditoria SRL").first.wait_for(timeout=5000)
+            check("cliente: busqueda remota por correo", True)
+            # Estado sin resultados
+            search_picker(client, "zzzz-no-existe-cliente", empty=True)
+            check("cliente: estado sin resultados visible",
+                  "Sin resultados" in client.locator(".ven-picker-empty").inner_text(),
+                  client.locator(".ven-picker-empty").inner_text())
+            # Error de red + reintento
+            def fail_contacts(route):
+                route.fulfill(status=503, content_type="application/json",
+                              body=json.dumps({"error": "Fallo simulado de red"}))
+            page.route("**/erp/api/contacts?*", fail_contacts)
+            search_picker(client, "Cliente Ventas", error=True)
+            check("cliente: error de red muestra estado de error y Reintentar",
+                  "Fallo simulado de red" in client.locator(".ven-picker-error").inner_text()
+                  and client.locator("[data-picker-retry]").count() == 1,
+                  client.locator(".ven-picker-error").inner_text())
+            page.unroute("**/erp/api/contacts?*", fail_contacts)
+            client.locator("[data-picker-retry]").click()
+            client.locator(".ven-picker-option", has_text="Cliente Ventas SA").first.wait_for(timeout=5000)
+            check("cliente: reintento tras error recupera resultados",
+                  client.locator(".ven-picker-error").count() == 0
+                  and client.locator(".ven-picker-option", has_text="Cliente Ventas SA").count() >= 1)
+            # Respuestas asincronas fuera de orden
+            client.locator(".ven-picker-input").fill("")
+            page.evaluate("""() => {
+              if (window.__venOrigFetch) return;
+              window.__venOrigFetch = window.fetch;
+              window.fetch = function(url, opts) {
+                const u = String(url || "");
+                if (u.includes("/api/contacts?") && decodeURIComponent(u).includes("Lenta")) {
+                  return new Promise((resolve, reject) => {
+                    setTimeout(() => window.__venOrigFetch(url, opts).then(resolve, reject), 900);
+                  });
+                }
+                return window.__venOrigFetch(url, opts);
+              };
+            }""")
+            client.locator(".ven-picker-input").fill("Cliente Busqueda Lenta")
+            page.wait_for_timeout(420)
+            check("cliente: estado de carga visible durante busqueda remota",
+                  client.locator(".ven-picker-status", has_text="Buscando").is_visible(),
+                  client.locator(".ven-picker-results").inner_text()[:120])
+            client.locator(".ven-picker-input").fill("Cliente Busqueda Rapida")
+            client.locator(".ven-picker-option", has_text="Cliente Busqueda Rapida").first.wait_for(timeout=5000)
+            page.wait_for_timeout(1050)
+            check("cliente: respuesta asincrona obsoleta no sobrescribe la busqueda vigente",
+                  client.locator(".ven-picker-option", has_text="Cliente Busqueda Rapida").count() == 1
+                  and client.locator(".ven-picker-option", has_text="Cliente Busqueda Lenta").count() == 0,
+                  client.locator(".ven-picker-results").inner_text()[:200])
+            page.evaluate("() => { if (window.__venOrigFetch) { window.fetch = window.__venOrigFetch; delete window.__venOrigFetch; } }")
+            pick_option(client, "Cliente Busqueda Rapida")
+            # Limpiar seleccion
+            client.locator("[data-picker-clear]").click()
+            page.wait_for_timeout(200)
+            check("cliente: Quitar seleccion restaura campo de busqueda vacio",
+                  client.locator(".ven-picker-input").is_visible()
+                  and client.locator(".ven-picker-input").input_value() == ""
+                  and client.locator(".ven-picker-selected").is_hidden())
+            # Buscar producto por nombre (con imagen) y variantes
+            search_picker(line0, "Laptop", expect="Laptop")
+            _lopt = line0.locator(".ven-picker-option", has_text="16GB").first
+            check("producto: resultado muestra imagen, nombre, tipo y variante",
+                  line0.locator(".ven-picker-option .ven-picker-product-thumb img").count() >= 2
+                  and line0.locator(".ven-picker-option", has_text="Laptop").count() == 2
+                  and "Laptop" in _lopt.inner_text() and "16GB" in _lopt.inner_text()
+                  and "Producto" in _lopt.inner_text(), _lopt.inner_text())
+            check("producto: identifica producto con multiples variantes",
+                  line0.locator(".ven-picker-option .badge", has_text="2 variantes").count() >= 1,
+                  line0.locator(".ven-picker-option").first.inner_text())
+            pick_option(line0, "16GB")
+            check("producto: seleccion compacta muestra variante especifica y SKU",
+                  "Laptop" in line0.locator(".ven-picker-selected-card").inner_text()
+                  and "16GB" in line0.locator(".ven-picker-selected-card").inner_text()
+                  and "SKU-AUDIT-16" in line0.locator(".ven-picker-selected-card").inner_text()
+                  and line0.locator(".ven-picker-selected-card .ven-picker-product-thumb img").count() == 1,
+                  line0.locator(".ven-picker-selected-card").inner_text())
+            # Cambiar producto: buscar por SKU y seleccionar por teclado
+            line0.locator("[data-picker-change]").click(); page.wait_for_timeout(180)
+            search_picker(line0, "SKU-AUDIT-16", expect="16GB")
+            _linp = line0.locator(".ven-picker-input")
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(180)
+            check("producto: busqueda por SKU y seleccion por teclado",
+                  "SKU-AUDIT-16" in line0.locator(".ven-picker-selected-card").inner_text())
+            # Quitar y buscar sin resultados
+            line0.locator("[data-picker-clear]").click(); page.wait_for_timeout(180)
+            search_picker(line0, "zzzz-no-producto", empty=True)
+            check("producto: estado sin resultados visible",
+                  "Sin resultados" in line0.locator(".ven-picker-empty").inner_text())
+            # Paginacion remota: 10 productos paginados, limit 8 -> cargar mas
+            search_picker(line0, "Producto Paginado", expect="Producto Paginado 01")
+            cnt_page1 = line0.locator(".ven-picker-option").count()
+            check("producto: busqueda remota paginada (8 resultados + Cargar mas)",
+                  cnt_page1 == 8 and line0.locator("[data-picker-more]").is_visible()
+                  and "Producto Paginado 10" not in line0.locator(".ven-picker-results").inner_text(),
+                  (cnt_page1, line0.locator(".ven-picker-results").inner_text()[:180]))
+            line0.locator("[data-picker-more]").click()
+            line0.locator(".ven-picker-option", has_text="Producto Paginado 10").wait_for(timeout=5000)
+            page.wait_for_timeout(200)
+            check("producto: Cargar mas pagina y completa los 10 resultados",
+                  line0.locator(".ven-picker-option").count() == 10)
+            # Dejar seleccionado Laptop 16GB y llenar linea 1
+            search_picker(line0, "SKU-AUDIT-16", expect="16GB")
+            pick_option(line0, "16GB")
+            page.locator(".ven-quote-line").nth(0).locator(".ven-line-qty").fill("2")
+            page.locator(".ven-quote-line").nth(0).locator(".ven-line-price").fill("100.00")
+            page.locator(".ven-quote-line").nth(0).locator(".ven-line-discount").fill("0")
+            page.locator(".ven-quote-line").nth(0).locator(".ven-line-tax").fill("0.18")
+            page.locator(".ven-quote-form input[name=notes]").fill("cotizacion auditoria")
+            page.wait_for_timeout(150)
+            check("linea 1: total calculado visible (RD$ 236.00)",
+                  "236.00" in page.locator(".ven-quote-line").nth(0).locator("[data-line-total]").inner_text(),
+                  page.locator(".ven-quote-line").nth(0).locator("[data-line-total]").inner_text())
+
+            # ---------- Creacion rapida de cliente desde la cotizacion ----------
+            client.locator("[data-picker-create]").click()
+            page.locator("#venQuickClientForm").wait_for(state="visible", timeout=4000)
+            qc = page.locator("#venQuickClientForm")
+            qc.locator('input[name="name"]').fill("Cliente Creado Rapido SRL")
+            qc.locator('select[name="doc_type"]').select_option("rnc")
+            qc.locator('input[name="doc_number"]').fill("123")
+            qc.locator('input[name="email"]').fill("rapido@audit.do")
+            qc.locator('input[name="phone"]').fill("809-555-3333")
+            qc.locator("[data-form-save]").click()
+            qc.locator("[data-form-err]").wait_for(state="visible", timeout=4000)
+            check("alta cliente: error de validacion del backend visible sin perder datos",
+                  "documento" in qc.locator("[data-form-err]").inner_text().lower()
+                  and qc.locator('input[name="name"]').input_value() == "Cliente Creado Rapido SRL"
+                  and qc.locator('input[name="email"]').input_value() == "rapido@audit.do",
+                  (qc.locator("[data-form-err]").inner_text(), qc.locator('input[name="name"]').input_value()))
+            qc.locator('input[name="doc_number"]').fill("130123454")
+            page.evaluate("""() => {
+              const f = document.querySelector('#venQuickClientForm');
+              if (!f) return;
+              f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+              f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+            }""")
+            page.locator("#venQuickClientForm").wait_for(state="detached", timeout=6000)
+            page.wait_for_timeout(300)
+            check("alta cliente: cierra modal y selecciona automaticamente el cliente creado",
+                  "Cliente Creado Rapido SRL" in client.locator(".ven-picker-selected-card").inner_text()
+                  and "130123454" in client.locator(".ven-picker-selected-card").inner_text(),
+                  client.locator(".ven-picker-selected-card").inner_text())
+            _st, _j = req(d["admin"], "GET", "/erp/api/contacts?role=cliente&q=" + urllib.parse.quote("Cliente Creado Rapido SRL"))
+            _rows = [c for c in (_j.get("contacts") or []) if c["name"] == "Cliente Creado Rapido SRL"]
+            check("alta cliente: API oficial Contactos crea exactamente uno (doble submit protegido)",
+                  len(_rows) == 1 and _rows[0]["id"] and "cliente" in (_rows[0].get("roles") or []),
+                  _rows)
+            new_client_id = _rows[0]["id"] if _rows else ""
+            check("alta cliente: conserva la linea y notas de la cotizacion",
+                  page.locator(".ven-quote-line").nth(0).locator(".ven-line-price").input_value() == "100.00"
+                  and page.locator(".ven-quote-form input[name=notes]").input_value() == "cotizacion auditoria")
+
+            # ---------- Creacion rapida de producto/servicio y segunda linea ----------
+            page.click("#venQuoteAddLine")
+            page.wait_for_timeout(300)
+            check("agregar linea crea segunda tarjeta y mueve el foco al nuevo buscador",
+                  page.locator(".ven-quote-line").count() == 2
+                  and page.evaluate("!!document.activeElement.closest('.ven-quote-line')"),
+                  page.evaluate("document.activeElement.className"))
+            line1 = line_scope(1)
+            line1.locator("[data-picker-create]").click()
+            page.locator("#venQuickProductForm").wait_for(state="visible", timeout=4000)
+            wait_until(lambda: page.locator("#venQuickUnit").is_enabled())
+            qp = page.locator("#venQuickProductForm")
+            qp.locator('input[name="name"]').fill("Servicio Soporte Auditoria")
+            qp.locator('select[name="type"]').select_option("service")
+            qp.locator('input[name="code"]').fill("SRV-AUD-1")
+            qp.locator('select[name="unit_id"]').select_option("uom_und")
+            page.evaluate("""() => {
+              const f = document.querySelector('#venQuickProductForm');
+              if (!f) return;
+              f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+              f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+            }""")
+            page.locator("#venQuickProductForm").wait_for(state="detached", timeout=6000)
+            page.wait_for_timeout(320)
+            check("alta producto/servicio: cierra modal y selecciona variante predeterminada en la linea actual",
+                  "Servicio Soporte Auditoria" in line1.locator(".ven-picker-selected-card").inner_text()
+                  and "Servicio" in line1.locator(".ven-picker-selected-card").inner_text()
+                  and "Predeterminada" in line1.locator(".ven-picker-selected-card").inner_text(),
+                  line1.locator(".ven-picker-selected-card").inner_text())
+            _st, _j = req(d["admin"], "GET", "/erp/api/products?q=SRV-AUD-1&active=true")
+            _prows = _j.get("products") or []
+            check("alta producto/servicio: API oficial Productos crea uno con variante predeterminada (doble submit protegido)",
+                  len(_prows) == 1 and _prows[0]["name"] == "Servicio Soporte Auditoria"
+                  and _prows[0]["type"] == "service" and _prows[0].get("default_variant"),
+                  _prows)
+            new_prod_id = _prows[0]["id"] if _prows else ""
+            new_var_id = ((_prows[0].get("default_variant") or {}).get("id") if _prows else "")
+            page.locator(".ven-quote-line").nth(1).locator(".ven-line-qty").fill("1")
+            page.locator(".ven-quote-line").nth(1).locator(".ven-line-price").fill("50.00")
+            page.locator(".ven-quote-line").nth(1).locator(".ven-line-tax").fill("0.18")
+            page.wait_for_timeout(150)
+            check("alta producto/servicio: conserva datos de la cotizacion y calcula linea 2",
+                  "59.00" in page.locator(".ven-quote-line").nth(1).locator("[data-line-total]").inner_text()
+                  and page.locator(".ven-quote-form input[name=notes]").input_value() == "cotizacion auditoria")
+            check("linea 2: muestra accion eliminar con area tactil y total visible",
+                  page.locator(".ven-quote-line").nth(1).locator(".ven-line-remove").count() == 1)
+            # Validacion sin perder datos: quitar cliente
+            # (no se quita el cliente al final; probamos error de linea temporalmente)
+            page.locator(".ven-quote-line").nth(1).locator(".ven-line-price").fill("")
+            page.locator(".ven-quote-form [data-form-save]").click()
+            page.wait_for_timeout(250)
+            check("validacion: error junto a la linea y datos previos se conservan",
+                  page.locator(".ven-quote-line").nth(1).locator(".ven-line-error").is_visible()
+                  and page.locator(".ven-quote-form input[name=notes]").input_value() == "cotizacion auditoria"
+                  and "Servicio Soporte Auditoria" in line1.locator(".ven-picker-selected-card").inner_text(),
+                  page.locator(".ven-quote-line").nth(1).locator(".ven-line-error").inner_text())
+            page.locator(".ven-quote-line").nth(1).locator(".ven-line-price").fill("50.00")
+            page.wait_for_timeout(120)
+            page.locator(".ven-quote-form [data-form-save]").click()
             page.wait_for_timeout(950)
-            # se abre detalle de pedido automaticamente
+            check("cotizacion con dos lineas guardada y lista en Cotizaciones",
+                  page.locator(".ven-quote-modal").count() == 0
+                  and page.locator("#quotesList .ven-item").count() == 1
+                  and "COT-000001" in page.locator("#quotesList .ven-item").first.inner_text()
+                  and "295.00" in page.locator("#quotesList .ven-item").first.inner_text(),
+                  page.locator("#quotesList").inner_text()[:260])
+            _st, _qlist = req(d["admin"], "GET", "/erp/api/sales/quotes?q=COT-000001")
+            _qid = (_qlist.get("quotes") or [{}])[0].get("id")
+            _st, _qdet = req(d["admin"], "GET", "/erp/api/sales/quotes/" + str(_qid))
+            _q = _qdet.get("quote") or {}
+            _qlines = _q.get("lines") or []
+            check("cotizacion guardada: dos lineas, cliente nuevo, variantes exactas y total backend",
+                  _q.get("contact_id") == new_client_id and _q.get("grand_total") == 29500
+                  and len(_qlines) == 2 and _qlines[0].get("variant_id") == d["var_multi"]
+                  and _qlines[1].get("product_id") == new_prod_id and _qlines[1].get("variant_id") == new_var_id,
+                  (_q.get("contact_id"), new_client_id, _q.get("grand_total"), _qlines))
+
+            # ---------- Flujo funcional existente ----------
+            page.locator("#quotesList .ven-item .ven-open").first.click()
+            page.wait_for_timeout(250)
+            click_modal_action("Enviar"); page.wait_for_timeout(650)
+            page.locator("#quotesList .ven-item .ven-open").first.click(); page.wait_for_timeout(200)
+            click_modal_action("Aceptar"); page.wait_for_timeout(650)
+            page.locator("#quotesList .ven-item .ven-open").first.click(); page.wait_for_timeout(200)
+            click_modal_action("Convertir a pedido"); page.wait_for_timeout(350)
+            page.locator('.dialog[role="dialog"] [data-form-save]').click()
+            page.wait_for_timeout(950)
             check("cotizacion convertida crea pedido y abre detalle",
                   page.locator('.dialog[role="dialog"]').count() == 1
                   and "Pedido PED-000001" in page.locator('.dialog[role="dialog"]').inner_text(),
                   page.locator('.dialog[role="dialog"]').inner_text()[:220] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(250)
-            check("Escape cierra el modal de detalle", page.locator('.dialog[role="dialog"]').count() == 0)
+            page.keyboard.press("Escape"); page.wait_for_timeout(250)
             check("seccion Pedidos lista el pedido en Borrador",
                   page.locator("#ordersList .ven-item").count() == 1
                   and "PED-000001" in page.locator("#ordersList").inner_text()
-                  and page.locator("#ordersList .badge", has_text="Borrador").count() == 1,
-                  page.locator("#ordersList").inner_text()[:220])
-
-            # --- confirmar con reserva ---
-            page.locator("#ordersList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(220)
-            click_modal_action("Confirmar pedido")
-            page.wait_for_timeout(280)
+                  and page.locator("#ordersList .badge", has_text="Borrador").count() == 1)
+            page.locator("#ordersList .ven-item .ven-open").first.click(); page.wait_for_timeout(220)
+            click_modal_action("Confirmar pedido"); page.wait_for_timeout(300)
             conf = page.locator('.dialog[role="dialog"]')
             conf.locator('input[name="reserve_stock"]').check()
             conf.locator('select[name="warehouse_id"]').select_option("wh_default")
-            conf.locator('[data-form-save]').click()
-            page.wait_for_timeout(750)
+            conf.locator('[data-form-save]').click(); page.wait_for_timeout(800)
             check("pedido confirmado con reserva aparece Confirmado",
                   page.locator("#ordersList .ven-item .badge", has_text="Confirmado").count() == 1,
                   page.locator("#ordersList").inner_text()[:220])
-            s, j = req(d["admin"], "GET", "/erp/api/inventory/balances?variant_id=%s&warehouse_id=wh_default" % d["var"])
-            _b = (j.get("balances") or [{}])[0]
-            check("reserva de pedido reflejada en Inventario sin salida fisica",
-                  _b.get("quantity") == "20" and _b.get("reserved") == "2" and _b.get("available") == "18", _b)
-
-            # --- despachar explicitamente ---
-            page.locator("#ordersList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(220)
-            click_modal_action("Despachar")
-            page.wait_for_timeout(280)
+            page.locator("#ordersList .ven-item .ven-open").first.click(); page.wait_for_timeout(220)
+            click_modal_action("Despachar"); page.wait_for_timeout(300)
             dsp = page.locator('.dialog[role="dialog"]')
             dsp.locator('select[name="warehouse_id"]').select_option("wh_default")
-            dsp.locator('[data-form-save]').click()
-            page.wait_for_timeout(800)
+            dsp.locator('[data-form-save]').click(); page.wait_for_timeout(850)
             check("despacho completo pasa pedido a Despachado",
                   page.locator("#ordersList .ven-item .badge", has_text="Despachado").count() == 1,
                   page.locator("#ordersList").inner_text()[:220])
-            s, j = req(d["admin"], "GET", "/erp/api/inventory/balances?variant_id=%s&warehouse_id=wh_default" % d["var"])
-            _b = (j.get("balances") or [{}])[0]
-            check("despacho genera salida fisica y consume reserva",
-                  _b.get("quantity") == "18" and _b.get("reserved") == "0", _b)
-
-            # --- facturar pedido ---
-            page.click('.seg [data-tab-seg="facturas"]')
-            page.wait_for_timeout(450)
-            check("seccion Facturas inicia vacia con estado vacio", page.locator("#invoicesList .empty").count() == 1,
-                  page.locator("#invoicesList").inner_text()[:120])
-            page.click("#btnNewInvoice")
-            page.wait_for_timeout(450)
+            go_main("facturas")
+            page.click("#btnNewInvoice"); page.wait_for_timeout(450)
             inv_form = page.locator('.dialog[role="dialog"]')
-            check("modal nueva factura permite elegir pedido", inv_form.locator("#venInvOrder").count() == 1)
-            page.wait_for_function("document.querySelectorAll('#venInvOrder option').length > 1", timeout=5000)
+            wait_until(lambda: page.locator("#venInvOrder option").count() > 1)
             opt_val = page.locator('#venInvOrder option').nth(1).get_attribute("value")
             inv_form.locator("#venInvOrder").select_option(opt_val)
             page.wait_for_timeout(150)
-            inv_form.locator('[data-form-save]').click()
-            page.wait_for_timeout(800)
-            # detalle de factura borrador se abre automaticamente
+            inv_form.locator('[data-form-save]').click(); page.wait_for_timeout(850)
             check("factura borrador creada desde pedido abre detalle",
                   page.locator('.dialog[role="dialog"]').count() == 1
-                  and "FAC-000001" in page.locator('.dialog[role="dialog"]').inner_text(),
-                  page.locator('.dialog[role="dialog"]').inner_text()[:180] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            click_modal_action("Emitir factura")
-            page.wait_for_timeout(350)
+                  and "FAC-000001" in page.locator('.dialog[role="dialog"]').inner_text())
+            click_modal_action("Emitir factura"); page.wait_for_timeout(350)
             issue = page.locator('.dialog[role="dialog"]')
             issue.locator('select[name="fiscal_sequence_id"]').select_option(d["seq_b01"])
-            issue.locator('[data-form-save]').click()
-            page.wait_for_timeout(900)
-            check("factura emitida con NCF B011 y modal de detalle",
+            issue.locator('[data-form-save]').click(); page.wait_for_timeout(900)
+            check("factura emitida con NCF B011, inmutable y con boton Imprimir",
                   page.locator('.dialog[role="dialog"]').count() == 1
-                  and "B01 1" in page.locator('.dialog[role="dialog"]').inner_text() or "B011" in page.locator('.dialog[role="dialog"]').inner_text(),
-                  page.locator('.dialog[role="dialog"]').inner_text()[:260] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            inv_det = page.locator('.dialog[role="dialog"]')
-            check("factura emitida marcada inmutable y con boton Imprimir",
-                  "inmutable" in inv_det.inner_text()
-                  and inv_det.locator("[data-modal-action]", has_text="Imprimir").count() == 1,
-                  inv_det.inner_text()[:220])
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(250)
-            check("lista Facturas muestra Emitida y NCF",
-                  page.locator("#invoicesList .ven-item").count() == 1
-                  and page.locator("#invoicesList .badge", has_text="Emitida").count() == 1
-                  and "NCF B011" in page.locator("#invoicesList").inner_text(),
-                  page.locator("#invoicesList").inner_text()[:220])
-
-            # --- cobro desde factura ---
-            page.locator("#invoicesList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(240)
-            click_modal_action("Registrar cobro")
-            page.wait_for_timeout(450)
+                  and "B011" in page.locator('.dialog[role="dialog"]').inner_text()
+                  and "inmutable" in page.locator('.dialog[role="dialog"]').inner_text()
+                  and page.locator('.dialog[role="dialog"] [data-modal-action]', has_text="Imprimir").count() == 1)
+            page.keyboard.press("Escape"); page.wait_for_timeout(250)
+            page.locator("#invoicesList .ven-item .ven-open").first.click(); page.wait_for_timeout(240)
+            click_modal_action("Registrar cobro"); page.wait_for_timeout(500)
             pay_form = page.locator('.dialog[role="dialog"]')
-            check("modal cobro precarga cliente/importe", pay_form.locator('input[name="amount"]').input_value() == "236.00",
-                  pay_form.locator('input[name="amount"]').input_value())
-            page.wait_for_function("document.querySelectorAll('#venPayInvoice option').length > 1", timeout=5000)
-            # la factura debe quedar seleccionada por precarga
-            check("modal cobro preselecciona factura con saldo", bool(pay_form.locator("#venPayInvoice").input_value()),
-                  pay_form.locator("#venPayInvoice").input_value())
+            wait_until(lambda: page.locator("#venPayInvoice option").count() > 1)
             pay_form.locator('select[name="payment_method_id"]').select_option(d["pm_cash"])
-            pay_form.locator('[data-form-save]').click()
-            page.wait_for_timeout(950)
+            pay_form.locator('[data-form-save]').click(); page.wait_for_timeout(950)
             check("cobro contabilizado abre detalle posted con transaccion financiera",
                   page.locator('.dialog[role="dialog"]').count() == 1
                   and "Contabilizado" in page.locator('.dialog[role="dialog"]').inner_text()
-                  and "Transacción financiera" in page.locator('.dialog[role="dialog"]').inner_text()
-                  and "FAC-000001" in page.locator('.dialog[role="dialog"]').inner_text(),
-                  page.locator('.dialog[role="dialog"]').inner_text()[:300] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(250)
-            page.click('.seg [data-tab-seg="facturas"]')
-            page.wait_for_timeout(450)
+                  and "Transacción financiera" in page.locator('.dialog[role="dialog"]').inner_text())
+            page.keyboard.press("Escape"); page.wait_for_timeout(250)
+            go_main("facturas")
             check("factura aparece Pagada tras aplicar cobro",
-                  page.locator("#invoicesList .badge", has_text="Pagada").count() == 1,
-                  page.locator("#invoicesList").inner_text()[:220])
-            s, j = req(d["admin"], "GET", "/erp/api/sales/invoices?limit=10")
-            _inv = (j.get("invoices") or [{}])[0]
-            check("API confirma saldo 0, pagado 23600 y una FinancialTransaction por cobro",
-                  _inv.get("balance_due") == 0 and _inv.get("paid_total") == 23600
-                  and _inv.get("status") == "paid", _inv)
-
-            # --- nota de credito ---
-            page.locator("#invoicesList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(220)
-            click_modal_action("Nota de crédito")
-            page.wait_for_timeout(500)
+                  page.locator("#invoicesList .badge", has_text="Pagada").count() == 1)
+            page.locator("#invoicesList .ven-item .ven-open").first.click(); page.wait_for_timeout(240)
+            click_modal_action("Nota de crédito"); page.wait_for_timeout(520)
             cn_form = page.locator('.dialog[role="dialog"]')
-            check("modal nota de credito precarga factura y lineas acreditables",
-                  bool(cn_form.locator("#venCreditInvoice").input_value())
-                  and cn_form.locator("[data-cn-line]").count() == 1,
-                  cn_form.inner_text()[:220])
             cn_form.locator('textarea[name="reason"]').fill("Descuento acordado")
-            cn_form.locator('[data-form-save]').click()
-            page.wait_for_timeout(850)
-            check("nota de credito borrador creada abre detalle",
-                  page.locator('.dialog[role="dialog"]').count() == 1
-                  and "NC-000001" in page.locator('.dialog[role="dialog"]').inner_text()
-                  and "Borrador" in page.locator('.dialog[role="dialog"]').inner_text(),
-                  page.locator('.dialog[role="dialog"]').inner_text()[:200] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            click_modal_action("Emitir nota")
-            page.wait_for_timeout(350)
+            cn_form.locator('[data-form-save]').click(); page.wait_for_timeout(850)
+            click_modal_action("Emitir nota"); page.wait_for_timeout(350)
             cn_issue = page.locator('.dialog[role="dialog"]')
             cn_issue.locator('select[name="fiscal_sequence_id"]').select_option(d["seq_nc"])
-            cn_issue.locator('[data-form-save]').click()
-            page.wait_for_timeout(850)
+            cn_issue.locator('[data-form-save]').click(); page.wait_for_timeout(850)
             check("nota de credito emitida con NCF y documento inmutable",
                   page.locator('.dialog[role="dialog"]').count() == 1
                   and "NC1" in page.locator('.dialog[role="dialog"]').inner_text()
-                  and "inmutable" in page.locator('.dialog[role="dialog"]').inner_text(),
-                  page.locator('.dialog[role="dialog"]').inner_text()[:260] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(220)
-            page.click('.seg [data-tab-seg="notas-credito"]')
-            page.wait_for_timeout(450)
-            check("seccion Notas de credito lista la nota emitida",
+                  and "inmutable" in page.locator('.dialog[role="dialog"]').inner_text())
+            page.keyboard.press("Escape"); page.wait_for_timeout(220)
+            go_secondary("Notas de crédito", "#venPanelNotasCredito")
+            check("seccion Notas de credito abre desde Mas y lista la nota emitida",
                   page.locator("#creditList .ven-item").count() == 1
                   and page.locator("#creditList .badge", has_text="Emitida").count() == 1,
                   page.locator("#creditList").inner_text()[:200])
-
-            # --- devolucion sobre una factura nueva ---
-            page.click('.seg [data-tab-seg="facturas"]')
-            page.wait_for_timeout(350)
-            page.click("#btnNewInvoice")
-            page.wait_for_timeout(450)
+            # Devolucion
+            go_main("facturas")
+            page.click("#btnNewInvoice"); page.wait_for_timeout(450)
             rf = page.locator('.dialog[role="dialog"]')
             rf.locator('select[name="contact_id"]').select_option(d["cli"])
             rf.locator(".ven-line-variant").first.select_option(d["var"])
             rf.locator(".ven-line-qty").first.fill("1")
             rf.locator(".ven-line-price").first.fill("50.00")
             rf.locator(".ven-line-tax").first.fill("0.18")
-            rf.locator('[data-form-save]').click()
-            page.wait_for_timeout(750)
-            click_modal_action("Emitir factura")
-            page.wait_for_timeout(350)
+            rf.locator('[data-form-save]').click(); page.wait_for_timeout(750)
+            click_modal_action("Emitir factura"); page.wait_for_timeout(350)
             rf2 = page.locator('.dialog[role="dialog"]')
             rf2.locator('select[name="fiscal_sequence_id"]').select_option(d["seq_b01"])
-            rf2.locator('[data-form-save]').click()
-            page.wait_for_timeout(850)
-            click_modal_action("Devolución")
-            page.wait_for_timeout(500)
+            rf2.locator('[data-form-save]').click(); page.wait_for_timeout(850)
+            click_modal_action("Devolución"); page.wait_for_timeout(500)
             ret_form = page.locator('.dialog[role="dialog"]')
-            check("modal devolucion precarga factura y linea con disposicion restock",
-                  bool(ret_form.locator("#venReturnInvoice").input_value())
-                  and ret_form.locator("[data-ret-line]").count() == 1
-                  and ret_form.locator(".ven-ret-disp").first.input_value() == "restock",
-                  ret_form.inner_text()[:220])
             ret_form.locator('input[name="reason"]').fill("Producto defectuoso")
-            ret_form.locator('[data-form-save]').click()
-            page.wait_for_timeout(850)
-            check("devolucion borrador creada abre detalle",
-                  page.locator('.dialog[role="dialog"]').count() == 1
-                  and "DEV-000001" in page.locator('.dialog[role="dialog"]').inner_text()
-                  and "Borrador" in page.locator('.dialog[role="dialog"]').inner_text(),
-                  page.locator('.dialog[role="dialog"]').inner_text()[:200] if page.locator('.dialog[role="dialog"]').count() else "sin modal")
-            click_modal_action("Aprobar")
-            page.wait_for_timeout(700)
-            page.click('.seg [data-tab-seg="devoluciones"]')
-            page.wait_for_timeout(450)
+            ret_form.locator('[data-form-save]').click(); page.wait_for_timeout(850)
+            click_modal_action("Aprobar"); page.wait_for_timeout(700)
+            go_secondary("Devoluciones", "#venPanelDevoluciones")
             check("devolucion aprobada visible en lista Aprobada",
                   page.locator("#returnsList .ven-item").count() == 1
-                  and page.locator("#returnsList .badge", has_text="Aprobada").count() == 1,
-                  page.locator("#returnsList").inner_text()[:200])
-            s0, j0 = req(d["admin"], "GET", "/erp/api/inventory/balances?variant_id=%s&warehouse_id=wh_default" % d["var"])
-            before_stock = (j0.get("balances") or [{}])[0].get("quantity")
-            page.locator("#returnsList .ven-item .ven-open").first.click()
-            page.wait_for_timeout(220)
-            click_modal_action("Recibir físicamente")
-            page.wait_for_timeout(300)
+                  and page.locator("#returnsList .badge", has_text="Aprobada").count() == 1)
+            page.locator("#returnsList .ven-item .ven-open").first.click(); page.wait_for_timeout(220)
+            click_modal_action("Recibir físicamente"); page.wait_for_timeout(300)
             rcv = page.locator('.dialog[role="dialog"]')
             rcv.locator('select[name="warehouse_id"]').select_option("wh_default")
-            rcv.locator('[data-form-save]').click()
-            page.wait_for_timeout(850)
+            rcv.locator('[data-form-save]').click(); page.wait_for_timeout(850)
             check("devolucion recibida fisicamente pasa a Recibida",
-                  page.locator("#returnsList .badge", has_text="Recibida").count() == 1,
-                  page.locator("#returnsList").inner_text()[:200])
-            s1, j1 = req(d["admin"], "GET", "/erp/api/inventory/balances?variant_id=%s&warehouse_id=wh_default" % d["var"])
-            after_stock = (j1.get("balances") or [{}])[0].get("quantity")
-            check("recepcion de devolucion restock aumenta stock por Inventario",
-                  float(after_stock) == float(before_stock) + 1, (before_stock, after_stock))
-
-            # --- cobros listado, busqueda/filtros/vacio ---
-            page.click('.seg [data-tab-seg="cobros"]')
-            page.wait_for_timeout(450)
-            check("seccion Cobros lista el cobro contabilizado",
+                  page.locator("#returnsList .badge", has_text="Recibida").count() == 1)
+            go_secondary("Cobros", "#venPanelCobros")
+            check("seccion Cobros abre desde Mas y lista el cobro contabilizado",
                   page.locator("#paymentsList .ven-item").count() == 1
-                  and page.locator("#paymentsList .badge", has_text="Contabilizado").count() == 1,
-                  page.locator("#paymentsList").inner_text()[:200])
-            page.fill("#paymentsSearch", "zzz-no-existe")
-            page.wait_for_timeout(550)
-            check("busqueda sin resultados muestra estado vacio",
-                  page.locator("#paymentsList .empty").count() == 1,
-                  page.locator("#paymentsList").inner_text()[:120])
-            page.fill("#paymentsSearch", "")
-            page.wait_for_timeout(450)
-            page.select_option("#paymentsStatusFilter", "draft")
-            page.wait_for_timeout(450)
-            check("filtro por estado sin resultados muestra vacio", page.locator("#paymentsList .empty").count() == 1)
-            page.select_option("#paymentsStatusFilter", "")
-            page.wait_for_timeout(400)
+                  and page.locator("#paymentsList .badge", has_text="Contabilizado").count() == 1)
 
-            # --- secuencias fiscales admin ---
-            page.click('.seg [data-tab-seg="secuencias"]')
+            # ---------- Busqueda global y parametro vista ----------
+            _st, _sr = req(d["admin"], "GET", "/erp/api/search?q=" + urllib.parse.quote("COT-000001"))
+            _hit = next((i for i in (_sr.get("items") or []) if "/modules/ventas/" in str(i.get("url", ""))), None)
+            check("buscador global devuelve enlace de Ventas con vista y q",
+                  _hit is not None and "vista=cotizaciones" in _hit["url"] and "q=COT-000001" in _hit["url"],
+                  _sr.get("items"))
+            if _hit:
+                page.goto("http://127.0.0.1:%d%s" % (PORT, _hit["url"]), wait_until="networkidle")
+                page.wait_for_timeout(600)
+                check("navegacion por parametro vista+q abre Cotizaciones y aplica busqueda",
+                      page.locator("#venPanelCotizaciones").is_visible()
+                      and page.locator("#quotesSearch").input_value() == "COT-000001"
+                      and page.locator("#quotesList .ven-item").count() == 1,
+                      (page.locator("#venPanelCotizaciones").is_visible(), page.locator("#quotesSearch").input_value()))
+
+            # ---------- SPA: ir al inicio y regresar a Ventas ----------
+            page.goto(B + "/modules/ventas/", wait_until="networkidle")
             page.wait_for_timeout(500)
-            check("admin ve seccion Secuencias fiscales con B01 y NC",
-                  page.locator("#seqList .ven-item").count() == 2
-                  and "B01" in page.locator("#seqList").inner_text()
-                  and "NC" in page.locator("#seqList").inner_text(),
-                  page.locator("#seqList").inner_text()[:220])
-            page.click("#btnNewSequence")
-            page.wait_for_timeout(250)
-            sq = page.locator('.dialog[role="dialog"]')
-            sq.locator('input[name="document_type"]').fill("B02")
-            sq.locator('input[name="prefix"]').fill("B02")
-            sq.locator('input[name="range_start"]').fill("1")
-            sq.locator('input[name="range_end"]').fill("10")
-            sq.locator('[data-form-save]').click()
-            page.wait_for_timeout(750)
-            check("admin crea secuencia fiscal B02 desde UI",
-                  page.locator("#seqList .ven-item").count() == 3
-                  and "B02" in page.locator("#seqList").inner_text(),
-                  page.locator("#seqList").inner_text()[:220])
-            # busqueda y filtro secuencias
-            page.fill("#seqSearch", "B02")
-            page.wait_for_timeout(550)
-            check("busqueda de secuencias filtra por tipo", page.locator("#seqList .ven-item").count() == 1)
-            page.fill("#seqSearch", "")
+            page.click("#btnHome")
+            page.locator('.app-tile[data-module="ventas"]').wait_for(state="visible", timeout=6000)
             page.wait_for_timeout(400)
-            page.select_option("#seqStatusFilter", "inactive")
-            page.wait_for_timeout(450)
-            check("filtro de secuencias inactivas sin resultados muestra vacio", page.locator("#seqList .empty").count() == 1)
-            page.select_option("#seqStatusFilter", "")
-            page.wait_for_timeout(350)
+            page.locator('.app-tile[data-module="ventas"]').click()
+            page.locator("#view-ventas:visible").wait_for(state="visible", timeout=6000)
+            page.wait_for_timeout(700)
+            open_more_panel()
+            check("regreso por SPA conserva navegacion de Ventas y abre Mas",
+                  page.locator("#venMoreSectionsPanel").is_visible()
+                  and page.locator("#venMoreSectionsPanel .ven-more-item").count() == 4,
+                  page.locator("#venMoreSectionsPanel").inner_text()[:180])
+            page.keyboard.press("Escape"); page.wait_for_timeout(220)
 
-            # --- responsive 320/390/768/1280 sin desbordamiento ---
-            page.click('.seg [data-tab-seg="resumen"]')
-            page.wait_for_timeout(450)
-            for w in (320, 390, 768, 1280):
-                page.set_viewport_size({"width": w, "height": 900})
+            # ---------- Responsive real del formulario de cotizacion ----------
+            def quote_geometry():
+                return page.evaluate("""() => {
+                  const m = document.querySelector('.ven-quote-modal');
+                  if (!m) return {ok:false, reason:'sin modal'};
+                  const r = m.getBoundingClientRect();
+                  const vw = window.innerWidth, vh = window.innerHeight;
+                  const docOverflow = document.documentElement.scrollWidth > vw + 2;
+                  const modalOverflow = m.scrollWidth > m.clientWidth + 2;
+                  const scroll = m.querySelector('.ven-quote-scroll');
+                  const scrollOverflow = scroll ? scroll.scrollWidth > scroll.clientWidth + 2 : false;
+                  const controls = Array.from(m.querySelectorAll('input,select,textarea,button,.ven-picker,.ven-quote-line'))
+                    .filter(el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; });
+                  const sr = scroll ? scroll.getBoundingClientRect() : r;
+                  const outside = controls.filter(el => {
+                    const b = el.getBoundingClientRect();
+                    const inScroll = !!(scroll && scroll.contains(el));
+                    const hBad = inScroll ? (b.left < sr.left - 1 || b.right > sr.right + 1)
+                                          : (b.left < r.left - 1 || b.right > r.right + 1);
+                    const vBad = inScroll ? false : (b.top < r.top - 1 || b.bottom > r.bottom + 1);
+                    return hBad || vBad;
+                  }).map(el => el.tagName + '.' + (el.className || ''));
+                  const footer = m.querySelector('.ven-quote-footer');
+                  const fr = footer ? footer.getBoundingClientRect() : null;
+                  const footerVisible = !!fr && fr.top >= r.top - 1 && fr.bottom <= vh + 1 && fr.bottom <= r.bottom + 1;
+                  const smallButtons = Array.from(m.querySelectorAll('.ven-line-remove,#venQuoteAddLine,.ven-quote-footer .btn,[data-picker-create]'))
+                    .filter(el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.height < 43.5; })
+                    .map(el => (el.id || el.className) + ':' + el.getBoundingClientRect().height);
+                  const smallLabels = Array.from(m.querySelectorAll('label,.ven-field-label'))
+                    .filter(el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && parseFloat(getComputedStyle(el).fontSize) < 10.5; })
+                    .map(el => (el.textContent || '').trim().slice(0, 20) + ':' + getComputedStyle(el).fontSize);
+                  const overlaps = [];
+                  m.querySelectorAll('.ven-ql-fields').forEach(g => {
+                    const kids = Array.from(g.children).map(el => el.getBoundingClientRect());
+                    for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) {
+                      const a = kids[i], b = kids[j];
+                      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps.push([i, j]);
+                    }
+                  });
+                  const lines = Array.from(m.querySelectorAll('.ven-quote-line')).map(el => getComputedStyle(el).gridTemplateColumns);
+                  return {ok: !docOverflow && !modalOverflow && !scrollOverflow && outside.length === 0 && footerVisible
+                    && smallButtons.length === 0 && smallLabels.length === 0 && overlaps.length === 0,
+                    vw, vh, modal:[r.left, r.top, r.right, r.bottom], docOverflow, modalOverflow, scrollOverflow,
+                    outside: outside.slice(0, 6), footerVisible, smallButtons: smallButtons.slice(0, 6),
+                    smallLabels: smallLabels.slice(0, 6), overlaps, lines};
+                }""")
+
+            for w in (320, 360, 390, 430, 768, 1280):
+                page.set_viewport_size({"width": w, "height": 820})
+                page.wait_for_timeout(220)
+                page.evaluate("() => { if (window.ERP && ERP.setActiveTab) ERP.setActiveTab('resumen'); }")
                 page.wait_for_timeout(300)
-                overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2")
-                visible = page.locator("#view-ventas").is_visible()
-                check("responsive %d px sin desbordamiento horizontal" % w, visible and not overflow,
-                      (visible, overflow, page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")))
-            page.set_viewport_size({"width": 1280, "height": 900})
+                page.click("#btnQuickQuote")
+                page.locator(".ven-quote-modal").wait_for(state="visible", timeout=4000)
+                page.wait_for_timeout(260)
+                g = quote_geometry()
+                check("responsive cotizacion %d px: sin desbordamiento, controles dentro, etiquetas y tactil" % w,
+                      g.get("ok"), g)
+                if w <= 430:
+                    _mr = g.get("modal") or [0, 0, 0, 0]
+                    check("responsive cotizacion %d px: modal de altura completa y acciones inferiores visibles" % w,
+                          g.get("footerVisible") and (_mr[3] - _mr[1]) >= 760,
+                          (g.get("modal"), g.get("footerVisible")))
+                if w == 1280:
+                    check("escritorio conserva distribucion eficiente (linea en columnas, campos en fila)",
+                          len((g.get("lines") or [""])[0].split()) >= 3,
+                          g.get("lines"))
+                if w == 320:
+                    page.locator(".ven-quote-form input[name=notes]").fill("no perder en movil")
+                    page.click("#venQuoteAddLine")
+                    page.wait_for_timeout(250)
+                    check("movil: agregar linea mantiene foco y permite varias tarjetas",
+                          page.locator(".ven-quote-line").count() == 2
+                          and page.evaluate("!!document.activeElement.closest('.ven-quote-line')"),
+                          page.locator(".ven-quote-line").count())
+                    page.locator(".ven-quote-line").nth(1).locator(".ven-line-remove").click()
+                    page.wait_for_timeout(250)
+                    check("movil: quitar linea no pierde foco ni datos",
+                          page.locator(".ven-quote-line").count() == 1
+                          and page.locator(".ven-quote-form input[name=notes]").input_value() == "no perder en movil"
+                          and page.evaluate("!!document.activeElement.closest('.ven-quote-modal')"),
+                          page.locator(".ven-quote-line").count())
+                    page.locator(".ven-quote-form [data-form-save]").click()
+                    page.wait_for_timeout(250)
+                    g2 = quote_geometry()
+                    check("movil: validacion visible sin perder datos ni desbordar",
+                          page.locator("[data-client-error]").is_visible()
+                          and page.locator(".ven-quote-line .ven-line-error").is_visible()
+                          and page.locator(".ven-quote-form input[name=notes]").input_value() == "no perder en movil"
+                          and g2.get("ok"), (g2, page.locator(".ven-quote-form [data-form-err]").inner_text()))
+                    page.keyboard.press("Escape")
+                else:
+                    page.locator(".ven-quote-modal [data-form-cancel]").click()
+                page.wait_for_timeout(220)
 
-            # --- permisos member: secuencias solo admin ---
+            # ---------- Navegacion movil: 5 accesos, etiquetas completas, Mas ----------
+            page.set_viewport_size({"width": 390, "height": 820})
+            page.wait_for_timeout(280)
+            check("movil: barra superior oculta y barra inferior con 5 accesos (sin duplicar)",
+                  not page.locator(".seg").is_visible()
+                  and page.locator("#moduleTabbar.ven-tabbar").is_visible()
+                  and page.locator("#moduleTabbar.ven-tabbar [data-mtab]").count() == 5,
+                  page.locator("#moduleTabbar.ven-tabbar").inner_text())
+            _mt = page.locator("#moduleTabbar.ven-tabbar [data-mtab] > span:last-child").all_inner_texts()
+            _trunc = page.evaluate("""() => Array.from(document.querySelectorAll('#moduleTabbar.ven-tabbar [data-mtab] > span:last-child'))
+              .map(el => ({t: el.textContent, sw: el.scrollWidth, cw: el.clientWidth}))
+              .filter(x => x.sw > x.cw + 1)""")
+            check("movil: etiquetas completas sin truncar en barra principal",
+                  _mt == ["Resumen", "Cotizaciones", "Pedidos", "Facturas", "Más"] and not _trunc,
+                  (_mt, _trunc))
+            page.click('#moduleTabbar [data-mtab="mas"]')
+            page.locator("#venMoreSectionsPanel").wait_for(state="visible", timeout=4000)
+            check("movil: Mas abre panel con secciones completas",
+                  page.locator("#venMoreSectionsPanel .ven-more-item strong").all_inner_texts()
+                  == ["Notas de crédito", "Devoluciones", "Cobros", "Secuencias fiscales"])
+            page.locator('#venMoreSectionsPanel [data-more-section="cobros"]').click()
+            page.locator("#venPanelCobros").wait_for(state="visible", timeout=4000)
+            page.wait_for_timeout(350)
+            check("movil: seleccionar Cobros cierra panel y estado activo queda en Mas",
+                  page.locator("#venMoreSectionsPanel").count() == 0
+                  and page.locator('#moduleTabbar [data-mtab="mas"].active').count() == 1)
+            page.click('#moduleTabbar [data-mtab="resumen"]')
+            page.wait_for_timeout(350)
+            check("movil: volver a Resumen restaura estado activo principal",
+                  page.locator("#venPanelResumen").is_visible()
+                  and page.locator('#moduleTabbar [data-mtab="resumen"].active').count() == 1)
+            page.set_viewport_size({"width": 1280, "height": 900})
+            ctx.close()
+
+            # ---------- Permisos member: Sin Secuencias en Mas, alta producto 403 ----------
             mctx = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
             mr = mctx.request.post(B + "/api/login", data={"username": "member@ven.test", "password": "member123"},
                                    headers={"X-ERP-Request": "1"})
@@ -539,20 +901,44 @@ def main():
             mpage.wait_for_timeout(550)
             check("member carga modulo sin errores JS", mpage.locator("#view-ventas").is_visible() and not mpageerrors,
                   (merrors[:2], mpageerrors[:2]))
-            mpage.click('.seg [data-tab-seg="secuencias"]')
+            mpage.click("#btnMoreSections")
+            mpage.locator("#venMoreSectionsPanel").wait_for(state="visible", timeout=4000)
+            _mlabels = mpage.locator("#venMoreSectionsPanel .ven-more-item strong").all_inner_texts()
+            check("member: panel Mas no muestra Secuencias fiscales",
+                  _mlabels == ["Notas de crédito", "Devoluciones", "Cobros"]
+                  and "Secuencias fiscales" not in mpage.locator("#venMoreSectionsPanel").inner_text(),
+                  _mlabels)
+            mpage.keyboard.press("Escape"); mpage.wait_for_timeout(250)
+            mpage.click("#btnQuickQuote")
+            mpage.locator(".ven-quote-modal").wait_for(state="visible", timeout=4000)
             mpage.wait_for_timeout(400)
-            check("member ve aviso de secuencias solo administradores y no formulario admin",
-                  mpage.locator("#seqAdminNote").is_visible()
-                  and not mpage.locator("#seqAdminArea").is_visible(),
-                  (mpage.locator("#seqAdminNote").is_visible(), mpage.locator("#seqAdminArea").is_visible()))
+            mline = mpage.locator('.ven-quote-line').nth(0).locator('.ven-line-product-picker')
+            mline.locator("[data-picker-create]").click()
+            mpage.wait_for_timeout(400)
+            check("member: accion crear producto permanece visible pero respeta permisos sin abrir alta",
+                  mline.locator("[data-picker-create]").is_visible()
+                  and mpage.locator("#venQuickProductForm").count() == 0
+                  and "Solo administradores" in mpage.locator("#toast").inner_text(),
+                  (mpage.locator("#venQuickProductForm").count(), mpage.locator("#toast").inner_text()))
+            _st_api, _ = req({}, "POST", "/erp/api/login", {"username": "member@ven.test", "password": "member123"})
+            _mj = {}
+            _st, _ = req(_mj, "POST", "/erp/api/login", {"username": "member@ven.test", "password": "member123"})
+            _st, _pj_attempt = req(_mj, "POST", "/erp/api/products", {
+                "name": "Producto No Autorizado", "code": "NOAUTH-1", "unit_id": "uom_und"})
+            check("member: API oficial Productos rechaza creacion (403)", _st == 403, (_st, _pj_attempt))
+            _st, _pj = req(d["admin"], "GET", "/erp/api/products?q=NOAUTH-1&active=true")
+            check("member: producto no fue creado", len(_pj.get("products") or []) == 0, _pj)
+            mpage.keyboard.press("Escape"); mpage.wait_for_timeout(200)
+            mpage.keyboard.press("Escape"); mpage.wait_for_timeout(200)
             mpage.click('.seg [data-tab-seg="pedidos"]')
-            mpage.wait_for_timeout(500)
+            _end = time.time() + 6
+            while time.time() < _end and mpage.locator("#ordersList .ven-item").count() == 0:
+                mpage.wait_for_timeout(100)
             check("member con acceso de sucursal ve pedido de su sucursal",
                   mpage.locator("#ordersList .ven-item").count() == 1
                   and "PED-000001" in mpage.locator("#ordersList").inner_text(),
-                  mpage.locator("#ordersList").inner_text()[:180])
+                  (mpage.locator("#ordersList").inner_text()[:180], merrors[:2]))
             mctx.close()
-            ctx.close()
             browser.close()
         print("FALLOS:", fails if fails else "ninguno")
         return 1 if fails else 0

@@ -10,22 +10,19 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=14">
-<link rel="stylesheet" href="/erp/modules/ventas/style.css?v=1">
+<link rel="stylesheet" href="/erp/modules/ventas/style.css?v=2">
 </head>
 <body>
 <div id="mainView">
   <header class="topbar" data-erp-topbar data-title="Ventas"></header>
   <main class="wrap">
     <section id="view-ventas" aria-label="Ventas y facturación">
-      <div class="seg ven-seg" role="tablist" aria-label="Secciones de Ventas">
+      <div class="seg ven-seg" role="tablist" aria-label="Secciones principales de Ventas">
         <button type="button" role="tab" data-tab-seg="resumen" class="active" aria-selected="true">Resumen</button>
         <button type="button" role="tab" data-tab-seg="cotizaciones" aria-selected="false">Cotizaciones</button>
         <button type="button" role="tab" data-tab-seg="pedidos" aria-selected="false">Pedidos</button>
         <button type="button" role="tab" data-tab-seg="facturas" aria-selected="false">Facturas</button>
-        <button type="button" role="tab" data-tab-seg="notas-credito" aria-selected="false">Notas de crédito</button>
-        <button type="button" role="tab" data-tab-seg="devoluciones" aria-selected="false">Devoluciones</button>
-        <button type="button" role="tab" data-tab-seg="cobros" aria-selected="false">Cobros</button>
-        <button type="button" role="tab" data-tab-seg="secuencias" aria-selected="false">Secuencias fiscales</button>
+        <button type="button" id="btnMoreSections" class="ven-more-tab" data-more-toggle="1" aria-haspopup="dialog" aria-expanded="false">Más</button>
       </div>
 
       <!-- Resumen -->
@@ -212,7 +209,7 @@
       <p class="form-err hidden" id="venErr" role="alert"></p>
     </section>
   </main>
-  <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Ventas"></nav>
+  <nav class="module-tabbar ven-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Ventas"></nav>
 </div>
 
 <script src="/erp/app/topbar.js?v=3"></script>
@@ -220,6 +217,6 @@
 <script src="/erp/app/kit.js?v=20"></script>
 <script src="/erp/app/kit-ds.js?v=2"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/modules/ventas/script.js?v=1"></script>
+<script src="/erp/modules/ventas/script.js?v=2"></script>
 </body>
 </html>

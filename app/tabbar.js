@@ -69,16 +69,28 @@
     if (!animate) { void lens.offsetWidth; lens.style.transition = ""; }
   }
   function render() { renderBar(barEl()); }
+  function parentTabId(bar, id) {
+    var state = stateFor(bar);
+    for (var i = 0; i < state.items.length; i++) {
+      var t = state.items[i];
+      if (t.id === id && t.parent) return t.parent;
+    }
+    return id;
+  }
   function renderBar(bar) {
     if (!bar) return;
     var state = stateFor(bar);
     bar.classList.toggle("hidden", !state.items.length);
     var iconFn = window.icon;
-    bar.innerHTML = state.items.map(function (t) {
-      return '<button type="button" class="nav-btn' + (t.id === state.active ? " active" : "") + '" data-mtab="' + esc(t.id) + '">' +
+    var activeId = parentTabId(bar, state.active);
+    var visible = state.items.filter(function (t) { return !t.hidden; });
+    bar.innerHTML = visible.map(function (t) {
+      var active = t.id === activeId;
+      return '<button type="button" class="nav-btn' + (active ? " active" : "") + '" data-mtab="' + esc(t.id) + '"' +
+        (active ? ' aria-current="page"' : "") + '>' +
         '<span class="nav-ico">' + (iconFn ? iconFn(t.icon) : "") + "</span><span>" + esc(t.label) + "</span></button>";
     }).join("");
-    if (state.items.length) { ensureLens(bar); placeLens(true); }
+    if (visible.length) { ensureLens(bar); placeLens(true); }
   }
   function tabBtnAt(bar, clientX) {
     var btns = bar.querySelectorAll(".nav-btn");
@@ -162,7 +174,10 @@
      tocar los de todo el documento esconde los paneles de otros modulos
      (al volver a ese modulo nadie los re-muestra: queda en blanco). */
   function activeRoot() { return (window.ERP && ERP.activeViewEl) || document; }
-  function syncSegs(id) { syncSegsIn(activeRoot(), id); }
+  function syncSegs(id) {
+    var bar = barEl();
+    syncSegsIn(activeRoot(), parentTabId(bar, id));
+  }
   function syncSegsIn(root, id) {
     var segs = root.querySelectorAll("[data-tab-seg]");
     for (var i = 0; i < segs.length; i++) segs[i].classList.toggle("active", segs[i].dataset.tabSeg === id);
@@ -174,7 +189,7 @@
     var root = rootFor(bar);
     var panels = root.querySelectorAll("[data-tab-panel]");
     for (var i = 0; i < panels.length; i++) panels[i].classList.toggle("hidden", panels[i].dataset.tabPanel !== id);
-    syncSegsIn(root, id);
+    syncSegsIn(root, parentTabId(bar || barEl(), id));
     renderBar(bar || barEl());
     if (state.cfg && state.cfg.onTab) state.cfg.onTab(id);
     if (state.cfg && state.cfg.onSetTab) state.cfg.onSetTab(id);
@@ -191,7 +206,7 @@
   window.ERP.setActiveModuleTab = function (id) {
     var bar = barEl();
     stateFor(bar).active = id;
-    syncSegs(id);
+    syncSegsIn(activeRoot(), parentTabId(bar, id));
     renderBar(bar);
   };
   window.ERP.setActiveTab = setActiveTab;
