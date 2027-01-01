@@ -8,7 +8,7 @@ con vigencia y error de solapamiento, categorias (crear/editar/borrado
 protegido), unidades con conversor, listas de precios, estados
 vacios/error/reintento, icono propio, imagen principal y galeria (carga desde
 formulario y detalle, cambio de principal, eliminacion con promocion, miniatura
-en listado y lectura para miembros), responsive 320/390/768/1280 sin
+en avatar del listado compacto del UIKit y lectura para miembros), responsive 320/390/768/1280 sin
 desbordamiento horizontal, navegacion movil/escritorio, teclado/foco/Escape y
 permisos admin vs miembro.
 
@@ -151,6 +151,15 @@ def main():
             check("producto simple muestra variante interna y metadatos",
                   "1 variante(s)" in page.locator("#prodList .item", has_text="Teclado Mecánico").first.inner_text(),
                   page.locator("#prodList .item", has_text="Teclado Mecánico").first.inner_text())
+            _compact = page.locator("#prodList .item.compact.pr-prod-item")
+            _teclado = _compact.filter(has_text="Teclado Mecánico").first
+            check("listado usa cards compactos del UIKit con avatar, estado y menu vertical",
+                  _compact.count() == 3
+                  and _teclado.locator(".avatar.pr-avatar").count() == 1
+                  and _teclado.locator(".avatar.pr-avatar").inner_text().strip() == "TM"
+                  and _teclado.locator(".item-side .badge.success", has_text="Activo").count() == 1
+                  and _teclado.locator(".item-side .icon-btn[data-prod-menu] svg circle").count() == 3,
+                  _teclado.inner_html()[:300])
             _ico = ctx.request.get(B + "/modules/productos/icon-512.png")
             check("imagen/icono propio de Productos carga como PNG",
                   _ico.ok and "image/png" in (_ico.headers.get("content-type") or "") and len(_ico.body()) > 1500,
@@ -307,6 +316,11 @@ def main():
 
             # --- editar producto y menu contextual ---
             row = page.locator("#prodList .item", has_text="Mouse Inalámbrico").first
+            check("menu de producto usa boton icon-btn con tres puntos verticales (sin texto)",
+                  row.locator(".item-side .icon-btn[data-prod-menu]").count() == 1
+                  and row.locator(".item-side .icon-btn[data-prod-menu] svg circle").count() == 3
+                  and row.locator(".item-side .icon-btn[data-prod-menu]").inner_text().strip() == "",
+                  row.locator(".item-side").inner_html()[:220])
             row.locator("[data-prod-menu]").click()
             page.wait_for_timeout(200)
             mitems = page.locator(".popover[role=menu] .menu-item").all_inner_texts()
@@ -330,8 +344,9 @@ def main():
                   "Mouse Inalámbrico Pro" in page.locator("#prodList .item-title").first.inner_text()
                   or any("Mouse Inalámbrico Pro" in t for t in page.locator("#prodList .item-title").all_inner_texts()),
                   page.locator("#prodList .item-title").all_inner_texts()[:4])
-            _thumb = page.locator("#prodList .item", has_text="Mouse Inalámbrico Pro").first.locator("img.pr-thumb")
-            check("listado: producto con imagen muestra miniatura principal",
+            _row_img = page.locator("#prodList .item", has_text="Mouse Inalámbrico Pro").first
+            _thumb = _row_img.locator(".avatar.pr-avatar img.pr-thumb")
+            check("listado: producto con imagen muestra miniatura principal en avatar compacto",
                   _thumb.count() == 1 and _thumb.evaluate("el => !!(el.complete && el.naturalWidth > 0)"),
                   _thumb.count())
 

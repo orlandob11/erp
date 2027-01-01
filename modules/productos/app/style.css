@@ -85,3 +85,27 @@
 .pr-image-preview-actions .btn-mini{min-height:30px;padding:.2rem .38rem;font-size:.7rem}
 .pr-upload-note{font-size:.78rem;color:var(--ink-soft);margin:6px 0 0;overflow-wrap:anywhere}
 #prProdImageErr{margin:8px 0 0}
+
+/* Listado compacto de productos: patron .item.compact del UIKit
+   (avatar, titulo/meta, estado y menu desplegable de tres puntos). */
+.pr-prod-item{flex-wrap:nowrap;align-items:center;gap:10px;padding:7px 10px;margin-bottom:6px}
+.pr-prod-open{display:flex;flex:1;align-items:center;gap:10px;min-width:0;padding:2px 0;border:0;
+  background:none;color:inherit;font:inherit;text-align:left;border-radius:10px}
+.pr-prod-open .item-main{display:block;flex:1;min-width:0}
+.pr-prod-open .item-title{display:block;white-space:normal;overflow-wrap:anywhere;font-size:.98rem;line-height:1.25}
+.pr-prod-open:hover .item-title{color:var(--brand-dark)}
+.pr-prod-item .item-meta{display:flex;flex-wrap:wrap;gap:1px 6px;align-items:center;font-size:.78rem}
+.pr-prod-item .item-side{flex-direction:column;align-items:flex-end;justify-content:flex-start;gap:2px;
+  flex-wrap:nowrap;max-width:none}
+.pr-prod-item .pr-avatar{width:30px;height:30px;font-size:.75rem;overflow:hidden;border:1px solid var(--line);
+  background:var(--brand-soft);color:var(--brand-dark);border-radius:50%}
+.pr-prod-item .pr-avatar .pr-thumb{width:100%;height:100%;border:0;border-radius:0;object-fit:cover;background:var(--surface)}
+.pr-prod-item .pr-more{flex:none;color:var(--brand-dark);display:inline-flex;align-items:center;justify-content:center}
+.pr-prod-item .pr-more .ico{width:22px;height:22px}
+@media (max-width:520px){
+  .pr-prod-item .item-side{flex-basis:auto;max-width:none;padding-top:0}
+}
+@media (min-width:900px){
+  .pr-prod-item{padding:8px 12px}
+  .pr-prod-open .item-title{font-size:1rem}
+}

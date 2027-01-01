@@ -89,11 +89,16 @@ function fillConverterSelects() {
 }
 
 /* ================= IMAGENES DE PRODUCTO ================= */
-function productThumbHtml(p) {
+function productInitials(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  return words.slice(0, 2).map((w) => Array.from(w)[0] || "").join("").toUpperCase();
+}
+function productAvatarHtml(p) {
   if (p.primary_image && p.primary_image.url) {
-    return '<img class="pr-thumb" src="' + esc(p.primary_image.url) + '" alt="" loading="lazy">';
+    return '<span class="avatar pr-avatar" aria-hidden="true"><img class="pr-thumb" src="' + esc(p.primary_image.url) + '" alt="" loading="lazy"></span>';
   }
-  return '<span class="pr-thumb pr-thumb-empty" aria-hidden="true">' + icon("image") + "</span>";
+  return '<span class="avatar pr-avatar" aria-hidden="true">' + esc(productInitials(p.name)) + "</span>";
 }
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -215,13 +220,13 @@ function prodRowHtml(p) {
   if (p.category_name) meta.push("<span>" + esc(p.category_name) + "</span>");
   if (p.unit_code) meta.push("<span>Unidad " + esc(p.unit_code) + "</span>");
   if (typeof p.variants_count === "number") meta.push("<span>" + p.variants_count + " variante(s)</span>");
-  return '<div class="item pr-item" data-prod-row="' + esc(p.id) + '">'
-    + '<div class="item-main pr-item-main">' + productThumbHtml(p)
-    + '<div class="pr-item-text"><div class="item-title">' + esc(p.name)
-    + (p.active ? "" : ' <span class="badge">inactivo</span>') + "</div>"
-    + '<div class="item-meta">' + meta.join('<span aria-hidden="true">·</span>') + "</div></div></div>"
-    + '<div class="item-side"><button type="button" class="btn-mini" data-prod-detail="' + esc(p.id) + '">Ver detalle</button>'
-    + (isAdmin ? '<button type="button" class="btn-mini pr-more" data-prod-menu="' + esc(p.id) + '" aria-label="Más acciones de ' + esc(p.name) + '" aria-haspopup="menu">⋯</button>' : "")
+  return '<div class="item compact pr-item pr-prod-item" data-prod-row="' + esc(p.id) + '">'
+    + '<button type="button" class="pr-prod-open" data-prod-detail="' + esc(p.id) + '" aria-label="Ver detalle de ' + esc(p.name) + '">'
+    + productAvatarHtml(p)
+    + '<span class="item-main pr-item-text"><span class="item-title">' + esc(p.name) + "</span>"
+    + '<span class="item-meta">' + meta.join('<span aria-hidden="true">·</span>') + "</span></span></button>"
+    + '<div class="item-side"><span class="badge ' + (p.active ? "success" : "badge-neutral") + '">' + (p.active ? "Activo" : "Inactivo") + "</span>"
+    + (isAdmin ? '<button type="button" class="icon-btn pr-more" data-prod-menu="' + esc(p.id) + '" aria-label="Acciones de ' + esc(p.name) + '" title="Acciones" aria-haspopup="menu">' + icon("moreVertical") + "</button>" : "")
     + "</div></div>";
 }
 function prodSkeleton() {
