@@ -35,7 +35,13 @@
         </div>
         <div class="iv-filters">
           <select id="balWarehouseFilter" aria-label="Filtrar existencias por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="balLocationFilter" aria-label="Filtrar existencias por ubicación"><option value="">Todas las ubicaciones</option></select>
+          <select id="balAggregateFilter" aria-label="Agrupar existencias">
+            <option value="">Detalle por ubicación</option>
+            <option value="warehouse">Consolidado por almacén</option>
+          </select>
           <button type="button" id="btnVerifyBalances" class="btn-mini iv-admin hidden" title="Reconstruir saldos desde movimientos y comparar">Verificar saldos</button>
+          <button type="button" id="btnInvSettings" class="btn-mini iv-admin hidden" title="Configuración de inventario">Configuración</button>
         </div>
         <div id="balBanner" class="banner error hidden" role="alert"></div>
         <div id="balList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
@@ -52,6 +58,7 @@
         </div>
         <div class="iv-filters">
           <select id="movWarehouseFilter" aria-label="Filtrar movimientos por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="movLocationFilter" aria-label="Filtrar movimientos por ubicación"><option value="">Todas las ubicaciones</option></select>
           <select id="movTypeFilter" aria-label="Filtrar movimientos por tipo">
             <option value="">Todos los tipos</option>
             <option value="in">Entrada</option>
@@ -79,6 +86,7 @@
         </div>
         <div class="iv-filters">
           <select id="trfWarehouseFilter" aria-label="Filtrar transferencias por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="trfLocationFilter" aria-label="Filtrar transferencias por ubicación"><option value="">Todas las ubicaciones</option></select>
         </div>
         <div id="trfBanner" class="banner error hidden" role="alert"></div>
         <div id="trfList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
@@ -95,6 +103,7 @@
         </div>
         <div class="iv-filters">
           <select id="resWarehouseFilter" aria-label="Filtrar reservas por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="resLocationFilter" aria-label="Filtrar reservas por ubicación"><option value="">Todas las ubicaciones</option></select>
           <select id="resStatusFilter" aria-label="Filtrar reservas por estado">
             <option value="">Todos los estados</option>
             <option value="active">Activas</option>

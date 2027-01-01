@@ -37,12 +37,13 @@ def search(ctx, conn, user, q):
         sql = (
             "SELECT sb.variant_id, sb.warehouse_id, sb.quantity, p.name AS product_name, "
             "p.code AS product_code, v.name AS variant_name, v.sku, w.name AS warehouse_name, "
-            "u.code AS unit_code FROM stock_balances sb "
+            "u.code AS unit_code, loc.name AS location_name FROM stock_balances sb "
             "JOIN product_variants v ON v.id=sb.variant_id "
             "JOIN products p ON p.id=v.product_id "
             "JOIN warehouses w ON w.id=sb.warehouse_id "
             "JOIN branches b ON b.id=w.branch_id "
             "JOIN units_of_measure u ON u.id=p.unit_id "
+            "LEFT JOIN warehouse_locations loc ON loc.id=sb.location_id "
             "WHERE w.active=1 AND b.active=1 AND (p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
             "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE "
             "OR w.name LIKE ? COLLATE NOCASE)")
@@ -61,6 +62,8 @@ def search(ctx, conn, user, q):
         # El buscador global no salta el control por almacen: solo enlaza al
         # modulo; el listado real filtra por acceso en backend.
         sub = "%s %s · %s · %s" % (r["quantity"], r["unit_code"], r["variant_name"], r["warehouse_name"])
+        if r["location_name"]:
+            sub += " · " + r["location_name"]
         if r["sku"]:
             sub += " · SKU " + r["sku"]
         items.append({"title": r["product_name"], "subtitle": sub, "icon": "package",

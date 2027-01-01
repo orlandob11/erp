@@ -8,6 +8,7 @@ let isAdmin = false;
 let currentTab = "existencias";
 let tabReady = false;
 let warehousesCache = [];
+let locationsCache = [];
 let variantsCache = [];
 let lookupsLoaded = false;
 const IV_LIMIT = 25;
@@ -56,13 +57,16 @@ function ivShowBannerRetry(id, loader) { return () => loader().catch(() => {}); 
 
 async function ensureLookups(force) {
   if (lookupsLoaded && !force) return;
-  const [wr, vr] = await Promise.all([
+  const [wr, lr, vr] = await Promise.all([
     api("/erp/api/inventory/warehouses", {quiet: true}),
+    api("/erp/api/inventory/locations", {quiet: true}),
     api("/erp/api/inventory/variants", {quiet: true}),
   ]);
   warehousesCache = wr.warehouses || [];
+  locationsCache = lr.locations || [];
   variantsCache = vr.variants || [];
   fillWarehouseFilters();
+  fillLocationFilters();
   updateOpsVisibility();
   lookupsLoaded = true;
 }
@@ -94,6 +98,32 @@ function fillWarehouseFilters() {
     if (warehousesCache.some((w) => w.id === cur)) sel.value = cur;
   });
 }
+function fillLocationFilters() {
+  const specs = [
+    ["balLocationFilter", "balWarehouseFilter", "Todas las ubicaciones"],
+    ["movLocationFilter", "movWarehouseFilter", "Todas las ubicaciones"],
+    ["trfLocationFilter", "trfWarehouseFilter", "Todas las ubicaciones"],
+    ["resLocationFilter", "resWarehouseFilter", "Todas las ubicaciones"],
+  ];
+  specs.forEach(([id, whId, blank]) => {
+    const sel = $("#" + id);
+    if (!sel) return;
+    const wh = ($("#" + whId) && $("#" + whId).value) || "";
+    const cur = sel.value;
+    const list = locationsCache.filter((l) => !wh || l.warehouse_id === wh);
+    sel.innerHTML = '<option value="">' + esc(blank) + "</option>" + list.map((l) =>
+      '<option value="' + esc(l.id) + '"' + (l.id === cur ? " selected" : "") + ">" +
+      esc(l.warehouse_name + " · " + l.name) + "</option>").join("");
+    if (cur && list.some((l) => l.id === cur)) sel.value = cur; else sel.value = "";
+  });
+}
+function locationOptions(selected, opts) {
+  opts = opts || {};
+  const head = '<option value="">' + esc(opts.blank || "Sin ubicación") + "</option>";
+  return head + locationsCache.map((l) =>
+    '<option value="' + esc(l.id) + '"' + (selected === l.id ? " selected" : "") + ">" +
+    esc(l.warehouse_name + " · " + l.name) + "</option>").join("");
+}
 function variantOptions(selected, opts) {
   opts = opts || {};
   const head = opts.blank ? '<option value="">' + esc(opts.blank) + "</option>" : "";
@@ -114,9 +144,19 @@ function skeletonHtml() {
 }
 
 /* ================= EXISTENCIAS ================= */
-function balanceRowHtml(b) {
-  const key = b.variant_id + "|" + b.warehouse_id;
-  const meta = [b.warehouse_name, b.variant_name || "Predeterminada"];
+function balanceKey(b) {
+  return b.variant_id + "|" + b.warehouse_id + "|" + (b.location_id || "");
+}
+function balanceRowHtml(b, aggregated) {
+  const key = balanceKey(b) + (aggregated ? "|agg" : "");
+  const meta = [b.warehouse_name];
+  if (b.branch_name) meta.push(b.branch_name);
+  if (aggregated) {
+    meta.push((b.locations_count || 1) + " ubicación(es)");
+  } else {
+    meta.push(b.location_name || "Sin ubicación");
+  }
+  meta.push(b.variant_name || "Predeterminada");
   if (b.product_code) meta.push("Código " + b.product_code);
   if (b.variant_sku) meta.push("SKU " + b.variant_sku);
   const has = String(b.quantity) !== "0";
@@ -126,7 +166,7 @@ function balanceRowHtml(b) {
     + '<span class="item-main"><span class="item-title">' + esc(b.product_name) + "</span>"
     + '<span class="item-meta">' + meta.map((x) => "<span>" + esc(x) + "</span>").join('<span aria-hidden="true">·</span>') + "</span>"
     + '<span class="iv-submeta">Reservado ' + esc(b.reserved) + ivUnit(b.unit_code) + " · Disponible " + esc(b.available) + ivUnit(b.unit_code) + "</span></span></button>"
-    + '<div class="item-side"><span class="iv-qty">' + esc(b.quantity) + ivUnit(b.unit_code) + "</span>"
+    + '<div class="item-side"><span class="iv-qty ' + (String(b.quantity).charAt(0) === "-" ? "neg" : "") + '">' + esc(b.quantity) + ivUnit(b.unit_code) + "</span>"
     + '<span class="badge ' + (has ? "success" : "badge-neutral") + '">' + (has ? "Con stock" : "Sin stock") + "</span>"
     + '<button type="button" class="icon-btn iv-more" data-bal-menu="' + esc(key) + '" aria-label="Acciones de ' + esc(b.product_name) + '" title="Acciones" aria-haspopup="menu">' + icon("moreVertical") + "</button>"
     + "</div></div>";
@@ -143,8 +183,12 @@ async function loadBalances() {
   const params = new URLSearchParams({limit: String(IV_LIMIT), offset: String((pages.existencias - 1) * IV_LIMIT)});
   const q = ($("#balSearch").value || "").trim();
   const wh = $("#balWarehouseFilter").value || "";
+  const loc = $("#balLocationFilter").value || "";
+  const agg = $("#balAggregateFilter").value || "";
   if (q) params.set("q", q);
   if (wh) params.set("warehouse_id", wh);
+  if (loc) params.set("location_id", loc);
+  if (agg) params.set("aggregate", agg);
   let r;
   try { r = await api("/erp/api/inventory/balances?" + params.toString(), {quiet: true}); }
   catch (e) { box.innerHTML = ""; box._loaded = true; ivShowBanner("balBanner", e, ivShowBannerRetry("balBanner", loadBalances)); return; }
@@ -156,14 +200,15 @@ async function loadBalances() {
     return;
   }
   const list = r.balances || [];
+  const aggregated = !!r.aggregate;
   rows.balances = {};
-  list.forEach((b) => { rows.balances[b.variant_id + "|" + b.warehouse_id] = b; });
+  list.forEach((b) => { rows.balances[balanceKey(b) + (aggregated ? "|agg" : "")] = b; });
   if (!list.length) {
-    const filtered = q || wh;
+    const filtered = q || wh || loc || agg;
     box.innerHTML = '<div class="empty"><p>' + (filtered ? "Sin resultados con estos filtros." : "Aún no hay existencias registradas.") + "</p>"
       + (filtered ? '<p class="hint">Prueba con otro término o limpia los filtros.</p>' : '<p class="hint">Registra una entrada o movimiento para comenzar.</p>') + "</div>";
   } else {
-    box.innerHTML = list.map(balanceRowHtml).join("");
+    box.innerHTML = list.map((b) => balanceRowHtml(b, aggregated)).join("");
   }
   bindBalanceRows(box);
   if (pagers.existencias) pagers.existencias.set(pages.existencias, (r.pagination || {}).total || 0, IV_LIMIT);
@@ -176,12 +221,13 @@ function bindBalanceRows(box) {
   box.querySelectorAll("[data-bal-menu]").forEach((b) => b.addEventListener("click", () => {
     const row = rows.balances[b.dataset.balMenu];
     if (!row) return;
+    const base = {variant_id: row.variant_id, warehouse_id: row.warehouse_id, location_id: row.location_id || ""};
     ERP.menu(b, [
       {label: "Ver detalle", onClick: () => openBalanceDetail(row)},
-      {label: "Registrar entrada", onClick: () => openMovementModal({movement_type: "in", variant_id: row.variant_id, warehouse_id: row.warehouse_id})},
-      {label: "Registrar salida", onClick: () => openMovementModal({movement_type: "out", variant_id: row.variant_id, warehouse_id: row.warehouse_id})},
-      {label: "Ajuste de inventario", onClick: () => openMovementModal({movement_type: "adjustment", variant_id: row.variant_id, warehouse_id: row.warehouse_id})},
-      {label: "Reservar", onClick: () => openReservationModal({variant_id: row.variant_id, warehouse_id: row.warehouse_id})},
+      {label: "Registrar entrada", onClick: () => openMovementModal(Object.assign({movement_type: "in"}, base))},
+      {label: "Registrar salida", onClick: () => openMovementModal(Object.assign({movement_type: "out"}, base))},
+      {label: "Ajuste de inventario", onClick: () => openMovementModal(Object.assign({movement_type: "adjustment"}, base))},
+      {label: "Reservar", onClick: () => openReservationModal(base)},
       {label: "Ver movimientos", onClick: () => {
         const inp = $("#movSearch");
         if (inp) inp.value = row.product_name || "";
@@ -197,14 +243,16 @@ function openBalanceDetail(b) {
     + "<dt>Producto</dt><dd>" + esc(b.product_name) + (b.product_code ? " · " + esc(b.product_code) : "") + "</dd>"
     + "<dt>Variante</dt><dd>" + esc(b.variant_name || "Predeterminada") + (b.variant_sku ? " · SKU " + esc(b.variant_sku) : "") + "</dd>"
     + "<dt>Almacén</dt><dd>" + esc(b.warehouse_name) + (b.branch_name ? " · " + esc(b.branch_name) : "") + "</dd>"
+    + "<dt>Ubicación</dt><dd>" + esc(b.location_name || (b.locations_count ? "Consolidado (" + b.locations_count + " ubicaciones)" : "Sin ubicación")) + "</dd>"
     + '<dt>Existencia</dt><dd class="iv-mono">' + esc(b.quantity) + ivUnit(b.unit_code) + "</dd>"
     + '<dt>Reservado</dt><dd class="iv-mono">' + esc(b.reserved) + ivUnit(b.unit_code) + "</dd>"
     + '<dt>Disponible</dt><dd class="iv-mono">' + esc(b.available) + ivUnit(b.unit_code) + "</dd>"
     + "<dt>Actualizado</dt><dd>" + esc(ivDateTime(b.updated_at)) + "</dd></dl>";
   const actions = [];
   if (warehousesCache.length) {
-    actions.push({label: "Entrada", onClick: (close) => { close(null); setTimeout(() => openMovementModal({movement_type: "in", variant_id: b.variant_id, warehouse_id: b.warehouse_id}), 0); return false; }});
-    actions.push({label: "Salida", onClick: (close) => { close(null); setTimeout(() => openMovementModal({movement_type: "out", variant_id: b.variant_id, warehouse_id: b.warehouse_id}), 0); return false; }});
+    const base = {variant_id: b.variant_id, warehouse_id: b.warehouse_id, location_id: b.location_id || ""};
+    actions.push({label: "Entrada", onClick: (close) => { close(null); setTimeout(() => openMovementModal(Object.assign({movement_type: "in"}, base)), 0); return false; }});
+    actions.push({label: "Salida", onClick: (close) => { close(null); setTimeout(() => openMovementModal(Object.assign({movement_type: "out"}, base)), 0); return false; }});
   }
   actions.push({label: "Cerrar"});
   ERP.modal({title: "Existencias", bodyHTML: body, size: "sm", actions: actions});
@@ -222,9 +270,43 @@ async function verifyBalances() {
   } catch (e) { ivErr(e); }
 }
 
+async function openInvSettingsModal() {
+  let current = false;
+  try { current = !!(await api("/erp/api/inventory/settings")).allow_negative_inventory; }
+  catch (e) { ivErr(e); return; }
+  const bodyHTML = '<form id="ivSettingsForm">'
+    + '<label class="check-row"><input type="checkbox" name="allow_negative_inventory"' + (current ? " checked" : "") + '>'
+    + '<span>Permitir inventario negativo</span></label>'
+    + '<p class="hint">Por defecto está desactivado: las salidas, ajustes y transferencias que dejarían un saldo negativo se rechazan. Si se activa, se permiten esas operaciones para este tenant conservando movimientos, saldos exactos, reservas y auditoría. Los demás tenants mantienen su propia configuración.</p>'
+    + '<p class="form-err hidden" data-form-err role="alert"></p>'
+    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
+    + '<button type="submit" class="btn-primary btn-sm" data-form-save>Guardar configuración</button></div></form>';
+  ERP.modal({
+    title: "Configuración de inventario", bodyHTML: bodyHTML, size: "sm",
+    onMount: (panel, close) => {
+      const form = panel.querySelector("#ivSettingsForm");
+      const saveBtn = panel.querySelector("[data-form-save]");
+      panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault(); setFormErr(panel, null);
+        const val = form.querySelector('[name="allow_negative_inventory"]').checked;
+        ERP.setBtnLoading(saveBtn, true, "Guardando…");
+        try {
+          await api("/erp/api/inventory/settings", {method: "PATCH", body: {allow_negative_inventory: val}});
+          ERP.setBtnLoading(saveBtn, false); close(true);
+          toast("Configuración de inventario guardada.");
+        } catch (err) {
+          ERP.setBtnLoading(saveBtn, false);
+          setFormErr(panel, err && err.message ? err.message : String(err));
+        }
+      });
+    },
+  });
+}
+
 /* ================= MOVIMIENTOS ================= */
 function movementRowHtml(m) {
-  const meta = [m.warehouse_name, m.variant_name || "Predeterminada"];
+  const meta = [m.warehouse_name, m.location_name || "Sin ubicación", m.variant_name || "Predeterminada"];
   if (m.variant_sku) meta.push("SKU " + m.variant_sku);
   meta.push(ivDateTime(m.created_at));
   const neg = String(m.quantity || "").charAt(0) === "-";
@@ -253,9 +335,11 @@ async function loadMovements() {
   const params = new URLSearchParams({limit: String(IV_LIMIT), offset: String((pages.movimientos - 1) * IV_LIMIT)});
   const q = ($("#movSearch").value || "").trim();
   const wh = $("#movWarehouseFilter").value || "";
+  const loc = $("#movLocationFilter").value || "";
   const tp = $("#movTypeFilter").value || "";
   if (q) params.set("q", q);
   if (wh) params.set("warehouse_id", wh);
+  if (loc) params.set("location_id", loc);
   if (tp) params.set("movement_type", tp);
   let r;
   try { r = await api("/erp/api/inventory/movements?" + params.toString(), {quiet: true}); }
@@ -271,7 +355,7 @@ async function loadMovements() {
   rows.movements = {};
   list.forEach((m) => { rows.movements[m.id] = m; });
   if (!list.length) {
-    const filtered = q || wh || tp;
+    const filtered = q || wh || loc || tp;
     box.innerHTML = '<div class="empty"><p>' + (filtered ? "Sin resultados con estos filtros." : "Aún no hay movimientos registrados.") + "</p></div>";
   } else box.innerHTML = list.map(movementRowHtml).join("");
   bindMovementRows(box);
@@ -291,7 +375,8 @@ function openMovementDetail(m) {
   const body = '<dl class="iv-kv">'
     + "<dt>Producto</dt><dd>" + esc(m.product_name) + (m.product_code ? " · " + esc(m.product_code) : "") + "</dd>"
     + "<dt>Variante</dt><dd>" + esc(m.variant_name || "Predeterminada") + (m.variant_sku ? " · SKU " + esc(m.variant_sku) : "") + "</dd>"
-    + "<dt>Almacén</dt><dd>" + esc(m.warehouse_name) + (m.location_name ? " · " + esc(m.location_name) : "") + "</dd>"
+    + "<dt>Almacén</dt><dd>" + esc(m.warehouse_name) + "</dd>"
+    + "<dt>Ubicación</dt><dd>" + esc(m.location_name || "Sin ubicación") + "</dd>"
     + "<dt>Tipo</dt><dd>" + esc(ivTypeLabel(m.movement_type)) + "</dd>"
     + '<dt>Cantidad</dt><dd class="iv-mono">' + esc(m.quantity) + ivUnit(m.unit_code) + "</dd>"
     + "<dt>Motivo</dt><dd>" + esc(m.reason || "—") + "</dd>"
@@ -304,17 +389,26 @@ function openMovementDetail(m) {
 }
 
 /* ================= TRANSFERENCIAS ================= */
+function ivTransferBadge(status) {
+  if (status === "confirmed") return '<span class="badge success">Confirmada</span>';
+  if (status === "cancelled") return '<span class="badge badge-neutral">Cancelada</span>';
+  return '<span class="badge warning">Borrador</span>';
+}
+function ivTransferStatusLabel(status) {
+  return status === "confirmed" ? "Confirmada" : (status === "cancelled" ? "Cancelada" : "Borrador");
+}
 function transferRowHtml(t) {
-  const meta = [t.origin_warehouse_name + " → " + t.destination_warehouse_name, t.variant_name || "Predeterminada", ivDateTime(t.created_at)];
-  if (t.variant_sku) meta.push("SKU " + t.variant_sku);
+  const meta = [t.origin_warehouse_name + " → " + t.destination_warehouse_name,
+                (t.lines_count || 0) + " línea(s)", ivDateTime(t.created_at)];
+  const origins = t.origin_location_name || "Sin ubicación";
+  const dests = t.destination_location_name || "Sin ubicación";
   return '<div class="item compact iv-item iv-trf-item" data-trf-row="' + esc(t.id) + '">'
-    + '<button type="button" class="iv-open" data-trf-open="' + esc(t.id) + '" aria-label="Ver transferencia de ' + esc(t.product_name) + '">'
+    + '<button type="button" class="iv-open" data-trf-open="' + esc(t.id) + '" aria-label="Ver transferencia ' + esc(t.id) + '">'
     + '<span class="avatar iv-avatar" aria-hidden="true">' + icon("send") + "</span>"
-    + '<span class="item-main"><span class="item-title">' + esc(t.product_name) + "</span>"
+    + '<span class="item-main"><span class="item-title">' + esc(t.origin_warehouse_name) + " → " + esc(t.destination_warehouse_name) + "</span>"
     + '<span class="item-meta">' + meta.map((x) => "<span>" + esc(x) + "</span>").join('<span aria-hidden="true">·</span>') + "</span>"
-    + '<span class="iv-submeta">' + esc(t.reason || t.note || "Sin motivo") + "</span></span></button>"
-    + '<div class="item-side"><span class="iv-qty">' + esc(t.quantity) + ivUnit(t.unit_code) + "</span>"
-    + '<span class="badge success">Completada</span>'
+    + '<span class="iv-submeta">' + esc(origins) + " → " + esc(dests) + " · " + esc(t.reason || t.note || "Sin motivo") + "</span></span></button>"
+    + '<div class="item-side">' + ivTransferBadge(t.status)
     + '<button type="button" class="icon-btn iv-more" data-trf-menu="' + esc(t.id) + '" aria-label="Acciones de la transferencia" title="Acciones" aria-haspopup="menu">' + icon("moreVertical") + "</button>"
     + "</div></div>";
 }
@@ -330,8 +424,10 @@ async function loadTransfers() {
   const params = new URLSearchParams({limit: String(IV_LIMIT), offset: String((pages.transferencias - 1) * IV_LIMIT)});
   const q = ($("#trfSearch").value || "").trim();
   const wh = $("#trfWarehouseFilter").value || "";
+  const loc = $("#trfLocationFilter").value || "";
   if (q) params.set("q", q);
   if (wh) params.set("warehouse_id", wh);
+  if (loc) params.set("location_id", loc);
   let r;
   try { r = await api("/erp/api/inventory/transfers?" + params.toString(), {quiet: true}); }
   catch (e) { box.innerHTML = ""; box._loaded = true; ivShowBanner("trfBanner", e, ivShowBannerRetry("trfBanner", loadTransfers)); return; }
@@ -346,7 +442,7 @@ async function loadTransfers() {
   rows.transfers = {};
   list.forEach((t) => { rows.transfers[t.id] = t; });
   if (!list.length) {
-    const filtered = q || wh;
+    const filtered = q || wh || loc;
     box.innerHTML = '<div class="empty"><p>' + (filtered ? "Sin resultados con estos filtros." : "Aún no hay transferencias registradas.") + "</p></div>";
   } else box.innerHTML = list.map(transferRowHtml).join("");
   bindTransferRows(box);
@@ -356,33 +452,82 @@ function bindTransferRows(box) {
   box.querySelectorAll("[data-trf-open]").forEach((b) => b.addEventListener("click", () => openTransferDetail(b.dataset.trfOpen)));
   box.querySelectorAll("[data-trf-menu]").forEach((b) => b.addEventListener("click", () => {
     const t = rows.transfers[b.dataset.trfMenu];
-    if (t) ERP.menu(b, [{label: "Ver detalle", onClick: () => openTransferDetail(t.id)}]);
+    if (t) transferMenu(b, t);
   }));
+}
+function transferMenu(anchor, t) {
+  const items = [{label: "Ver detalle", onClick: () => openTransferDetail(t.id)}];
+  if (t.status === "draft") {
+    items.push({label: "Editar borrador", onClick: () => openTransferModal(t).catch(ivErr)});
+    items.push({label: "Confirmar transferencia", onClick: () => confirmTransfer(t)});
+    items.push({label: "Cancelar transferencia", danger: true, onClick: () => cancelTransfer(t)});
+  }
+  ERP.menu(anchor, items);
+}
+async function confirmTransfer(t) {
+  try {
+    if (!await confirmDialog({title: "Confirmar transferencia",
+      message: "Se generarán todas las salidas y entradas del borrador en una sola transacción. Una transferencia confirmada ya no se edita ni elimina.",
+      confirmText: "Confirmar"})) return;
+    await api("/erp/api/inventory/transfers/" + t.id + "/confirm", {method: "POST", body: {}});
+    toast("Transferencia confirmada.");
+    await refreshAfterAction();
+  } catch (e) { ivErr(e); await refreshAfterAction().catch(() => {}); }
+}
+async function cancelTransfer(t) {
+  try {
+    if (!await confirmDialog({title: "Cancelar transferencia",
+      message: "El borrador quedará cancelado y no generará movimientos.",
+      confirmText: "Cancelar transferencia", danger: true})) return;
+    await api("/erp/api/inventory/transfers/" + t.id + "/cancel", {method: "POST", body: {}});
+    toast("Transferencia cancelada.");
+    await refreshAfterAction();
+  } catch (e) { ivErr(e); }
+}
+function transferLineHtml(l, d) {
+  const ol = l.origin_location_name || d.origin_location_name || "Sin ubicación";
+  const dl = l.destination_location_name || d.destination_location_name || "Sin ubicación";
+  const movs = [];
+  if (l.out_movement_id) movs.push("Salida " + l.out_movement_id);
+  if (l.in_movement_id) movs.push("Entrada " + l.in_movement_id);
+  return '<div class="iv-count-line"><strong>' + esc(l.product_name) + " · " + esc(l.variant_name || "Predeterminada") + "</strong>"
+    + '<div class="item-meta"><span>' + esc(l.quantity) + ivUnit(l.unit_code) + "</span><span>"
+    + esc(ol) + " → " + esc(dl) + "</span></div>"
+    + (movs.length ? '<div class="item-meta">' + esc(movs.join(" · ")) + "</div>" : "") + "</div>";
 }
 async function openTransferDetail(id) {
   let d;
   try { d = (await api("/erp/api/inventory/transfers/" + id)).transfer; }
   catch (e) { ivErr(e); return; }
   if (!d) return;
-  const out = d.out_movement || {}, inn = d.in_movement || {};
   const body = '<dl class="iv-kv">'
-    + "<dt>Producto</dt><dd>" + esc(d.product_name) + (d.product_code ? " · " + esc(d.product_code) : "") + "</dd>"
-    + "<dt>Variante</dt><dd>" + esc(d.variant_name || "Predeterminada") + (d.variant_sku ? " · SKU " + esc(d.variant_sku) : "") + "</dd>"
-    + "<dt>Origen</dt><dd>" + esc(d.origin_warehouse_name) + (d.origin_location_name ? " · " + esc(d.origin_location_name) : "") + "</dd>"
-    + "<dt>Destino</dt><dd>" + esc(d.destination_warehouse_name) + (d.destination_location_name ? " · " + esc(d.destination_location_name) : "") + "</dd>"
-    + '<dt>Cantidad</dt><dd class="iv-mono">' + esc(d.quantity) + ivUnit(d.unit_code) + "</dd>"
+    + "<dt>Estado</dt><dd>" + esc(ivTransferStatusLabel(d.status)) + "</dd>"
+    + "<dt>Origen</dt><dd>" + esc(d.origin_warehouse_name) + " · " + esc(d.origin_location_name || "Sin ubicación") + "</dd>"
+    + "<dt>Destino</dt><dd>" + esc(d.destination_warehouse_name) + " · " + esc(d.destination_location_name || "Sin ubicación") + "</dd>"
     + "<dt>Motivo</dt><dd>" + esc(d.reason || "—") + "</dd>"
     + (d.note ? "<dt>Nota</dt><dd>" + esc(d.note) + "</dd>" : "")
-    + "<dt>Fecha</dt><dd>" + esc(ivDateTime(d.created_at)) + "</dd>"
-    + "<dt>Salida</dt><dd>" + esc(out.id || d.out_movement_id) + " · " + esc(out.quantity || "") + "</dd>"
-    + "<dt>Entrada</dt><dd>" + esc(inn.id || d.in_movement_id) + " · " + esc(inn.quantity || "") + "</dd></dl>"
-    + '<p class="hint">Transferencia atómica: las dos patas se registraron en la misma transacción.</p>';
-  ERP.modal({title: "Transferencia", bodyHTML: body, size: "sm", actions: [{label: "Cerrar"}]});
+    + "<dt>Creada</dt><dd>" + esc(ivDateTime(d.created_at)) + "</dd>"
+    + (d.confirmed_at ? "<dt>Confirmada</dt><dd>" + esc(ivDateTime(d.confirmed_at)) + "</dd>" : "")
+    + (d.cancelled_at ? "<dt>Cancelada</dt><dd>" + esc(ivDateTime(d.cancelled_at)) + "</dd>" : "")
+    + '</dl><div class="iv-lines"><strong>Líneas (' + (d.lines_count || 0) + ')</strong>'
+    + ((d.lines || []).length ? d.lines.map((l) => transferLineHtml(l, d)).join("") : '<p class="hint">Sin líneas.</p>')
+    + "</div>"
+    + '<p class="hint">' + (d.status === "confirmed"
+      ? "Transferencia confirmada e inmutable: todos los movimientos se generaron en una sola transacción; una corrección se realiza con una transferencia inversa."
+      : "Las líneas solo se modifican en borrador; al confirmar se validan todas y se generan todas las salidas y entradas en una sola transacción.") + "</p>";
+  const actions = [];
+  if (d.status === "draft") {
+    actions.push({label: "Editar", onClick: (close) => { close(null); setTimeout(() => openTransferModal(d).catch(ivErr), 0); return false; }});
+    actions.push({label: "Confirmar", primary: true, onClick: (close) => { close(null); setTimeout(() => confirmTransfer(d), 0); return false; }});
+    actions.push({label: "Cancelar", danger: true, onClick: (close) => { close(null); setTimeout(() => cancelTransfer(d), 0); return false; }});
+  }
+  actions.push({label: "Cerrar"});
+  ERP.modal({title: "Transferencia entre almacenes/ubicaciones", bodyHTML: body, size: "lg", actions: actions});
 }
 
 /* ================= RESERVAS ================= */
 function reservationRowHtml(r) {
-  const meta = [r.warehouse_name, r.variant_name || "Predeterminada", ivDateTime(r.created_at)];
+  const meta = [r.warehouse_name, r.location_name || "Sin ubicación", r.variant_name || "Predeterminada", ivDateTime(r.created_at)];
   if (r.variant_sku) meta.push("SKU " + r.variant_sku);
   return '<div class="item compact iv-item iv-res-item" data-res-row="' + esc(r.id) + '">'
     + '<button type="button" class="iv-open" data-res-open="' + esc(r.id) + '" aria-label="Ver reserva de ' + esc(r.product_name) + '">'
@@ -407,9 +552,11 @@ async function loadReservations() {
   const params = new URLSearchParams({limit: String(IV_LIMIT), offset: String((pages.reservas - 1) * IV_LIMIT)});
   const q = ($("#resSearch").value || "").trim();
   const wh = $("#resWarehouseFilter").value || "";
+  const loc = $("#resLocationFilter").value || "";
   const st = $("#resStatusFilter").value || "";
   if (q) params.set("q", q);
   if (wh) params.set("warehouse_id", wh);
+  if (loc) params.set("location_id", loc);
   if (st) params.set("status", st);
   let r;
   try { r = await api("/erp/api/inventory/reservations?" + params.toString(), {quiet: true}); }
@@ -425,7 +572,7 @@ async function loadReservations() {
   rows.reservations = {};
   list.forEach((x) => { rows.reservations[x.id] = x; });
   if (!list.length) {
-    const filtered = q || wh || st;
+    const filtered = q || wh || loc || st;
     box.innerHTML = '<div class="empty"><p>' + (filtered ? "Sin resultados con estos filtros." : "Aún no hay reservas registradas.") + "</p></div>";
   } else box.innerHTML = list.map(reservationRowHtml).join("");
   bindReservationRows(box);
@@ -454,6 +601,7 @@ function openReservationDetail(r) {
     + "<dt>Producto</dt><dd>" + esc(r.product_name) + (r.product_code ? " · " + esc(r.product_code) : "") + "</dd>"
     + "<dt>Variante</dt><dd>" + esc(r.variant_name || "Predeterminada") + (r.variant_sku ? " · SKU " + esc(r.variant_sku) : "") + "</dd>"
     + "<dt>Almacén</dt><dd>" + esc(r.warehouse_name) + "</dd>"
+    + "<dt>Ubicación</dt><dd>" + esc(r.location_name || "Sin ubicación") + "</dd>"
     + '<dt>Cantidad</dt><dd class="iv-mono">' + esc(r.quantity) + ivUnit(r.unit_code) + "</dd>"
     + "<dt>Estado</dt><dd>" + esc(IV_STATUS_LABELS[r.status] || r.status) + "</dd>"
     + "<dt>Motivo</dt><dd>" + esc(r.reason || "—") + "</dd>"
@@ -557,9 +705,11 @@ function countLinesHtml(lines) {
     const diff = String(l.difference_quantity || "0");
     const diffTxt = diff === "0" ? "0" : (diff.charAt(0) === "-" ? diff : "+" + diff);
     return '<div class="iv-count-line"><strong>' + esc(l.product_name) + " · " + esc(l.variant_name || "Predeterminada") + "</strong>"
-      + '<div class="item-meta">Contado: ' + esc(l.counted_quantity) + ivUnit(l.unit_code)
-      + " · Esperado: " + esc(l.expected_quantity) + ivUnit(l.unit_code)
-      + ' · Diferencia: <span class="' + (diff.charAt(0) === "-" ? "iv-qty-neg" : (diff === "0" ? "" : "iv-qty-pos")) + '">' + esc(diffTxt) + ivUnit(l.unit_code) + "</span></div></div>";
+      + '<div class="item-meta"><span>' + esc(l.location_name || "Sin ubicación") + "</span><span>Referencia: "
+      + esc(l.reference_balance || l.expected_quantity) + ivUnit(l.unit_code) + "</span><span>Contado: "
+      + esc(l.counted_quantity) + ivUnit(l.unit_code) + '</span><span>Diferencia: <span class="'
+      + (diff.charAt(0) === "-" ? "iv-qty-neg" : (diff === "0" ? "" : "iv-qty-pos")) + '">' + esc(diffTxt) + ivUnit(l.unit_code)
+      + "</span></span>" + (l.final_balance !== "" && l.final_balance !== undefined ? "<span>Final: " + esc(l.final_balance) + ivUnit(l.unit_code) + "</span>" : "") + "</div></div>";
   }).join("");
 }
 async function openCountDetail(id) {
@@ -610,6 +760,7 @@ async function openMovementModal(prefill) {
     + "</select></label>"
     + '<label>Producto / variante<select name="variant_id" required>' + variantOptions(pre.variant_id || "") + "</select></label>"
     + '<label>Almacén<select name="warehouse_id" required>' + warehouseOptions(pre.warehouse_id || "") + "</select></label>"
+    + '<label>Ubicación<select name="location_id">' + locationOptions(pre.location_id || "", {blank: "Sin ubicación (nivel almacén)"}) + "</select></label>"
     + '<label>Cantidad<input name="quantity" inputmode="decimal" required placeholder="Ej.: 10 o 2.5" autocomplete="off"></label>'
     + '<label>Motivo<input name="reason" maxlength="300" placeholder="Obligatorio en ajustes; opcional en el resto"></label>'
     + '<div class="row-2"><label>Lote (opcional)<input name="lot_code" maxlength="80"></label>'
@@ -631,6 +782,7 @@ async function openMovementModal(prefill) {
           movement_type: String(fd.get("movement_type") || "in"),
           variant_id: String(fd.get("variant_id") || ""),
           warehouse_id: String(fd.get("warehouse_id") || ""),
+          location_id: String(fd.get("location_id") || ""),
           quantity: String(fd.get("quantity") || "").trim(),
           reason: String(fd.get("reason") || "").trim(),
           lot_code: String(fd.get("lot_code") || "").trim(),
@@ -654,48 +806,96 @@ async function openMovementModal(prefill) {
   });
 }
 
-async function openTransferModal(prefill) {
+function transferLineRowHtml(l) {
+  l = l || {};
+  return '<div class="iv-line-row iv-trf-line-row" data-tl-row>'
+    + '<label>Producto / variante<select class="iv-tl-variant">' + variantOptions(l.variant_id || "", {blank: "Selecciona…"}) + "</select></label>"
+    + '<label>Cantidad<input class="iv-tl-qty" inputmode="decimal" placeholder="0" value="' + esc(l.quantity == null ? "" : l.quantity) + '"></label>'
+    + '<label>Ubic. origen<select class="iv-tl-oloc">' + locationOptions(l.origin_location_id || "", {blank: "Según cabecera"}) + "</select></label>"
+    + '<label>Ubic. destino<select class="iv-tl-dloc">' + locationOptions(l.destination_location_id || "", {blank: "Según cabecera"}) + "</select></label>"
+    + '<button type="button" class="btn-mini danger" data-tl-remove aria-label="Quitar línea">Quitar</button>'
+    + "</div>";
+}
+async function openTransferModal(existing) {
   try { await ensureLookups(true); } catch (e) { ivErr(e); return; }
-  if (warehousesCache.length < 2) { toast("Necesitas al menos dos almacenes accesibles para transferir.", true); return; }
+  if (!warehousesCache.length) { toast("No tienes acceso a almacenes activos.", true); return; }
   if (!variantsCache.length) { toast("No hay productos inventariables activos.", true); return; }
-  const pre = prefill || {};
-  const origin = pre.origin_warehouse_id || warehousesCache[0].id;
-  const dest = pre.destination_warehouse_id || (warehousesCache.find((w) => w.id !== origin) || warehousesCache[1]).id;
+  let trf = existing || null;
+  if (trf && trf.id && !Array.isArray(trf.lines)) {
+    try { trf = (await api("/erp/api/inventory/transfers/" + trf.id)).transfer; }
+    catch (e) { ivErr(e); return; }
+  }
+  const isEdit = !!(trf && trf.id);
+  const origin = (trf && trf.origin_warehouse_id) || warehousesCache[0].id;
+  const dest = (trf && trf.destination_warehouse_id) ||
+    ((warehousesCache.find((w) => w.id !== origin) || warehousesCache[0]).id);
+  const lines = isEdit ? (trf.lines || []) : [];
+  const initialRows = lines.length ? lines.map(transferLineRowHtml).join("") : transferLineRowHtml({});
   const bodyHTML = '<form id="ivTransferForm">'
-    + '<label>Producto / variante<select name="variant_id" required autofocus>' + variantOptions(pre.variant_id || "") + "</select></label>"
-    + '<div class="row-2"><label>Almacén origen<select name="origin_warehouse_id" required>' + warehouseOptions(origin) + "</select></label>"
+    + '<div class="row-2"><label>Almacén origen<select name="origin_warehouse_id" required autofocus>' + warehouseOptions(origin) + "</select></label>"
     + '<label>Almacén destino<select name="destination_warehouse_id" required>' + warehouseOptions(dest) + "</select></label></div>"
-    + '<label>Cantidad<input name="quantity" inputmode="decimal" required placeholder="Ej.: 5" autocomplete="off"></label>'
-    + '<label>Motivo<input name="reason" maxlength="300" placeholder="Traslado entre almacenes"></label>'
-    + '<label>Nota<input name="note" maxlength="400" placeholder="Opcional"></label>'
-    + '<p class="hint">La transferencia es atómica: salida del origen y entrada al destino en una sola transacción. Nunca deja stock negativo.</p>'
+    + '<div class="row-2"><label>Ubicación origen (cabecera)<select name="origin_location_id">' + locationOptions((trf && trf.origin_location_id) || "", {blank: "Sin ubicación / por línea"}) + "</select></label>"
+    + '<label>Ubicación destino (cabecera)<select name="destination_location_id">' + locationOptions((trf && trf.destination_location_id) || "", {blank: "Sin ubicación / por línea"}) + "</select></label></div>"
+    + '<label>Motivo<input name="reason" maxlength="300" value="' + esc(isEdit ? (trf.reason || "") : "") + '" placeholder="Traslado entre almacenes o ubicaciones"></label>'
+    + '<label>Nota<input name="note" maxlength="400" value="' + esc(isEdit ? (trf.note || "") : "") + '" placeholder="Opcional"></label>'
+    + '<div class="iv-lines"><strong>Líneas de la transferencia</strong>'
+    + '<p class="hint">Cada línea puede tener su propia ubicación de origen y destino. En un mismo almacén, origen y destino deben ser ubicaciones distintas. Las líneas se editan solo en borrador.</p>'
+    + '<div id="ivTransferLines">' + initialRows + "</div>"
+    + '<button type="button" class="btn-mini" id="btnIvAddTransferLine">+ Agregar línea</button></div>'
     + '<p class="form-err hidden" data-form-err role="alert"></p>'
     + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-primary btn-sm" data-form-save>Transferir</button></div></form>';
+    + '<button type="submit" class="btn-primary btn-sm" data-form-save>' + (isEdit ? "Guardar borrador" : "Crear borrador") + "</button></div></form>";
   ERP.modal({
-    title: "Nueva transferencia", bodyHTML: bodyHTML, size: "sm",
+    title: isEdit ? "Editar transferencia (borrador)" : "Nueva transferencia (borrador)", bodyHTML: bodyHTML,
+    size: "lg",
     onMount: (panel, close) => {
       const form = panel.querySelector("#ivTransferForm");
+      const rowsBox = panel.querySelector("#ivTransferLines");
       const saveBtn = panel.querySelector("[data-form-save]");
       panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
+      panel.querySelector("#btnIvAddTransferLine").addEventListener("click", () => {
+        rowsBox.insertAdjacentHTML("beforeend", transferLineRowHtml({}));
+      });
+      rowsBox.addEventListener("click", (ev) => {
+        const rm = ev.target.closest ? ev.target.closest("[data-tl-remove]") : null;
+        if (!rm) return;
+        const row = rm.closest("[data-tl-row]");
+        if (row) row.remove();
+      });
       form.addEventListener("submit", async (e) => {
         e.preventDefault(); setFormErr(panel, null);
         const fd = new FormData(form);
+        const collected = [];
+        let bad = null;
+        rowsBox.querySelectorAll("[data-tl-row]").forEach((row) => {
+          const vid = row.querySelector(".iv-tl-variant").value;
+          const qty = row.querySelector(".iv-tl-qty").value.trim();
+          if (!vid && !qty) return;
+          if (!vid) { bad = "Selecciona el producto en cada línea."; return; }
+          if (!qty) { bad = "Indica la cantidad en cada línea."; return; }
+          collected.push({
+            variant_id: vid, quantity: qty,
+            origin_location_id: row.querySelector(".iv-tl-oloc").value || "",
+            destination_location_id: row.querySelector(".iv-tl-dloc").value || "",
+          });
+        });
+        if (bad) { setFormErr(panel, bad); return; }
+        if (!collected.length) { setFormErr(panel, "Agrega al menos una línea (también puedes guardar borrador vacío desde API)."); return; }
         const body = {
-          variant_id: String(fd.get("variant_id") || ""),
           origin_warehouse_id: String(fd.get("origin_warehouse_id") || ""),
           destination_warehouse_id: String(fd.get("destination_warehouse_id") || ""),
-          quantity: String(fd.get("quantity") || "").trim(),
+          origin_location_id: String(fd.get("origin_location_id") || ""),
+          destination_location_id: String(fd.get("destination_location_id") || ""),
           reason: String(fd.get("reason") || "").trim(),
           note: String(fd.get("note") || "").trim(),
+          lines: collected,
         };
-        if (body.origin_warehouse_id === body.destination_warehouse_id) { setFormErr(panel, "Origen y destino deben ser distintos."); return; }
-        if (!body.quantity) { setFormErr(panel, "Indica la cantidad."); return; }
-        ERP.setBtnLoading(saveBtn, true, "Transfiriendo…");
+        ERP.setBtnLoading(saveBtn, true, "Guardando…");
         try {
-          await api("/erp/api/inventory/transfers", {method: "POST", body: body});
+          await api(isEdit ? "/erp/api/inventory/transfers/" + trf.id : "/erp/api/inventory/transfers",
+                    {method: isEdit ? "PATCH" : "POST", body: body});
           ERP.setBtnLoading(saveBtn, false); close(true);
-          toast("Transferencia registrada.");
+          toast(isEdit ? "Borrador de transferencia actualizado." : "Borrador de transferencia creado.");
           await refreshAfterAction();
         } catch (err) {
           ERP.setBtnLoading(saveBtn, false);
@@ -714,6 +914,7 @@ async function openReservationModal(prefill) {
   const bodyHTML = '<form id="ivReservationForm">'
     + '<label>Producto / variante<select name="variant_id" required autofocus>' + variantOptions(pre.variant_id || "") + "</select></label>"
     + '<label>Almacén<select name="warehouse_id" required>' + warehouseOptions(pre.warehouse_id || "") + "</select></label>"
+    + '<label>Ubicación<select name="location_id">' + locationOptions(pre.location_id || "", {blank: "Sin ubicación (nivel almacén)"}) + "</select></label>"
     + '<label>Cantidad<input name="quantity" inputmode="decimal" required placeholder="Ej.: 2" autocomplete="off"></label>'
     + '<label>Motivo<input name="reason" maxlength="300" placeholder="Pedido, venta, apartado…"></label>'
     + '<label>Referencia externa (opcional)<input name="source_id" maxlength="80" placeholder="Ej.: PED-001"></label>'
@@ -733,6 +934,7 @@ async function openReservationModal(prefill) {
         const body = {
           variant_id: String(fd.get("variant_id") || ""),
           warehouse_id: String(fd.get("warehouse_id") || ""),
+          location_id: String(fd.get("location_id") || ""),
           quantity: String(fd.get("quantity") || "").trim(),
           reason: String(fd.get("reason") || "").trim(),
           source_id: String(fd.get("source_id") || "").trim(),
@@ -753,9 +955,10 @@ async function openReservationModal(prefill) {
   });
 }
 
-function countLineRowHtml(vid, qty) {
-  return '<div class="iv-line-row" data-cl-row>'
+function countLineRowHtml(vid, qty, loc) {
+  return '<div class="iv-line-row iv-cnt-line-row" data-cl-row>'
     + '<label>Producto / variante<select class="iv-cl-variant">' + variantOptions(vid || "", {blank: "Selecciona…"}) + "</select></label>"
+    + '<label>Ubicación<select class="iv-cl-loc">' + locationOptions(loc || "", {blank: "Sin ubicación"}) + "</select></label>"
     + '<label>Cantidad contada<input class="iv-cl-qty" inputmode="decimal" placeholder="0" value="' + esc(qty == null ? "" : qty) + '"></label>'
     + '<button type="button" class="btn-mini danger" data-cl-remove aria-label="Quitar línea">Quitar</button>'
     + "</div>";
@@ -771,7 +974,7 @@ async function openCountEditor(existing) {
   }
   const isEdit = !!(count && count.id);
   const lines = isEdit ? (count.lines || []) : [];
-  const initialRows = lines.length ? lines.map((l) => countLineRowHtml(l.variant_id, l.counted_quantity)).join("") : countLineRowHtml("", "");
+  const initialRows = lines.length ? lines.map((l) => countLineRowHtml(l.variant_id, l.counted_quantity, l.location_id)).join("") : countLineRowHtml("", "", "");
   const bodyHTML = '<form id="ivCountForm">'
     + (isEdit
       ? '<p class="hint">Almacén: <strong>' + esc(count.warehouse_name) + "</strong></p>"
@@ -792,7 +995,7 @@ async function openCountEditor(existing) {
       const saveBtn = panel.querySelector("[data-form-save]");
       panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
       panel.querySelector("#btnIvAddCountLine").addEventListener("click", () => {
-        rowsBox.insertAdjacentHTML("beforeend", countLineRowHtml("", ""));
+        rowsBox.insertAdjacentHTML("beforeend", countLineRowHtml("", "", ""));
       });
       rowsBox.addEventListener("click", (ev) => {
         const rm = ev.target.closest ? ev.target.closest("[data-cl-remove]") : null;
@@ -811,7 +1014,8 @@ async function openCountEditor(existing) {
           if (!vid && !qty) return;
           if (!vid) { bad = "Selecciona el producto en cada línea."; return; }
           if (qty === "") { bad = "Indica la cantidad contada en cada línea (0 es válido)."; return; }
-          collected.push({variant_id: vid, counted_quantity: qty});
+          collected.push({variant_id: vid, counted_quantity: qty,
+                          location_id: row.querySelector(".iv-cl-loc").value || ""});
         });
         if (bad) { setFormErr(panel, bad); return; }
         if (!collected.length) { setFormErr(panel, "Agrega al menos una línea al conteo."); return; }
@@ -920,15 +1124,28 @@ function bindSelect(id, tab) {
   if (!el) return;
   el.addEventListener("change", () => { pages[tab] = 1; loadTab(tab).catch(ivErr); });
 }
+function bindWarehouseSelect(id, tab) {
+  const el = $("#" + id);
+  if (!el) return;
+  el.addEventListener("change", () => {
+    fillLocationFilters();
+    pages[tab] = 1; loadTab(tab).catch(ivErr);
+  });
+}
 bindSearchInput("balSearch", "existencias");
-bindSelect("balWarehouseFilter", "existencias");
+bindWarehouseSelect("balWarehouseFilter", "existencias");
+bindSelect("balLocationFilter", "existencias");
+bindSelect("balAggregateFilter", "existencias");
 bindSearchInput("movSearch", "movimientos");
-bindSelect("movWarehouseFilter", "movimientos");
+bindWarehouseSelect("movWarehouseFilter", "movimientos");
+bindSelect("movLocationFilter", "movimientos");
 bindSelect("movTypeFilter", "movimientos");
 bindSearchInput("trfSearch", "transferencias");
-bindSelect("trfWarehouseFilter", "transferencias");
+bindWarehouseSelect("trfWarehouseFilter", "transferencias");
+bindSelect("trfLocationFilter", "transferencias");
 bindSearchInput("resSearch", "reservas");
-bindSelect("resWarehouseFilter", "reservas");
+bindWarehouseSelect("resWarehouseFilter", "reservas");
+bindSelect("resLocationFilter", "reservas");
 bindSelect("resStatusFilter", "reservas");
 bindSearchInput("cntSearch", "conteos");
 bindSelect("cntWarehouseFilter", "conteos");
@@ -940,6 +1157,7 @@ $("#btnNewTransfer").addEventListener("click", () => openTransferModal(null));
 $("#btnNewReservation").addEventListener("click", () => openReservationModal(null));
 $("#btnNewCount").addEventListener("click", () => openCountEditor(null));
 $("#btnVerifyBalances").addEventListener("click", () => verifyBalances());
+$("#btnInvSettings").addEventListener("click", () => openInvSettingsModal());
 
 (async function initInventario() {
   try {

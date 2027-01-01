@@ -32,6 +32,8 @@
 .iv-lines{border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--surface);margin:8px 0 12px}
 .iv-line-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(84px,1fr) auto;gap:8px;
   align-items:end;margin:0 0 8px}
+.iv-cnt-line-row{grid-template-columns:minmax(0,1.6fr) minmax(0,1.2fr) minmax(84px,.7fr) auto}
+.iv-trf-line-row{grid-template-columns:minmax(0,1.5fr) minmax(72px,.55fr) minmax(0,1fr) minmax(0,1fr) auto}
 .iv-line-row label{margin:0;font-size:.78rem}
 .iv-line-row input,.iv-line-row select{margin-top:.25rem;min-height:var(--control-h-sm);padding:.45rem .55rem}
 .iv-line-row .btn-mini{min-height:var(--control-h-sm)}
@@ -41,10 +43,15 @@
 .iv-count-line strong{overflow-wrap:anywhere}
 .iv-qty-pos{color:var(--success);font-weight:800}
 .iv-qty-neg{color:var(--error);font-weight:800}
+@media (max-width:700px){
+  .iv-cnt-line-row,.iv-trf-line-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .iv-cnt-line-row .btn-mini,.iv-trf-line-row .btn-mini{grid-column:1/-1;justify-self:start}
+}
 @media (max-width:560px){
   .iv-item .item-side{flex-basis:auto;max-width:none;padding-top:0}
   .iv-filters select{flex:1 1 140px}
   .iv-line-row{grid-template-columns:minmax(0,1fr) minmax(76px,.8fr) auto}
+  .iv-cnt-line-row,.iv-trf-line-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 }
 @media (min-width:900px){
   .iv-item{padding:8px 12px}

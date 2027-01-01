@@ -86,6 +86,13 @@ def seed():
     wh2 = _id(j, "warehouse")
     assert s == 201 and wh2, (s, j)
     wh1 = "wh_default"
+    locs = {}
+    for wid, code, name, key in ((wh1, "A", "Ubicación A", "a"), (wh1, "B", "Ubicación B", "b"),
+                                 (wh1, "C", "Ubicación C", "c"), (wh2, "N", "Ubicación Norte", "n")):
+        st, jj = req(admin, "POST", "/erp/api/org/warehouses/%s/locations" % wid,
+                     {"name": name, "code": code})
+        assert st == 201, (st, jj)
+        locs[key] = _id(jj, "location")
     # miembros: con acceso a ambos almacenes y sin acceso
     s, j = req(admin, "POST", "/erp/api/users", {
         "name": "Miembro Inventario", "username": "member@inv.test", "password": "member123", "role": "member"})
@@ -106,13 +113,14 @@ def seed():
             "name": name, "code": code, "type": ptype, "unit_id": "uom_und"})
         assert s == 201, (name, s, j)
         variants[name] = ((j.get("product") or {}).get("variants") or [{}])[0].get("id")
-    # saldos iniciales via API
-    for name, wh, qty in (("Harina", wh1, "10"), ("Harina", wh2, "3"), ("Aceite", wh1, "5")):
+    # saldos iniciales via API en ubicaciones distintas (Harina en dos ubicaciones de wh1)
+    for name, wh, loc, qty in (("Harina", wh1, locs["a"], "10"), ("Harina", wh1, locs["c"], "2"),
+                               ("Harina", wh2, locs["n"], "3"), ("Aceite", wh1, locs["b"], "5")):
         s, j = req(admin, "POST", "/erp/api/inventory/movements", {
-            "variant_id": variants[name], "warehouse_id": wh, "movement_type": "in", "quantity": qty,
-            "reason": "carga inicial"})
-        assert s == 201, (name, wh, s, j)
-    return admin, variants, wh1, wh2
+            "variant_id": variants[name], "warehouse_id": wh, "location_id": loc,
+            "movement_type": "in", "quantity": qty, "reason": "carga inicial"})
+        assert s == 201, (name, wh, loc, s, j)
+    return admin, variants, wh1, wh2, locs
 
 
 def main():
@@ -139,7 +147,7 @@ def main():
         else:
             check("arranque del servidor", False, "sin /api/health")
             return 1
-        admin, variants, wh1, wh2 = seed()
+        admin, variants, wh1, wh2, locs = seed()
         var_h = variants["Harina"]
         var_a = variants["Aceite"]
         with sync_playwright() as p:
@@ -159,14 +167,14 @@ def main():
             goto_inventory()
             check("modulo carga con existencias y sin errores JS",
                   page.locator("#view-inventario").is_visible()
-                  and page.locator("#balList .item.compact").count() == 3
+                  and page.locator("#balList .item.compact").count() == 4
                   and not pageerrors, (errors[:2], pageerrors[:2]))
             check("pestanas Existencias/Movimientos/Transferencias/Reservas/Conteos visibles",
                   all(page.locator('.seg [data-tab-seg="%s"]' % t).is_visible()
                       for t in ("existencias", "movimientos", "transferencias", "reservas", "conteos")))
             _bal = page.locator("#balList .item.compact.iv-bal-item").first
             check("existencias usan cards compactas con avatar, cantidad, estado y menu vertical",
-                  page.locator("#balList .item.compact.iv-bal-item").count() == 3
+                  page.locator("#balList .item.compact.iv-bal-item").count() == 4
                   and _bal.locator(".avatar.iv-avatar").count() == 1
                   and _bal.locator(".iv-qty").count() == 1
                   and _bal.locator(".badge", has_text="Con stock").count() == 1
@@ -200,6 +208,31 @@ def main():
                   and "Almacén Norte" in page.locator("#balList .item.compact").first.inner_text(), titles)
             page.select_option("#balWarehouseFilter", "")
             page.wait_for_timeout(450)
+            check("existencias muestran ubicacion real en cada card",
+                  any("Ubicación A" in t for t in page.locator("#balList .item.compact").all_inner_texts())
+                  and any("Ubicación C" in t for t in page.locator("#balList .item.compact").all_inner_texts()),
+                  page.locator("#balList").inner_text()[:300])
+            page.select_option("#balLocationFilter", locs["a"])
+            page.wait_for_timeout(450)
+            _lt = page.locator("#balList .item.compact")
+            check("filtro por ubicacion muestra solo el bucket de esa ubicacion",
+                  _lt.count() == 1 and "Harina" in _lt.first.inner_text()
+                  and "Ubicación A" in _lt.first.inner_text()
+                  and "10 UND" in _lt.first.inner_text(), _lt.first.inner_text() if _lt.count() else "vacio")
+            page.select_option("#balLocationFilter", "")
+            page.wait_for_timeout(350)
+            page.select_option("#balWarehouseFilter", wh1)
+            page.select_option("#balAggregateFilter", "warehouse")
+            page.fill("#balSearch", "Harina")
+            page.wait_for_timeout(550)
+            _ag = page.locator("#balList .item.compact")
+            check("consolidado por almacen suma ubicaciones (Harina wh1 = 10+2 = 12, 2 ubicaciones)",
+                  _ag.count() == 1 and "12 UND" in _ag.first.inner_text()
+                  and "2 ubicación(es)" in _ag.first.inner_text(), _ag.first.inner_text() if _ag.count() else "vacio")
+            page.select_option("#balAggregateFilter", "")
+            page.select_option("#balWarehouseFilter", "")
+            page.fill("#balSearch", "")
+            page.wait_for_timeout(500)
             # verificacion admin
             page.click("#btnVerifyBalances")
             page.wait_for_timeout(500)
@@ -213,7 +246,7 @@ def main():
             _mc2 = page.locator("#movList .item.compact.iv-mov-item .avatar.iv-avatar").count()
             _mc3 = page.locator("#movList [data-mov-menu]").first.locator("svg circle").count()
             check("pestana movimientos lista cards compactas del UIKit con menu vertical",
-                  _mc1 == 3 and _mc2 == 3 and _mc3 == 3, (_mc1, _mc2, _mc3, page.locator("#movList").inner_text()[:180]))
+                  _mc1 == 4 and _mc2 == 4 and _mc3 == 3, (_mc1, _mc2, _mc3, page.locator("#movList").inner_text()[:180]))
             page.locator("#movList [data-mov-open]").first.click()
             page.wait_for_timeout(250)
             check("detalle de movimiento abre modal del kit con inmutabilidad",
@@ -239,13 +272,14 @@ def main():
             page.select_option('#ivMovementForm [name="movement_type"]', "out")
             page.select_option('#ivMovementForm [name="variant_id"]', var_h)
             page.select_option('#ivMovementForm [name="warehouse_id"]', wh1)
+            page.select_option('#ivMovementForm [name="location_id"]', locs["a"])
             page.fill('#ivMovementForm [name="quantity"]', "2.5")
             page.fill('#ivMovementForm [name="reason"]', "venta mostrador")
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(850)
             check("salida de movimiento se registra y refresca el listado",
                   page.locator("#ivMovementForm").count() == 0
-                  and page.locator("#movList .item.compact").count() == 4
+                  and page.locator("#movList .item.compact").count() == 5
                   and "-2.5" in page.locator("#movList").inner_text(), page.locator("#movList").inner_text()[:300])
             # stock insuficiente -> error inline en modal
             page.click("#btnNewMovement")
@@ -253,6 +287,7 @@ def main():
             page.select_option('#ivMovementForm [name="movement_type"]', "out")
             page.select_option('#ivMovementForm [name="variant_id"]', var_h)
             page.select_option('#ivMovementForm [name="warehouse_id"]', wh1)
+            page.select_option('#ivMovementForm [name="location_id"]', locs["a"])
             page.fill('#ivMovementForm [name="quantity"]', "999")
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(500)
@@ -269,6 +304,7 @@ def main():
             page.select_option('#ivMovementForm [name="movement_type"]', "adjustment")
             page.select_option('#ivMovementForm [name="variant_id"]', var_h)
             page.select_option('#ivMovementForm [name="warehouse_id"]', wh1)
+            page.select_option('#ivMovementForm [name="location_id"]', locs["a"])
             page.fill('#ivMovementForm [name="quantity"]', "-1")
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(250)
@@ -279,49 +315,101 @@ def main():
             page.click('#ivMovementForm [data-form-cancel]')
             page.wait_for_timeout(200)
 
-            # --- transferencias ---
+            # --- transferencias: borrador multi-linea, confirmar, cancelar ---
             page.click('.seg [data-tab-seg="transferencias"]')
             page.wait_for_timeout(500)
             check("transferencias vacio inicial", page.locator("#trfList .empty").count() == 1)
             page.click("#btnNewTransfer")
-            page.wait_for_timeout(250)
-            check("modal de transferencia abre", page.locator("#ivTransferForm").count() == 1)
-            page.select_option('#ivTransferForm [name="variant_id"]', var_h)
+            page.wait_for_timeout(300)
+            check("modal de transferencia multi-linea abre en borrador",
+                  page.locator("#ivTransferForm").count() == 1
+                  and page.locator("#ivTransferLines [data-tl-row]").count() == 1)
             page.select_option('#ivTransferForm [name="origin_warehouse_id"]', wh1)
             page.select_option('#ivTransferForm [name="destination_warehouse_id"]', wh2)
-            page.fill('#ivTransferForm [name="quantity"]', "1.5")
             page.fill('#ivTransferForm [name="reason"]', "reposicion norte")
+            _row1 = page.locator("#ivTransferLines [data-tl-row]").nth(0)
+            _row1.locator(".iv-tl-variant").select_option(var_h)
+            _row1.locator(".iv-tl-qty").fill("1.5")
+            _row1.locator(".iv-tl-oloc").select_option(locs["a"])
+            _row1.locator(".iv-tl-dloc").select_option(locs["n"])
+            page.click("#btnIvAddTransferLine")
+            page.wait_for_timeout(100)
+            _row2 = page.locator("#ivTransferLines [data-tl-row]").nth(1)
+            _row2.locator(".iv-tl-variant").select_option(var_a)
+            _row2.locator(".iv-tl-qty").fill("1")
+            _row2.locator(".iv-tl-oloc").select_option(locs["b"])
+            _row2.locator(".iv-tl-dloc").select_option(locs["n"])
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(900)
-            check("transferencia creada en UI y listada como completada",
+            check("transferencia nace como borrador con 2 lineas",
                   page.locator("#ivTransferForm").count() == 0
                   and page.locator("#trfList .item.compact.iv-trf-item").count() == 1
-                  and "Completada" in page.locator("#trfList").inner_text()
-                  and "Almacén Norte" in page.locator("#trfList").inner_text(), page.locator("#trfList").inner_text()[:300])
+                  and "Borrador" in page.locator("#trfList").inner_text()
+                  and "2 línea(s)" in page.locator("#trfList").inner_text()
+                  and "Almacén Norte" in page.locator("#trfList").inner_text(), page.locator("#trfList").inner_text()[:320])
             page.locator("#trfList [data-trf-open]").first.click()
             page.wait_for_timeout(500)
-            check("detalle de transferencia muestra origen/destino y movimientos enlazados",
-                  page.locator('.dialog[role="dialog"]').count() == 1
-                  and "Almacén principal" in page.locator('.dialog').inner_text()
-                  and "Almacén Norte" in page.locator('.dialog').inner_text()
-                  and "Salida" in page.locator('.dialog').inner_text()
-                  and "Entrada" in page.locator('.dialog').inner_text())
+            _dlg = page.locator('.dialog[role="dialog"]')
+            check("detalle de borrador muestra lineas y ubicaciones",
+                  _dlg.count() == 1 and "Borrador" in _dlg.inner_text()
+                  and "Ubicación A" in _dlg.inner_text() and "Ubicación Norte" in _dlg.inner_text()
+                  and "1.5" in _dlg.inner_text() and "Aceite" in _dlg.inner_text(), _dlg.inner_text()[:320])
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
-            page.click("#btnNewTransfer")
+            # confirmar desde el menu contextual
+            page.locator("#trfList [data-trf-menu]").first.click()
             page.wait_for_timeout(200)
-            page.select_option('#ivTransferForm [name="variant_id"]', var_h)
+            page.locator(".popover .menu-item", has_text="Confirmar transferencia").click()
+            page.wait_for_timeout(250)
+            page.click('.dialog-backdrop [data-dlg="ok"]')
+            page.wait_for_timeout(900)
+            check("confirmar transferencia actualiza estado a Confirmada",
+                  "Confirmada" in page.locator("#trfList").inner_text()
+                  and "Borrador" not in page.locator("#trfList").inner_text(), page.locator("#trfList").inner_text()[:250])
+            page.locator("#trfList [data-trf-open]").first.click()
+            page.wait_for_timeout(500)
+            _dlg = page.locator('.dialog[role="dialog"]')
+            check("detalle confirmado muestra movimientos de salida y entrada enlazados",
+                  "Confirmada" in _dlg.inner_text() and "Salida" in _dlg.inner_text()
+                  and "Entrada" in _dlg.inner_text()
+                  and "Transferencia confirmada e inmutable" in _dlg.inner_text(), _dlg.inner_text()[:320])
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            # borrador sin stock suficiente: confirmar falla y se cancela
+            page.click("#btnNewTransfer")
+            page.wait_for_timeout(250)
             page.select_option('#ivTransferForm [name="origin_warehouse_id"]', wh2)
             page.select_option('#ivTransferForm [name="destination_warehouse_id"]', wh1)
-            page.fill('#ivTransferForm [name="quantity"]', "50")
+            page.fill('#ivTransferForm [name="reason"]', "sin stock")
+            _r = page.locator("#ivTransferLines [data-tl-row]").nth(0)
+            _r.locator(".iv-tl-variant").select_option(var_h)
+            _r.locator(".iv-tl-qty").fill("50")
+            _r.locator(".iv-tl-oloc").select_option(locs["n"])
+            _r.locator(".iv-tl-dloc").select_option(locs["a"])
             page.click('[data-form-save]:visible')
-            page.wait_for_timeout(450)
-            err = page.locator('#ivTransferForm [data-form-err]')
-            check("transferencia sin stock suficiente muestra error inline",
-                  page.locator("#ivTransferForm").is_visible() and err.is_visible()
-                  and "insuficiente" in err.inner_text().lower(), err.inner_text() if err.count() else "sin error")
-            page.keyboard.press("Escape")
+            page.wait_for_timeout(850)
+            _draft_row = page.locator("#trfList .item.compact.iv-trf-item", has_text="Borrador").first
+            _draft_row.locator("[data-trf-menu]").click()
             page.wait_for_timeout(200)
+            page.locator(".popover .menu-item", has_text="Confirmar transferencia").click()
+            page.wait_for_timeout(250)
+            page.click('.dialog-backdrop [data-dlg="ok"]')
+            page.wait_for_timeout(850)
+            check("confirmar transferencia sin stock muestra error y conserva borrador",
+                  "insuficiente" in page.locator("#toast").inner_text().lower()
+                  and page.locator("#trfList .item.compact.iv-trf-item", has_text="Borrador").count() == 1,
+                  (page.locator("#toast").inner_text(), page.locator("#trfList").inner_text()[:220]))
+            _draft_row = page.locator("#trfList .item.compact.iv-trf-item", has_text="Borrador").first
+            _draft_row.locator("[data-trf-menu]").click()
+            page.wait_for_timeout(200)
+            page.locator(".popover .menu-item", has_text="Cancelar transferencia").click()
+            page.wait_for_timeout(250)
+            page.click('.dialog-backdrop [data-dlg="ok"]')
+            page.wait_for_timeout(750)
+            check("cancelar borrador queda Cancelada sin movimientos",
+                  "Cancelada" in page.locator("#trfList").inner_text()
+                  and page.locator("#trfList .item.compact.iv-trf-item").count() == 2,
+                  page.locator("#trfList").inner_text()[:260])
 
             # --- reservas: crear, liberar, consumir ---
             page.click('.seg [data-tab-seg="reservas"]')
@@ -331,6 +419,7 @@ def main():
             page.wait_for_timeout(200)
             page.select_option('#ivReservationForm [name="variant_id"]', var_h)
             page.select_option('#ivReservationForm [name="warehouse_id"]', wh1)
+            page.select_option('#ivReservationForm [name="location_id"]', locs["a"])
             page.fill('#ivReservationForm [name="quantity"]', "1")
             page.fill('#ivReservationForm [name="reason"]', "apartado 1")
             page.click('[data-form-save]:visible')
@@ -339,7 +428,8 @@ def main():
                   page.locator("#ivReservationForm").count() == 0
                   and page.locator("#resList .item.compact.iv-res-item").count() == 1
                   and "Activa" in page.locator("#resList").inner_text()
-                  and page.locator("#resList [data-res-menu] svg circle").count() == 3,
+                  and page.locator("#resList [data-res-menu] svg circle").count() == 3
+                  and "Ubicación A" in page.locator("#resList").inner_text(),
                   page.locator("#resList").inner_text()[:250])
             # liberar via menu
             page.locator("#resList [data-res-menu]").first.click()
@@ -356,6 +446,7 @@ def main():
             page.wait_for_timeout(200)
             page.select_option('#ivReservationForm [name="variant_id"]', var_h)
             page.select_option('#ivReservationForm [name="warehouse_id"]', wh1)
+            page.select_option('#ivReservationForm [name="location_id"]', locs["a"])
             page.fill('#ivReservationForm [name="quantity"]', "1.5")
             page.fill('#ivReservationForm [name="reason"]', "apartado 2")
             page.click('[data-form-save]:visible')
@@ -392,14 +483,17 @@ def main():
                   and page.locator("#ivCountLines [data-cl-row]").count() == 1)
             page.select_option('#ivCountForm [name="warehouse_id"]', wh1)
             page.fill('#ivCountForm [name="note"]', "conteo UI")
-            # primera linea Harina contada 5 (saldo 4.5 -> +0.5)
-            page.select_option('#ivCountLines [data-cl-row] .iv-cl-variant', var_h)
-            page.fill('#ivCountLines [data-cl-row] .iv-cl-qty', "5")
+            # primera linea Harina en Ubicación A contada 5 (saldo 4.5 -> +0.5)
+            _r0 = page.locator("#ivCountLines [data-cl-row]").nth(0)
+            _r0.locator(".iv-cl-variant").select_option(var_h)
+            _r0.locator(".iv-cl-loc").select_option(locs["a"])
+            _r0.locator(".iv-cl-qty").fill("5")
             page.click("#btnIvAddCountLine")
             page.wait_for_timeout(100)
             rows = page.locator("#ivCountLines [data-cl-row]")
             rows.nth(1).locator(".iv-cl-variant").select_option(var_a)
-            rows.nth(1).locator(".iv-cl-qty").fill("5")
+            rows.nth(1).locator(".iv-cl-loc").select_option(locs["b"])
+            rows.nth(1).locator(".iv-cl-qty").fill("4")
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(850)
             check("conteo borrador creado y listado con 2 lineas",
@@ -435,6 +529,7 @@ def main():
             page.wait_for_timeout(250)
             page.select_option('#ivCountForm [name="warehouse_id"]', wh1)
             page.select_option('#ivCountLines [data-cl-row] .iv-cl-variant', var_a)
+            page.select_option('#ivCountLines [data-cl-row] .iv-cl-loc', locs["b"])
             page.fill('#ivCountLines [data-cl-row] .iv-cl-qty', "0")
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(750)
@@ -449,6 +544,88 @@ def main():
                   "Cancelado" in page.locator("#cntList").inner_text()
                   and page.locator("#cntList .item.compact.iv-cnt-item").count() == 2,
                   page.locator("#cntList").inner_text()[:240])
+
+            # --- conteo desactualizado: rechazo y reconciliacion en UI ---
+            s, j = req(admin, "POST", "/erp/api/inventory/counts",
+                       {"warehouse_id": wh1, "note": "conteo stale UI",
+                        "lines": [{"variant_id": var_h, "location_id": locs["a"], "counted_quantity": "5"}]})
+            cnt_stale = _id(j, "count")
+            s, j = req(admin, "POST", "/erp/api/inventory/movements",
+                       {"variant_id": var_h, "warehouse_id": wh1, "location_id": locs["a"],
+                        "movement_type": "in", "quantity": "1", "reason": "posterior al conteo"})
+            check("conteo stale: movimiento posterior creado mientras el conteo esta abierto",
+                  bool(cnt_stale) and s == 201, (cnt_stale, s, j))
+            page.click('.seg [data-tab-seg="existencias"]')
+            page.wait_for_timeout(350)
+            page.click('.seg [data-tab-seg="conteos"]')
+            page.wait_for_timeout(500)
+            _stale_card = page.locator("#cntList .item.compact.iv-cnt-item", has_text="Borrador").first
+            _stale_card.locator("[data-cnt-menu]").click()
+            page.wait_for_timeout(200)
+            page.locator(".popover .menu-item", has_text="Cerrar conteo").click()
+            page.wait_for_timeout(250)
+            page.fill('#ivCountCloseForm [name="reason"]', "intento con conteo viejo")
+            page.click('[data-form-save]:visible')
+            page.wait_for_timeout(650)
+            _err = page.locator('#ivCountCloseForm [data-form-err]')
+            check("conteo stale: cierre rechazado inline con movimientos posteriores",
+                  page.locator("#ivCountCloseForm").is_visible() and _err.is_visible()
+                  and "desactualizado" in _err.inner_text().lower(),
+                  _err.inner_text() if _err.count() else "sin error")
+            page.click('#ivCountCloseForm [data-form-cancel]')
+            page.wait_for_timeout(200)
+            # reconciliar editando el borrador y guardando (recaptura referencia actual = 6)
+            _stale_card = page.locator("#cntList .item.compact.iv-cnt-item", has_text="Borrador").first
+            _stale_card.locator("[data-cnt-menu]").click()
+            page.wait_for_timeout(200)
+            page.locator(".popover .menu-item", has_text="Editar borrador").click()
+            page.wait_for_timeout(350)
+            _cr = page.locator("#ivCountLines [data-cl-row]").nth(0)
+            _cr.locator(".iv-cl-qty").fill("6")
+            page.click('[data-form-save]:visible')
+            page.wait_for_timeout(750)
+            check("conteo stale: borrador reconciliado guarda nueva referencia",
+                  page.locator("#ivCountForm").count() == 0
+                  and "Borrador" in page.locator("#cntList").inner_text())
+            _stale_card = page.locator("#cntList .item.compact.iv-cnt-item", has_text="Borrador").first
+            _stale_card.locator("[data-cnt-menu]").click()
+            page.wait_for_timeout(200)
+            page.locator(".popover .menu-item", has_text="Cerrar conteo").click()
+            page.wait_for_timeout(250)
+            page.fill('#ivCountCloseForm [name="reason"]', "conteo reconciliado")
+            page.click('[data-form-save]:visible')
+            page.wait_for_timeout(850)
+            check("conteo stale: tras reconciliar cierra sin ajustes (contado = saldo actual 6)",
+                  page.locator("#ivCountCloseForm").count() == 0
+                  and "Conteo cerrado. Ajustes generados: 0" in page.locator("#toast").inner_text(),
+                  page.locator("#toast").inner_text())
+
+            # --- configuracion de inventario negativo en UI ---
+            page.click('.seg [data-tab-seg="existencias"]')
+            page.wait_for_timeout(400)
+            check("configuracion de inventario: boton admin visible", page.locator("#btnInvSettings").is_visible())
+            page.click("#btnInvSettings")
+            page.wait_for_timeout(300)
+            _cb = page.locator('#ivSettingsForm [name="allow_negative_inventory"]')
+            check("configuracion inventario: modal con politica desactivada por defecto",
+                  page.locator("#ivSettingsForm").count() == 1 and not _cb.is_checked())
+            _cb.check()
+            page.click('#ivSettingsForm [data-form-save]:visible')
+            page.wait_for_timeout(650)
+            s, j = req(admin, "GET", "/erp/api/inventory/settings")
+            check("configuracion inventario: activar desde UI persiste en el tenant",
+                  s == 200 and j.get("allow_negative_inventory") is True
+                  and "guardada" in page.locator("#toast").inner_text().lower(), (s, j, page.locator("#toast").inner_text()))
+            page.click("#btnInvSettings")
+            page.wait_for_timeout(300)
+            _cb = page.locator('#ivSettingsForm [name="allow_negative_inventory"]')
+            check("configuracion inventario: reabre reflejando valor activo", _cb.is_checked())
+            _cb.uncheck()
+            page.click('#ivSettingsForm [data-form-save]:visible')
+            page.wait_for_timeout(650)
+            s, j = req(admin, "GET", "/erp/api/inventory/settings")
+            check("configuracion inventario: desactivar desde UI restaura false",
+                  s == 200 and j.get("allow_negative_inventory") is False, (s, j))
 
             # --- responsive + mobile tabbar ---
             for w in (320, 390, 768, 1280):

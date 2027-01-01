@@ -74,7 +74,7 @@ aparecerá en el Home.
 |---|---|---|
 | 📇 **Contactos** | `modules/contactos/` | ✅ Activo. Módulo principal propio: clientes y proveedores en una sola entidad con roles N:M, direcciones, personas de contacto y perfil fiscal de terceros; es la fuente que consumen Gastos e Impuestos. |
 | 📦 **Productos** | `modules/productos/` | ✅ Activo (Etapa 4). Catálogo central: productos y servicios con imagen principal y galería, categorías jerárquicas, variantes con atributos, unidades de medida con conversiones exactas, listas de precios y precios por variante con vigencia. |
-| 🏷️ **Inventario** | `modules/inventario/` | ✅ Activo en rama `foundation/inventory-domain` (Etapa 5, core v8). Existencias por variante y almacén como proyección de movimientos inmutables, entradas/salidas/ajustes, transferencias atómicas, reservas de disponibilidad y conteos físicos; acceso operativo por almacén. Contrato en `docs/INVENTORY.md`. |
+| 🏷️ **Inventario** | `modules/inventario/` | ✅ Activo en rama `foundation/inventory-domain` (Etapa 5, core v9 con correcciones de auditoría). Existencias reales por variante, almacén y ubicación como proyección de movimientos inmutables; transferencias con cabecera y líneas (borrador/confirmada/cancelada); reservas por ubicación; conteos con integridad temporal; política configurable de inventario negativo por tenant; acceso operativo por almacén. Contrato en `docs/INVENTORY.md`. |
 | 🧾 **Gastos** | `modules/gastos/` | ✅ Activo. Gastos reembolsables con foto (hasta 6), escaneo QR (monto/fecha/vendedor), búsqueda/filtros, selección múltiple y reportes por periodo (borrador → enviado → pagos parciales/totales), CSV/TXT/PDF/ZIP. |
 | 👥 **Nómina** | `modules/nomina/` | ✅ Activo. Empleados y contratos, corridas quincenales y pagos especiales, regalía, vacaciones y feriados, exports (CSV, archivo BHD, PDFs). |
 | 🧾 **Impuestos (606)** | `modules/impuestos/` | ✅ Activo. Compras DGII por periodo: captura manual, escaneo QR (local y móvil emparejado), consulta DGII, import TXT/CSV, exportación TXT/CSV/XLSX byte-compatible, colaboración en vivo y cola offline. |
@@ -264,10 +264,13 @@ usuario que ejecutó la acción.
   exactas, listas y precios por variante con vigencia, imagen principal y
   galería) es otro módulo principal
   (`modules/productos/`; ver `docs/PRODUCTS.md`), y el **inventario
-  centralizado por almacén** es un módulo principal independiente
-  (`modules/inventario/`; ver `docs/INVENTORY.md`) con movimientos
-  inmutables, saldos reconstruibles, transferencias atómicas, reservas y
-  conteos, integrado con los accesos por almacén de Organización.
+  centralizado por almacén y ubicación** es un módulo principal
+  independiente (`modules/inventario/`; ver `docs/INVENTORY.md`) con
+  movimientos inmutables, saldos reconstruibles por ubicación,
+  transferencias multi-línea atómicas con borrador/confirmación, reservas
+  por ubicación, conteos con control de movimientos posteriores y política
+  configurable de inventario negativo, integrado con los accesos por
+  almacén de Organización.
   Ventas/compras/finanzas quedan para etapas posteriores.
 - Detrás de HTTPS, activa `COOKIE_SECURE=1` en el servicio (sin HTTPS no lo
   actives: la cookie no viajaría por HTTP).
@@ -350,9 +353,9 @@ ERP_BACKUP_PASSPHRASE='...' python3 scripts/backup.py restore /ruta/backups/erp-
 
 - `docs/ARCHITECTURE.md` — arquitectura real y objetivo (Core SaaS, tenant, monolito modular).
 - `docs/DESIGN_SYSTEM.md` — sistema de diseño del Core: tokens v2, arquitectura, inventario con decisiones, catálogo de 40 componentes, APIs y reglas para módulos nuevos (laboratorio interactivo en `/ui-kit`, solo administradores de tenant o plataforma). Evidencia de pruebas en `docs/UI_KIT_TEST_REPORT.md` y `docs/ui-kit-evidence/`; auditoría final de arquitectura, APIs, accesibilidad y CI en `docs/UI_KIT_FINAL_AUDIT.md`.
-- `docs/CORE_DOMAIN_MODEL.md` — modelo de dominio central (organización, contactos, productos, inventario, ventas, fiscal, compras, finanzas). Diseño aprobado; organización (Etapa 2), contactos (Etapa 3), catálogo de productos (Etapa 4) e inventario (Etapa 5, core v8, rama `foundation/inventory-domain`) ya implementados; ventas/compras/finanzas llegan por etapas.
+- `docs/CORE_DOMAIN_MODEL.md` — modelo de dominio central (organización, contactos, productos, inventario, ventas, fiscal, compras, finanzas). Diseño aprobado; organización (Etapa 2), contactos (Etapa 3), catálogo de productos (Etapa 4) e inventario (Etapa 5, core v9, rama `foundation/inventory-domain`) ya implementados; ventas/compras/finanzas llegan por etapas.
 - `docs/PRODUCTS.md` — contrato de la Etapa 4: entidades (incl. imagen principal/galería), migración core v7, API `/api/products/*`, módulo Productos, decisiones, pruebas y alcance fuera (inventario/ventas).
-- `docs/INVENTORY.md` — contrato de la Etapa 5: entidades de inventario por almacén, migración core v8, reglas de movimientos/saldos/reservas/transferencias/conteos, API `/api/inventory/*`, módulo Inventario, decisiones, pruebas y alcance fuera (compras/ventas/valorización).
+- `docs/INVENTORY.md` — contrato de la Etapa 5: entidades de inventario por almacén y ubicación, migración core v9 (v8→v9 no destructiva), reglas de movimientos/saldos por bucket/reservas/transferencias con líneas/conteos con integridad temporal/política negativa por tenant, API `/api/inventory/*`, módulo Inventario, decisiones de auditoría, pruebas y alcance fuera (compras/ventas/valorización).
 - `docs/MIGRATION_PLAN.md` — etapas de evolución, riesgos y criterios de salida.
 - `docs/TECHNICAL_AUDIT.md` — auditoría técnica (hallazgos, severidad y recomendaciones).
 - `docs/AGENT_DEVELOPMENT_RULES.md` — reglas obligatorias de desarrollo (contrato de módulos, persistencia, autorización, pruebas).
