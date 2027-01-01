@@ -86,8 +86,9 @@
     var visible = state.items.filter(function (t) { return !t.hidden; });
     bar.innerHTML = visible.map(function (t) {
       var active = t.id === activeId;
+      var pop = t.ariaHaspopup ? ' aria-haspopup="' + esc(t.ariaHaspopup) + '" aria-expanded="false"' : "";
       return '<button type="button" class="nav-btn' + (active ? " active" : "") + '" data-mtab="' + esc(t.id) + '"' +
-        (active ? ' aria-current="page"' : "") + '>' +
+        (active ? ' aria-current="page"' : "") + pop + '>' +
         '<span class="nav-ico">' + (iconFn ? iconFn(t.icon) : "") + "</span><span>" + esc(t.label) + "</span></button>";
     }).join("");
     if (visible.length) { ensureLens(bar); placeLens(true); }
@@ -210,6 +211,20 @@
     renderBar(bar);
   };
   window.ERP.setActiveTab = setActiveTab;
+  /* Estado ARIA de un acceso que abre un panel/dialog (ej. Mas en modulos con
+     muchas secciones). Se resuelve sobre la barra visible/activa, nunca sobre
+     otra vista SPA cacheada. Los modulos sin tabs con ariaHaspopup no cambian. */
+  window.ERP.setModuleTabExpanded = function (id, expanded) {
+    var bar = barEl();
+    if (!bar) return;
+    var btns = bar.querySelectorAll("[data-mtab]");
+    for (var i = 0; i < btns.length; i++) {
+      if (btns[i].dataset.mtab === id) {
+        btns[i].setAttribute("aria-expanded", expanded ? "true" : "false");
+        return;
+      }
+    }
+  };
   window.ERP.getActiveTab = function () { return stateFor(barEl()).active; };
   window.ERP.getModuleTabs = function () { return stateFor(barEl()).items; };
   window.ERP.initModuleTabs = function (cfg) {

@@ -501,7 +501,7 @@ function createRemotePicker(container, cfg) {
   const pageSize = cfg.pageSize || 8;
   let selected = cfg.initial ? cfg.normalize(cfg.initial) : null;
   let results = [], activeIndex = -1, open = false, loading = false, error = "", query = "";
-  let hasMore = false, reqSeq = 0, debounceTimer = null, destroyed = false, lastController = null;
+  let hasMore = false, reqSeq = 0, debounceTimer = null, destroyed = false, activeController = null;
   container.innerHTML = '<div class="ven-picker" data-picker-kind="' + esc(kind) + '">'
     + '<div class="ven-picker-search" data-picker-search>'
     + '<div class="ven-picker-input-wrap"><span class="ven-picker-search-ico" aria-hidden="true">⌕</span>'
@@ -654,8 +654,12 @@ function createRemotePicker(container, cfg) {
     if (!open) openList();
     renderResults();
     const offset = reset ? 0 : results.length;
+    if (activeController) { try { activeController.abort(); } catch (e) {} }
+    const controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    activeController = controller;
     try {
-      const data = await cfg.fetcher(query, pageSize, offset);
+      const data = await cfg.fetcher(query, pageSize, offset, controller ? controller.signal : undefined);
+      if (activeController === controller) activeController = null;
       if (destroyed || seq !== reqSeq) return;
       const next = (data.items || []).map((x) => cfg.normalize ? cfg.normalize(x) : x);
       results = reset ? next : results.concat(next);
@@ -664,6 +668,7 @@ function createRemotePicker(container, cfg) {
       if (activeIndex >= results.length) activeIndex = results.length ? 0 : -1;
       renderResults();
     } catch (e) {
+      if (activeController === controller) activeController = null;
       if (destroyed || seq !== reqSeq) return;
       if (e && (e.name === "AbortError" || e.code === 20)) return;
       loading = false;
@@ -736,7 +741,10 @@ function createRemotePicker(container, cfg) {
       }
     },
     destroy: () => {
-      destroyed = true; clearTimeout(debounceTimer); reqSeq++;
+      destroyed = true;
+      clearTimeout(debounceTimer); debounceTimer = null;
+      reqSeq++;
+      if (activeController) { try { activeController.abort(); } catch (e) {} activeController = null; }
       document.removeEventListener("click", outside, false);
     }
   };
@@ -1024,10 +1032,16 @@ function openQuoteEditor(prefill) {
     + '<div class="ven-quote-footer"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
     + '<button type="submit" class="btn-primary btn-sm" data-form-save>Guardar cotización</button></div></form>';
   const linePickers = [];
+  let clientPicker = null;
   let destroyed = false;
   ERP.modal({title: "Nueva cotización", bodyHTML: bodyHTML, fullscreen: true, onClose: () => {
     destroyed = true;
     linePickers.forEach((p) => { try { p.destroy(); } catch (e) {} });
+    linePickers.length = 0;
+    if (clientPicker) {
+      try { clientPicker.destroy(); } catch (e) {}
+      clientPicker = null;
+    }
   }, onMount: (panel, close) => {
     panel.classList.add("ven-quote-modal");
     const form = panel.querySelector("#venQuoteForm");
@@ -1042,15 +1056,15 @@ function openQuoteEditor(prefill) {
       clientError.textContent = msg || "";
       clientError.classList.toggle("hidden", !msg);
     }
-    const clientPicker = createRemotePicker(panel.querySelector("#venQuoteClientPicker"), {
+    clientPicker = createRemotePicker(panel.querySelector("#venQuoteClientPicker"), {
       kind: "contact", ariaLabel: "Buscar cliente", pageSize: 8,
       placeholder: "Buscar por nombre, RNC/cédula, teléfono o correo…",
       createLabel: "Crear nuevo cliente",
       normalize: contactItem,
-      fetcher: async (term, limit, offset) => {
+      fetcher: async (term, limit, offset, signal) => {
         const params = new URLSearchParams({role: "cliente", active: "true", limit: String(limit), offset: String(offset)});
         if (term) params.set("q", term);
-        const r = await api("/erp/api/contacts?" + params.toString(), {quiet: true});
+        const r = await api("/erp/api/contacts?" + params.toString(), {quiet: true, signal: signal});
         return {items: r.contacts || [], hasMore: !!(r.pagination && r.pagination.has_more)};
       },
       onCreate: () => openQuickClientModal({onCreated: (c) => {
@@ -1092,10 +1106,10 @@ function openQuoteEditor(prefill) {
         placeholder: "Buscar por nombre, código o SKU…",
         createLabel: "Crear producto o servicio",
         normalize: variantItem,
-        fetcher: async (term, limit, offset) => {
+        fetcher: async (term, limit, offset, signal) => {
           const params = new URLSearchParams({limit: String(limit), offset: String(offset)});
           if (term) params.set("q", term);
-          const r = await api("/erp/api/sales/variants?" + params.toString(), {quiet: true});
+          const r = await api("/erp/api/sales/variants?" + params.toString(), {quiet: true, signal: signal});
           return {items: r.variants || [], hasMore: !!(r.pagination && r.pagination.has_more)};
         },
         onCreate: () => {
@@ -2308,6 +2322,12 @@ const btnNewCredit = $("#btnNewCredit"); if (btnNewCredit) btnNewCredit.addEvent
 const btnNewReturn = $("#btnNewReturn"); if (btnNewReturn) btnNewReturn.addEventListener("click", () => openReturnEditor({}));
 const btnNewSequence = $("#btnNewSequence"); if (btnNewSequence) btnNewSequence.addEventListener("click", () => openSequenceEditor());
 
+function setMorePanelExpanded(open) {
+  const root = (window.ERP && window.ERP.activeViewEl) || document;
+  const top = root.querySelector("#btnMoreSections");
+  if (top) top.setAttribute("aria-expanded", open ? "true" : "false");
+  if (window.ERP && ERP.setModuleTabExpanded) ERP.setModuleTabExpanded("mas", open);
+}
 const VEN_SECONDARY_SECTIONS = [
   {id: "notas-credito", label: "Notas de crédito", icon: "undo", desc: "Correcciones y rebajas de facturas emitidas", adminOnly: false},
   {id: "devoluciones", label: "Devoluciones", icon: "refresh", desc: "Aprobación y recepción física de devoluciones", adminOnly: false},
@@ -2322,7 +2342,11 @@ function syncMoreButton(sectionId) {
   b.classList.toggle("active", active);
   b.setAttribute("aria-selected", active ? "true" : "false");
 }
-function openMorePanel() {
+function openMorePanel(origin) {
+  const viewRoot = (window.ERP && window.ERP.activeViewEl) || document;
+  const trigger = origin === "bottom"
+    ? viewRoot.querySelector('#moduleTabbar [data-mtab="mas"]')
+    : viewRoot.querySelector("#btnMoreSections");
   const visible = VEN_SECONDARY_SECTIONS.filter((x) => !x.adminOnly || isAdmin);
   const activeId = currentTab;
   const bodyHTML = '<div id="venMoreSectionsPanel" class="ven-more-list" role="menu" aria-label="Más secciones de Ventas">'
@@ -2335,11 +2359,12 @@ function openMorePanel() {
         + (active ? '<span class="badge info">Actual</span>' : "")
         + "</button>";
     }).join("") + "</div>";
-  const moreBtn = $("#btnMoreSections");
-  if (moreBtn) moreBtn.setAttribute("aria-expanded", "true");
+  setMorePanelExpanded(true);
   ERP.modal({title: "Más secciones de Ventas", bodyHTML: bodyHTML, size: "sm", onClose: () => {
-    const b = $("#btnMoreSections");
-    if (b) b.setAttribute("aria-expanded", "false");
+    setMorePanelExpanded(false);
+    if (trigger && trigger.isConnected) {
+      setTimeout(() => { try { trigger.focus({preventScroll: true}); } catch (e) {} }, 30);
+    }
   }, onMount: (panel, close) => {
     const box = panel.querySelector("#venMoreSectionsPanel");
     const items = Array.from(panel.querySelectorAll("[data-more-section]"));
@@ -2397,14 +2422,14 @@ function openMorePanel() {
     if (inp) inp.value = qInit;
   }
   const moreBtn = $("#btnMoreSections");
-  if (moreBtn) moreBtn.addEventListener("click", () => openMorePanel());
+  if (moreBtn) moreBtn.addEventListener("click", () => openMorePanel("top"));
   ERP.initModuleTabs({
     tabs: [
       {id: "resumen", label: "Resumen", icon: "landmark"},
       {id: "cotizaciones", label: "Cotizaciones", icon: "file"},
       {id: "pedidos", label: "Pedidos", icon: "list"},
       {id: "facturas", label: "Facturas", icon: "receipt"},
-      {id: "mas", label: "Más", icon: "moreVertical", go: () => openMorePanel()},
+      {id: "mas", label: "Más", icon: "moreVertical", ariaHaspopup: "dialog", go: () => openMorePanel("bottom")},
       {id: "notas-credito", label: "Notas de crédito", icon: "undo", hidden: true, parent: "mas"},
       {id: "devoluciones", label: "Devoluciones", icon: "refresh", hidden: true, parent: "mas"},
       {id: "cobros", label: "Cobros", icon: "banknote", hidden: true, parent: "mas"},

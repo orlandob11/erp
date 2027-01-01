@@ -284,7 +284,20 @@ def main():
                   and "kit-ds.js?v=2" in page.content())
 
             # ---------- Navegacion: panel Mas, teclado, Escape, estado activo ----------
+            _top_more = page.locator("#btnMoreSections")
+            _bot_more = page.locator('#moduleTabbar [data-mtab="mas"]')
+            check("escritorio: botones Mas (superior e inferior) exponen aria-haspopup=dialog y aria-expanded=false",
+                  _top_more.get_attribute("aria-haspopup") == "dialog"
+                  and _top_more.get_attribute("aria-expanded") == "false"
+                  and _bot_more.get_attribute("aria-haspopup") == "dialog"
+                  and _bot_more.get_attribute("aria-expanded") == "false",
+                  (_top_more.get_attribute("aria-haspopup"), _top_more.get_attribute("aria-expanded"),
+                   _bot_more.get_attribute("aria-haspopup"), _bot_more.get_attribute("aria-expanded")))
             open_more_panel()
+            check("escritorio: abrir panel actualiza aria-expanded=true en boton superior y barra inferior",
+                  _top_more.get_attribute("aria-expanded") == "true"
+                  and _bot_more.get_attribute("aria-expanded") == "true",
+                  (_top_more.get_attribute("aria-expanded"), _bot_more.get_attribute("aria-expanded")))
             labels_more = page.locator("#venMoreSectionsPanel .ven-more-item strong").all_inner_texts()
             check("panel Mas muestra nombres completos de las cuatro secciones secundarias",
                   labels_more == ["Notas de crédito", "Devoluciones", "Cobros", "Secuencias fiscales"],
@@ -299,7 +312,13 @@ def main():
                   page.evaluate("document.activeElement.dataset.moreSection || ''"))
             page.keyboard.press("Escape")
             page.wait_for_timeout(250)
-            check("panel Mas se cierra con Escape", page.locator("#venMoreSectionsPanel").count() == 0)
+            check("panel Mas se cierra con Escape y devuelve aria-expanded=false y foco al boton superior",
+                  page.locator("#venMoreSectionsPanel").count() == 0
+                  and _top_more.get_attribute("aria-expanded") == "false"
+                  and _bot_more.get_attribute("aria-expanded") == "false"
+                  and page.evaluate("document.activeElement.id || ''") == "btnMoreSections",
+                  (_top_more.get_attribute("aria-expanded"), _bot_more.get_attribute("aria-expanded"),
+                   page.evaluate("document.activeElement.id || ''")))
             open_more_panel()
             page.keyboard.press("ArrowDown")
             page.keyboard.press("Enter")
@@ -759,6 +778,102 @@ def main():
                   page.locator("#venMoreSectionsPanel").inner_text()[:180])
             page.keyboard.press("Escape"); page.wait_for_timeout(220)
 
+            # ---------- Ciclo de vida de los buscadores de cotizacion ----------
+            go_main("resumen")
+            page.evaluate("""() => {
+              if (window.__venLcInstalled) return;
+              const origAdd = Document.prototype.addEventListener;
+              const origRemove = Document.prototype.removeEventListener;
+              const origFetch = window.fetch;
+              const rec = {added: [], active: 0, urls: [], origAdd: origAdd, origRemove: origRemove, origFetch: origFetch};
+              Document.prototype.addEventListener = function(type, fn, opts) {
+                if (this === document && type === "click" && opts === false) {
+                  rec.added.push(fn); rec.active = rec.added.length;
+                }
+                return origAdd.call(this, type, fn, opts);
+              };
+              Document.prototype.removeEventListener = function(type, fn, opts) {
+                if (this === document && type === "click" && opts === false) {
+                  const i = rec.added.indexOf(fn);
+                  if (i > -1) { rec.added.splice(i, 1); rec.active = rec.added.length; }
+                }
+                return origRemove.call(this, type, fn, opts);
+              };
+              window.fetch = function(url, opts) {
+                rec.urls.push(String(url || ""));
+                if (String(url || "").includes("/api/contacts?")
+                    && decodeURIComponent(String(url || "").replace(/\+/g, " ")).includes("Cliente Pendiente")) {
+                  return new Promise((resolve, reject) => {
+                    setTimeout(() => origFetch.call(window, url, opts).then(resolve, reject), 800);
+                  });
+                }
+                return origFetch.call(window, url, opts);
+              };
+              window.__venLcInstalled = true;
+              window.__venLc = rec;
+            }""")
+            _lc_base = page.evaluate("window.__venLc.active")
+            for _ci in range(4):
+                page.click("#btnQuickQuote")
+                page.locator(".ven-quote-modal").wait_for(state="visible", timeout=4000)
+                page.wait_for_timeout(120)
+                _open_listeners = page.evaluate("window.__venLc.active")
+                if _ci == 0:
+                    page.locator("#venQuoteClientPicker input").fill("Cliente Timer")
+                    page.wait_for_timeout(60)
+                    page.locator(".ven-quote-modal [data-form-cancel]").click()
+                    page.wait_for_timeout(450)
+                    _timer_reqs = page.evaluate("window.__venLc.urls.filter(u => decodeURIComponent(String(u).replace(/\+/g, ' ')).includes('Cliente Timer')).length")
+                    check("ciclo de vida: cerrar modal cancela debounce pendiente sin lanzar busqueda",
+                          _timer_reqs == 0, _timer_reqs)
+                elif _ci == 1:
+                    page.locator("#venQuoteClientPicker input").fill("Cliente Pendiente")
+                    page.wait_for_timeout(360)
+                    page.evaluate("""() => {
+                      const r = document.querySelector('#venQuoteClientPicker .ven-picker');
+                      window.__closedPickerRoot = r;
+                      window.__closedPickerHTML = r ? r.innerHTML : '';
+                    }""")
+                    page.locator(".ven-quote-modal [data-form-cancel]").click()
+                    page.wait_for_timeout(1150)
+                    _late = page.evaluate("""() => ({
+                      disconnected: !window.__closedPickerRoot.isConnected,
+                      unchanged: window.__closedPickerRoot.innerHTML === window.__closedPickerHTML,
+                      pendingUrl: window.__venLc.urls.filter(u => decodeURIComponent(String(u).replace(/\+/g, ' ')).includes('Cliente Pendiente')).length
+                    })""")
+                    check("ciclo de vida: respuesta asincrona pendiente se invalida y no actualiza el buscador destruido",
+                          _late["disconnected"] and _late["unchanged"] and _late["pendingUrl"] == 1, _late)
+                else:
+                    page.locator(".ven-quote-modal [data-form-cancel]").click()
+                    page.wait_for_timeout(160)
+                page.wait_for_timeout(120)
+                check("ciclo de vida %d: abrir/cerrar destruye clientPicker y linePickers sin acumular listeners" % (_ci + 1),
+                      page.locator(".ven-quote-modal").count() == 0
+                      and page.evaluate("window.__venLc.active") == _lc_base
+                      and _open_listeners >= _lc_base + 2,
+                      (page.locator(".ven-quote-modal").count(), page.evaluate("window.__venLc.active"),
+                       _lc_base, _open_listeners))
+            page.evaluate("""() => {
+              const rec = window.__venLc;
+              if (rec) {
+                Document.prototype.addEventListener = rec.origAdd;
+                Document.prototype.removeEventListener = rec.origRemove;
+                if (rec.origFetch) window.fetch = rec.origFetch;
+                delete window.__venLc; delete window.__venLcInstalled;
+                delete window.__closedPickerRoot; delete window.__closedPickerHTML;
+              }
+            }""")
+            # tras varios ciclos, reabrir sigue funcionando
+            page.click("#btnQuickQuote")
+            page.locator(".ven-quote-modal").wait_for(state="visible", timeout=4000)
+            page.wait_for_timeout(200)
+            check("ciclo de vida: tras varios ciclos el formulario reabre con un cliente y una linea funcionales",
+                  page.locator("#venQuoteClientPicker .ven-picker-input").is_visible()
+                  and page.locator(".ven-quote-line").count() == 1
+                  and page.locator("#venQuoteClientPicker").count() == 1)
+            page.locator(".ven-quote-modal [data-form-cancel]").click()
+            page.wait_for_timeout(220)
+
             # ---------- Responsive real del formulario de cotizacion ----------
             def quote_geometry():
                 return page.evaluate("""() => {
@@ -869,7 +984,25 @@ def main():
             check("movil: etiquetas completas sin truncar en barra principal",
                   _mt == ["Resumen", "Cotizaciones", "Pedidos", "Facturas", "Más"] and not _trunc,
                   (_mt, _trunc))
-            page.click('#moduleTabbar [data-mtab="mas"]')
+            _m_more = page.locator('#moduleTabbar [data-mtab="mas"]')
+            check("movil: boton Mas tiene aria-haspopup=dialog y aria-expanded=false inicial",
+                  _m_more.get_attribute("aria-haspopup") == "dialog"
+                  and _m_more.get_attribute("aria-expanded") == "false",
+                  (_m_more.get_attribute("aria-haspopup"), _m_more.get_attribute("aria-expanded")))
+            _m_more.click()
+            page.locator("#venMoreSectionsPanel").wait_for(state="visible", timeout=4000)
+            check("movil: abrir panel desde barra inferior actualiza aria-expanded=true",
+                  _m_more.get_attribute("aria-expanded") == "true"
+                  and _m_more.get_attribute("aria-current") == "page",
+                  (_m_more.get_attribute("aria-expanded"), _m_more.get_attribute("aria-current")))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(260)
+            check("movil: Escape cierra panel, aria-expanded=false y devuelve foco al boton Mas",
+                  page.locator("#venMoreSectionsPanel").count() == 0
+                  and _m_more.get_attribute("aria-expanded") == "false"
+                  and page.evaluate("document.activeElement.dataset.mtab || ''") == "mas",
+                  (_m_more.get_attribute("aria-expanded"), page.evaluate("document.activeElement.dataset.mtab || ''")))
+            _m_more.click()
             page.locator("#venMoreSectionsPanel").wait_for(state="visible", timeout=4000)
             check("movil: Mas abre panel con secciones completas",
                   page.locator("#venMoreSectionsPanel .ven-more-item strong").all_inner_texts()
@@ -877,9 +1010,13 @@ def main():
             page.locator('#venMoreSectionsPanel [data-more-section="cobros"]').click()
             page.locator("#venPanelCobros").wait_for(state="visible", timeout=4000)
             page.wait_for_timeout(350)
-            check("movil: seleccionar Cobros cierra panel y estado activo queda en Mas",
+            check("movil: seleccionar Cobros cierra panel, aria-expanded=false y estado activo queda en Mas",
                   page.locator("#venMoreSectionsPanel").count() == 0
-                  and page.locator('#moduleTabbar [data-mtab="mas"].active').count() == 1)
+                  and page.locator('#moduleTabbar [data-mtab="mas"].active').count() == 1
+                  and page.locator('#moduleTabbar [data-mtab="mas"]').get_attribute("aria-expanded") == "false"
+                  and page.locator('#moduleTabbar [data-mtab="mas"]').get_attribute("aria-current") == "page",
+                  (page.locator('#moduleTabbar [data-mtab="mas"]').get_attribute("aria-expanded"),
+                   page.locator('#moduleTabbar [data-mtab="mas"]').get_attribute("aria-current")))
             page.click('#moduleTabbar [data-mtab="resumen"]')
             page.wait_for_timeout(350)
             check("movil: volver a Resumen restaura estado activo principal",
