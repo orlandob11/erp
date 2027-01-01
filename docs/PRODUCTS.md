@@ -2,7 +2,7 @@
 
 Dominio central del tenant para **productos, servicios, categorías, unidades de medida, listas de precios, precios por variante e imágenes del producto (principal y galería)**. No incluye inventario ni documentos comerciales (ver §7).
 
-- **Rama:** `foundation/products-domain` (pendiente de auditoría independiente y fusión a `development`).
+- **Rama:** `foundation/products-domain` (auditada, aprobada y fusionada a `development` con merge `711a33f`; el inventario vive aparte en la Etapa 5, core v9, ver `INVENTORY.md`).
 - **Propiedad:** el catálogo pertenece **al tenant** (BD `tenants/<id>.db`), no a una sucursal ni a un almacén. No hay tabla `companies` duplicada ni columnas de sede.
 - **Implementación:** esquema/API en el núcleo (`server.py`, migración core **v7**, rutas `/api/products/*`); módulo principal `modules/productos/` solo aporta manifiesto, icono propio, página, Home y buscador. Los archivos de imagen se guardan por tenant en `uploads/<company_id>/products/`.
 
@@ -96,7 +96,7 @@ Las mutaciones de imágenes actualizan `products.updated_at` para mantener el co
 
 ## 7. Fuera de alcance (etapas posteriores)
 
-- **Inventario (Etapa 5):** existencias, stock inicial, movimientos, saldos, reservas, conteos, transferencias, lotes/series operativos. El catálogo no guarda cantidades ni crea tablas de stock.
+- **Inventario (Etapa 5):** implementado en core v9 y `docs/INVENTORY.md` (`stock_movements`, `stock_balances`, `stock_reservations`, `stock_transfers`, `stock_counts`, `stock_count_lines`). El catálogo no guarda cantidades ni crea tablas de stock; Inventario reutiliza `products`/`product_variants` y los almacenes por variante × almacén.
 - **Ventas/Facturación/Compras/Finanzas (etapas posteriores):** documentos, líneas con precio congelado, impuestos, NCF/secuencias, notas de crédito, pagos, contabilidad, promociones, e-commerce/marketplace e integraciones de catálogo.
 - **Moneda:** única por tenant pendiente de decisión M3; el catálogo no soporta multidivisa.
 - **Procesamiento de imágenes:** no hay redimensionado/recorte, conversión de formato ni CDN en esta etapa; se guarda y sirve el archivo original validado (máx. 4 MB).

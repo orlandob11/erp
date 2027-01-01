@@ -1,7 +1,7 @@
 # Modelo de dominio del Core
 
-- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) existe en la BD del tenant (core v3, Etapa 2); los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa existen (core v4/v5, Etapa 3, fusionada a `development`); y el **catálogo de productos y servicios** existe en core v7/Etapa 4 (`products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices`, `product_images`; ver `PRODUCTS.md`); inventario, ventas, compras y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
-- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` @ `a2e79cb` (Etapas 1 y 2 implementadas; ver `ARCHITECTURE.md`).
+- **Estado:** aprobado y fusionado a `main` (merge `505f887`) — **implementación por etapas**: la fundación organizacional (`Branch`/`Warehouse`/`WarehouseLocation` y accesos) existe en la BD del tenant (core v3, Etapa 2); los contactos compartidos con su perfil fiscal externo y el `CompanyFiscalProfile` de la propia empresa existen (core v4/v5, Etapa 3, fusionada a `development`); el **catálogo de productos y servicios** existe en core v7/Etapa 4 (`products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices`, `product_images`; ver `PRODUCTS.md`); y el **inventario centralizado por almacén y ubicación** existe en core v9/Etapa 5 (`stock_movements`, `stock_balances`, `stock_reservations`, `stock_transfers`, `stock_transfer_lines`, `stock_counts`, `stock_count_lines`; ver `INVENTORY.md`, rama `foundation/inventory-domain`, correcciones de auditoría); ventas, compras y finanzas llegan en sus etapas según `MIGRATION_PLAN.md`.
+- **Origen:** rama `docs/core-domain-model` (ya fusionada); base de diseño `main` @ `cffa174` (histórico). El estado vigente del sistema está en `development` (Etapas 1–4 fusionadas; Etapa 5 en `foundation/inventory-domain`; ver `ARCHITECTURE.md`).
 - **Contexto:** monolito modular Python + SQLite central del Core SaaS + SQLite independiente por tenant (ver `ARCHITECTURE.md` §2). Este documento define las entidades compartidas que los módulos presentes y futuros deben reutilizar en vez de duplicar.
 
 ## 1. Principios del modelo
@@ -95,41 +95,50 @@ erDiagram
 | Entidad | Responsabilidad y reglas |
 |---|---|
 | `Product` | [EXISTE · core v6] Ítem vendible/comparable: `code` opcional único, `name`, `description`, `type` (`product`/`service`), `category_id` opcional, `unit_id` obligatorio (unidad base), `active`. Catálogo **de la empresa**, sin sucursal/almacén y **sin saldos ni cantidades**. Sin campo de impuestos todavía (integración futura en Ventas/Facturación). |
-| `ProductVariant` | [EXISTE · core v6] Variante (talla, color, presentación…): `name`, `sku`/`barcode` opcionales únicos por tenant, `attributes_json` (objeto JSON clave→texto normalizado y único por producto), `is_default`, `active`. Todo producto/servicio nace con una variante predeterminada interna; los precios se asignan a variantes y el inventario futuro se controlará por variante y almacén. |
+| `ProductVariant` | [EXISTE · core v6] Variante (talla, color, presentación…): `name`, `sku`/`barcode` opcionales únicos por tenant, `attributes_json` (objeto JSON clave→texto normalizado y único por producto), `is_default`, `active`. Todo producto/servicio nace con una variante predeterminada interna; los precios se asignan a variantes y el inventario (core v9, §5) se controla por variante, almacén y ubicación. |
 | `ProductCategory` | [EXISTE · core v6] Árbol de categorías (padre/hijo) sin ciclos, nombre único por nivel; no se elimina si está en uso (se desactiva). |
 | `UnitOfMeasure` | [EXISTE · core v6] `code` único, `dimension`, `factor_to_base` decimal exacto como texto (inmutable), `active`; semillas UND/PZ/CJ/PQ/KG/G/L/ML/M. Conversiones exactas solo dentro de la misma dimensión (`POST /api/products/units/convert`) con aritmética racional (`Fraction`/`Decimal`): decimal exacto si es finito o fracción reducida exacta si es periódico, sin redondeo ni float; cero válido, negativas rechazadas. |
 | `PriceList` | [EXISTE · core v6] Lista nombrada (Minorista sembrada como predeterminada), `active`, `is_default` única; sin restricciones por sucursal ni multidivisa. |
 | `ProductPrice` | [EXISTE · core v6] Precio por variante y lista, `price_cents` INTEGER >= 0, vigencia semiabierta `[valid_from, valid_to)` sin solapamientos entre precios activos (comprobado en transacción inmediata), `active`. El precio de un documento futuro se congelará en sus líneas al emitirse. |
 | `ProductImage` | [EXISTE · core v7] Imagen principal/galería de un producto: `mime` JPG/PNG/WebP validado decodificando el contenido con Pillow (no se confía en MIME/nombre del navegador; límites 12 000 px/lado y 40 MP), `size_bytes` (máx. 4 MB), `original_name` saneado, `sort_order`, `is_primary` (una sola principal por producto vía índice parcial único), archivo en `uploads/<company_id>/products/` y metadatos en la BD del tenant. La primera imagen es principal; al eliminar la principal se promueve la siguiente; máximo 10 por producto; sin SVG. No es historial comercial: eliminar una imagen borra metadatos y archivo con integridad archivo→BD, rollback/restauración ante fallos y limpieza de huérfanos no referenciados del tenant. |
 
-**Implementado en Etapa 4** (`foundation/products-domain`, core v7; contrato y API en `docs/PRODUCTS.md`). Servicios comparten las mismas entidades con `type=service` — nunca tablas paralelas. **Fuera de alcance hasta etapas posteriores:** inventario (existencias, movimientos, saldos, reservas, conteos, transferencias, lotes/series), documentos de ventas/compras/facturación, impuestos por defecto, promociones, e-commerce y multidivisa. Decisiones de implementación: mutaciones solo administradores (lectura para miembros), variante predeterminada automática, factor/dimensión de unidades inmutables, `empaque` como dimensión separada de `cantidad`, imagen principal marcada dentro de la galería (`product_images`) con archivos aislados por tenant y sin SVG.
+**Implementado en Etapa 4** (`foundation/products-domain`, core v7; contrato y API en `docs/PRODUCTS.md`). Servicios comparten las mismas entidades con `type=service` — nunca tablas paralelas. **Fuera de alcance del catálogo:** documentos de ventas/compras/facturación, impuestos por defecto, promociones, e-commerce y multidivisa. El inventario se implementó aparte en la Etapa 5 (core v9 tras correcciones de auditoría, §5 y `docs/INVENTORY.md`) reutilizando `products`/`product_variants` y los almacenes de la Etapa 2, sin añadir columnas de stock al catálogo. Decisiones de implementación: mutaciones solo administradores (lectura para miembros), variante predeterminada automática, factor/dimensión de unidades inmutables, `empaque` como dimensión separada de `cantidad`, imagen principal marcada dentro de la galería (`product_images`) con archivos aislados por tenant y sin SVG.
 
-## 5. Inventario (por almacén)
+## 5. Inventario (por almacén y ubicación)
+
+**Implementado en Etapa 5** (rama `foundation/inventory-domain`, core v9 con correcciones de auditoría; contrato y API en `docs/INVENTORY.md`). El inventario es del tenant y se controla por **variante × almacén × ubicación** (los almacenes, ubicaciones y accesos operativos provienen de la Etapa 2, core v3). No duplica el catálogo ni crea tablas en el módulo `modules/inventario/`: el módulo solo presenta la UI.
 
 ```mermaid
 erDiagram
+    WAREHOUSE ||--o{ WAREHOUSE_LOCATION : ubica
     WAREHOUSE ||--o{ STOCK_MOVEMENT : registra
+    WAREHOUSE_LOCATION ||--o{ STOCK_MOVEMENT : refina
     PRODUCT_VARIANT ||--o{ STOCK_MOVEMENT : mueve
-    STOCK_MOVEMENT }o--|| STOCK_BALANCE : "proyecta a (variante × almacen)"
+    STOCK_MOVEMENT }o--|| STOCK_BALANCE : "proyecta a (variante x almacen x ubicacion)"
     STOCK_MOVEMENT ||--o{ STOCK_RESERVATION : reserva_origen
-    STOCK_TRANSFER ||--o{ STOCK_MOVEMENT : "salida + entrada enlazadas"
-    STOCK_COUNT ||--o{ STOCK_MOVEMENT : "ajusta segun conteo"
+    STOCK_TRANSFER ||--o{ STOCK_TRANSFER_LINE : contiene
+    STOCK_TRANSFER_LINE ||--o{ STOCK_MOVEMENT : "salida + entrada enlazadas"
+    STOCK_COUNT ||--o{ STOCK_COUNT_LINE : "cuenta"
+    STOCK_COUNT_LINE ||--o{ STOCK_MOVEMENT : "ajuste final"
 ```
 
-| Entidad | Responsabilidad y reglas |
-|---|---|
-| `StockMovement` | **Fuente de verdad.** Cada hecho físico (entrada, salida, ajuste, transferencia, conteo, devolución) es una fila inmutable: variante, almacén (y ubicación si aplica), cantidad con signo, motivo, documento origen, usuario, fecha-hora. Los lote/serie son columnas opcionales preparadas desde el diseño. |
-| `StockBalance` | **Proyección** por (variante × almacén): existencia actual = Σ movimientos. Se mantiene transaccionalmente con cada movimiento y es reconstruible desde el historial en cualquier momento (verificación/verdad ante discrepancias). |
-| `StockReservation` | Apartado por un pedido/venta: **no es salida física** ni disminuye la existencia; disminuye solo lo *disponible* (existencia − reservas). Se libera al cancelar o se consume al facturar/despachar. |
-| `StockCount` | Conteo físico (cabecera + líneas contadas en su fase de implementación): al cerrar, genera movimientos de ajuste con motivo obligatorio. |
-| `StockTransfer` | Traslado entre almacenes: **atómico** — salida del origen y entrada al destino en la misma transacción; o ambas o ninguna. |
+| Entidad | Estado | Responsabilidad y reglas |
+|---|---|---|
+| `StockMovement` (`stock_movements`) | [EXISTE · core v9] | **Fuente de verdad.** Cada hecho físico (entrada, salida, ajuste, devolución, transferencia, conteo, consumo de reserva) es una fila inmutable: variante, producto, almacén, ubicación opcional (`NULL` = sin ubicación), `movement_type`, `quantity` TEXT decimal exacto **con signo**, motivo, `source_type`/`source_id`, lote/serie preparados, usuario y fecha-hora. Triggers SQLite bloquean UPDATE/DELETE; corrección = contramovimiento. Un movimiento con ubicación modifica solo el saldo de esa ubicación. Ajustes manuales exigen motivo y auditoría. |
+| `StockBalance` (`stock_balances`) | [EXISTE · core v9] | **Proyección por bucket variante × almacén × ubicación** (PK incluye `location_id`; `''` = sin ubicación). Existencia = Σ movimientos del bucket; el saldo agregado del almacén es la suma exacta de sus ubicaciones. La mantiene la única función transaccional de aplicación de movimientos; reconstruible por ubicación (`verify`/`rebuild` admin, auditado). |
+| `StockReservation` (`stock_reservations`) | [EXISTE · core v9] | Apartado por pedido/venta futura (`source_type`/`source_id`) opcionalmente asociado a una ubicación: **no es salida física** ni disminuye la existencia; disminuye solo lo *disponible* del bucket (`existencia − reservas activas`). Se libera sin movimiento o se consume generando `reservation_out` en el mismo bucket y enlazado (`consumed_movement_id`) en la misma transacción. |
+| `StockTransfer` (`stock_transfers`) + `StockTransferLine` (`stock_transfer_lines`) | [EXISTE · core v9] | Cabecera con estado **DRAFT / CONFIRMED / CANCELLED** (`draft`/`confirmed`/`cancelled`) y varias líneas (variante, cantidad, ubicaciones origen/destino opcionales que heredan la cabecera). En borrador se editan cabecera/líneas; confirmar valida todas las líneas y genera `transfer_out` + `transfer_in` de todas en una sola transacción, con rollback total ante fallo; doble confirmación rechazada. Confirmada/cancelada inmutable (triggers condicionales); corrección = transferencia inversa. Admite ubicaciones distintas dentro del mismo almacén y traslados entre almacenes. |
+| `StockCount` (`stock_counts`) | [EXISTE · core v9] | Conteo físico (cabecera) en borrador; al cerrar exige motivo obligatorio, valida integridad temporal de cada línea, calcula diferencias y genera `count_adjustment` solo donde hay diferencia en una única transacción; bloquea doble cierre (también concurrente). Cancelado no genera movimientos; cerrado/cancelado no se modifica ni se elimina físicamente. |
+| `StockCountLine` (`stock_count_lines`) | [EXISTE · core v9] | Líneas contadas por variante + ubicación opcional con evidencia temporal: `counted_quantity`, `reference_balance`, `reference_movement_rowid`, `reference_at`, `expected_quantity`, `difference_quantity`, `subsequent_movements_json`, `adjustment_movement_id`, `final_balance`. Si existen movimientos posteriores en el bucket desde la referencia, el cierre se **rechaza** (`409 count_stale`) y exige reconciliar (recapturar referencia) para no comparar silenciosamente un conteo viejo con el saldo actual. |
 
-Reglas de oro:
+Reglas de oro (implementadas y probadas en `tests/inventory.py`):
 
-- Ningún proceso escribe saldos directamente: todo pasa por movimientos (con su trigger transaccional o función única de aplicación; nunca updates ad-hoc de `StockBalance` desde pantallas).
+- Ningún proceso escribe saldos directamente: todo pasa por `_inv_apply_movement`; nunca updates ad-hoc de `StockBalance` desde pantallas. `rebuild` es una recuperación administrativa explícita que reconstruye cada bucket desde `stock_movements`.
 - Ajustes manuales exigen motivo, usuario y auditoría; nunca edición de movimientos pasados (corrección = contramovimiento).
-- Preparado para **lotes y series** (columnas opcionales en movimiento/saldo) sin exigirlos a todos los negocios: se activan por producto/almacén cuando el negocio los necesita.
-- El control es por **producto/variante y almacén**; la ubicación refina dentro del almacén cuando se usa.
+- Cantidades decimales exactas (sin `float` de cálculo), con escala/precisión acotadas; cero no es movimiento. **Integridad salidas vs reservas:** ninguna operación que reduzca la existencia física (salida, ajuste negativo, transferencia de salida, ajuste de conteo negativo) puede dejar el bucket por debajo de sus reservas activas (`physical_after - active_reserved_after >= 0`); si ocurre se rechaza con `409 insufficient_available`. La única excepción es consumir una reserva, que reduce existencia y esa reserva en la misma transacción. Con la política `allow_negative_inventory` (setting del tenant, por defecto `false`), los movimientos que dejarían un bucket negativo se rechazan con `409`; activada (solo admin, auditada), se permiten solo si no hay reservas activas comprometidas, conservando saldos exactos, auditoría y consistencia. La política es por tenant.
+- Transferencias multi-línea y consumo de reservas con `BEGIN IMMEDIATE`: concurrencia serializada sin saldos negativos inconsistentes (salvo política activa) ni dobles cierres.
+- Acceso operativo por almacén siempre en backend: admin/super opera todos los almacenes activos; un miembro solo los asignados (sucursal + almacén + membresía activa). Los listados (incluido buscador global) filtran por almacenes visibles; ubicaciones y saldos de un almacén sin acceso no son visibles ni operables.
+- Preparado para **lotes y series** (columnas opcionales en movimiento/saldo) sin exigirlos a todos los negocios; la activación por producto/almacén y la valorización quedan para etapas posteriores.
 
 ## 6. Ventas y facturación
 
@@ -235,7 +244,7 @@ Ninguna convergencia exige reescribir los módulos en esta fase: se documenta el
 
 ## 11. Fuera de alcance de la fase documental (ya cerrada)
 
-> Nota de estado: esta sección describe el límite de aquella fase documental original; a la fecha ya se implementaron la organización (Etapa 2, core v3), contactos/perfil fiscal (Etapa 3, core v4/v5) y el catálogo de productos (Etapa 4, core v7, incluida imagen principal/galería). Inventario, ventas, compras y finanzas siguen pendientes según sus etapas.
+> Nota de estado: esta sección describe el límite de aquella fase documental original; a la fecha ya se implementaron la organización (Etapa 2, core v3), contactos/perfil fiscal (Etapa 3, core v4/v5), el catálogo de productos (Etapa 4, core v7, incluida imagen principal/galería) y el inventario centralizado por almacén y ubicación (Etapa 5, core v9, rama `foundation/inventory-domain`). Ventas, compras y finanzas siguen pendientes según sus etapas.
 
 - Crear cualquier tabla de Productos/Inventario/Ventas/Compras/Finanzas o de la jerarquía de sucursales (solo diseño; la implementación va por las etapas del plan de migración).
 - Marketplace y comercio electrónico (segunda etapa; el catálogo compartido los deja preparados).

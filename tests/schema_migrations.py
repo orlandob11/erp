@@ -172,7 +172,7 @@ def main():
     conn = open_db(srv, "co_fresh")
     srv._init_tenant(conn, "co_fresh")
     vs = versions(conn)
-    check("fresco: versiones registradas", vs.get("core") == 7 and vs.get("gastos") == 4
+    check("fresco: versiones registradas", vs.get("core") == 9 and vs.get("gastos") == 4
           and vs.get("nomina") == 2 and vs.get("impuestos") == 3, vs)
     check("fresco: pay_periods con tipo/titulo/fecha",
           {"tipo", "titulo", "fecha"} <= cols(conn, "pay_periods"), cols(conn, "pay_periods"))
@@ -188,6 +188,12 @@ def main():
           has_table(conn, "branches") and has_table(conn, "warehouses")
           and conn.execute("SELECT name FROM branches WHERE id='br_default'").fetchone()["name"] == "Casa Matriz"
           and conn.execute("SELECT name FROM warehouses WHERE id='wh_default'").fetchone()["name"] == "Almacén principal")
+    check("fresco: inventario core v9 con saldos por ubicacion y transferencias con lineas",
+          has_table(conn, "stock_balances") and has_table(conn, "stock_transfer_lines")
+          and "location_id" in cols(conn, "stock_balances")
+          and "reference_balance" in cols(conn, "stock_count_lines")
+          and "variant_id" not in cols(conn, "stock_transfers")
+          and has_table(conn, "stock_movements") and has_table(conn, "stock_reservations"))
     conn.close()
 
     # ---------- 2. re-arranque idempotente ----------
