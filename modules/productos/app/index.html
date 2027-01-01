@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=14">
-<link rel="stylesheet" href="/erp/modules/productos/style.css?v=2">
+<link rel="stylesheet" href="/erp/modules/productos/style.css?v=3">
 </head>
 <body>
 <div id="mainView">
@@ -114,6 +114,17 @@
         <label>Unidad base<select id="prProdUnit" name="unit_id" required></select></label>
       </div>
       <label class="check-row hidden" id="prProdActiveRow"><input type="checkbox" id="prProdActive" name="active" checked><span>Activo</span></label>
+      <div class="pr-form-images" id="prProdImagesBox">
+        <div class="pr-form-images-head">
+          <span class="pr-form-images-title">Imagen principal y galería</span>
+          <span class="hint" id="prProdImageHint">Sin imágenes</span>
+        </div>
+        <div id="prProdImagePreviews" class="pr-image-preview-grid"></div>
+        <input type="file" id="prProdImageInput" accept="image/jpeg,image/png,image/webp" multiple class="hidden">
+        <button type="button" class="btn-ghost btn-sm" id="btnProdImagePick">＋ Agregar imágenes</button>
+        <p class="pr-upload-note">JPG, PNG o WebP · máx. 4 MB por imagen · hasta 10 imágenes. La primera será la principal; puedes cambiarla.</p>
+        <p class="form-err hidden" id="prProdImageErr" role="alert"></p>
+      </div>
       <p class="form-err hidden" id="prProdFormErr" role="alert"></p>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost btn-sm" id="btnCancelProdSheet">Cancelar</button>
@@ -138,6 +149,6 @@
 <script src="/erp/app/kit.js?v=20"></script>
 <script src="/erp/app/kit-ds.js?v=2"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/modules/productos/script.js?v=2"></script>
+<script src="/erp/modules/productos/script.js?v=3"></script>
 </body>
 </html>

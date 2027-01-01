@@ -296,6 +296,18 @@ def _init_tenant(conn, cid):
             raise RuntimeError("tenant %s no listo: migracion core v6 fallo: %s" % (cid, e)) from e
         _record_schema_version(conn, "core", 6)
         conn.commit()
+    if _schema_version(conn, "core") < 7:
+        # v7: imagenes de producto (principal + galeria), con archivo por tenant
+        # en uploads/<company_id>/products/ y metadatos/orden en la BD del tenant.
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v7(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v7 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v7 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 7)
+        conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
         conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
@@ -989,6 +1001,37 @@ def _migrate_core_v6(conn):
                  "VALUES ('pl_default','Minorista','Lista de precios predeterminada',1,1,'system',?,?)", (ts, ts))
 
 
+def _migrate_core_v7(conn):
+    """Core v6 -> v7 (Etapa 4): imagen principal y galeria de productos.
+
+    Crea product_images (FK RESTRICT al producto, unico archivo por tenant,
+    una sola imagen principal activa por producto mediante indice parcial).
+    Los archivos viven en uploads/<company_id>/products/ (respaldo incluye
+    uploads); la BD guarda metadatos, orden y marca is_primary. Aditiva,
+    idempotente y sin tocar datos existentes; sin commit() internos."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS product_images (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+        filename TEXT NOT NULL UNIQUE,
+        mime TEXT NOT NULL CHECK(mime IN ('image/jpeg','image/png','image/webp')),
+        size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
+        original_name TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        is_primary INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN (0,1)),
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pimg_product ON product_images(product_id, sort_order, created_at, id)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pimg_one_primary ON product_images(product_id) WHERE is_primary=1")
+
+
+PRODUCT_IMAGE_MAX_BYTES = 4 * 1024 * 1024
+PRODUCT_IMAGE_MAX_COUNT = 10
+PRODUCT_IMAGE_BODY_MAX = 6 * 1024 * 1024
+PRODUCT_IMAGE_FILE_RE = re.compile(r"^pimg_[a-f0-9]+\.(jpg|png|webp)$")
+PRODUCT_IMAGE_MIMES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+
+
 def _cat_now():
     """ISO UTC con microsegundos para control de concurrencia (updated_at)."""
     return _datetime.now(_timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
@@ -1126,6 +1169,84 @@ def _cat_product_public(r):
             "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
 
+def _cat_image_public(r):
+    return {"id": r["id"], "product_id": r["product_id"],
+            "url": APP_PREFIX + "/api/products/images/" + r["id"] + "/content",
+            "mime": r["mime"], "size_bytes": r["size_bytes"],
+            "original_name": r["original_name"], "is_primary": bool(r["is_primary"]),
+            "sort_order": r["sort_order"], "created_by": r["created_by"],
+            "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _cat_product_images(conn, pid):
+    rows = conn.execute(
+        "SELECT * FROM product_images WHERE product_id=? "
+        "ORDER BY is_primary DESC, sort_order ASC, created_at ASC, id ASC", (pid,)).fetchall()
+    imgs = [_cat_image_public(r) for r in rows]
+    primary = next((im for im in imgs if im["is_primary"]), imgs[0] if imgs else None)
+    return imgs, primary
+
+
+def _cat_decode_image(data_url):
+    """Valida data URL base64 de imagen (JPG/PNG/WebP), tamano y firma real.
+    Devuelve (raw, extension, error); error None si es valida."""
+    if not isinstance(data_url, str):
+        return None, None, "imagen invalida (usa JPG, PNG o WebP en data URL base64)"
+    m = re.match(r"^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$", data_url.strip(), re.S)
+    if not m:
+        return None, None, "imagen invalida (usa JPG, PNG o WebP en data URL base64)"
+    import base64 as _b64
+    try:
+        raw = _b64.b64decode(re.sub(r"\s+", "", m.group(2)), validate=True)
+    except Exception:
+        return None, None, "imagen invalida (base64 incorrecto)"
+    if not raw:
+        return None, None, "imagen invalida (archivo vacio)"
+    if len(raw) > PRODUCT_IMAGE_MAX_BYTES:
+        return None, None, "la imagen supera el maximo de 4 MB"
+    ext = None
+    if raw[:3] == b"\xff\xd8\xff":
+        ext = ".jpg"
+    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+        ext = ".png"
+    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        ext = ".webp"
+    if not ext:
+        return None, None, "formato de imagen no soportado (usa JPG, PNG o WebP)"
+    if m.group(1).lower() != PRODUCT_IMAGE_MIMES[ext]:
+        return None, None, "el tipo declarado no coincide con el contenido de la imagen"
+    return raw, ext, None
+
+
+def _cat_image_name(value, ext):
+    s = os.path.basename(str(value or "").replace("\\", "/")).strip()
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", s).strip()
+    return clean_str(s, 160) or ("imagen" + ext)
+
+
+def _cat_image_path(cid, filename):
+    if not cid or not re.match(r"^[A-Za-z0-9_-]+$", str(cid)):
+        return None
+    if not PRODUCT_IMAGE_FILE_RE.match(str(filename or "")):
+        return None
+    return os.path.join(BASE, "uploads", cid, "products", filename)
+
+
+def _cat_save_image_file(path, raw):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _cat_product_detail(conn, pid):
     row = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
     if row is None:
@@ -1138,6 +1259,7 @@ def _cat_product_detail(conn, pid):
         d["category"] = None
     u = conn.execute("SELECT * FROM units_of_measure WHERE id=?", (d["unit_id"],)).fetchone()
     d["unit"] = _cat_unit_public(u) if u else None
+    d["images"], d["primary_image"] = _cat_product_images(conn, pid)
     variants = []
     for v in conn.execute("SELECT * FROM product_variants WHERE product_id=? "
                           "ORDER BY is_default DESC, name COLLATE NOCASE, id", (pid,)).fetchall():
@@ -4481,6 +4603,218 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             return False
 
+        # ---------------- contenido de imagen -> /api/products/images/{iid}/content ----------------
+        m = re.match(r"^/api/products/images/([A-Za-z0-9_]+)/content$", path)
+        if m:
+            if method != "GET":
+                return False
+            user = self.require_auth()
+            if not user:
+                return True
+            conn = self.db()
+            try:
+                row = conn.execute("SELECT id, filename, mime FROM product_images WHERE id=?",
+                                   (m.group(1),)).fetchone()
+            finally:
+                conn.close()
+            fpath = _cat_image_path(user.get("company_id") or "", row["filename"]) if row else None
+            if not row or not fpath or not os.path.isfile(fpath):
+                self.json({"error": "imagen no encontrada"}, 404)
+                return True
+            self.serve_photo(fpath, row["mime"])
+            return True
+
+        # ---------------- imagenes de producto -> /api/products/{pid}/images[/{iid}] ----------------
+        m = re.match(r"^/api/products/([A-Za-z0-9_]+)/images$", path)
+        if m:
+            pid = m.group(1)
+            if method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    if not conn.execute("SELECT 1 FROM products WHERE id=?", (pid,)).fetchone():
+                        self.json({"error": "producto no encontrado"}, 404)
+                        return True
+                    imgs, primary = _cat_product_images(conn, pid)
+                    self.json({"images": imgs, "primary_image": primary})
+                finally:
+                    conn.close()
+                return True
+            if method == "POST":
+                user = self._catalog_admin("products:image_upload:" + pid)
+                if not user:
+                    return True
+                data = self.body(PRODUCT_IMAGE_BODY_MAX)
+                if data is None:
+                    self.json({"error": "datos invalidos o imagen demasiado grande (max. 4 MB)"}, 400)
+                    return True
+                raw, ext, err = _cat_decode_image(data.get("data"))
+                if err:
+                    self.json({"error": err}, 400)
+                    return True
+                if "is_primary" in data and type(data.get("is_primary")) is not bool:
+                    self.json({"error": "is_primary debe ser booleano (true/false)"}, 400)
+                    return True
+                want_primary = bool(data.get("is_primary")) if "is_primary" in data else False
+                original_name = _cat_image_name(data.get("filename") or data.get("original_name"), ext)
+                mime = PRODUCT_IMAGE_MIMES[ext]
+                conn = self.db()
+                saved_path = None
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    if not conn.execute("SELECT 1 FROM products WHERE id=?", (pid,)).fetchone():
+                        conn.rollback()
+                        self.json({"error": "producto no encontrado"}, 404)
+                        return True
+                    cnt = conn.execute("SELECT COUNT(*) FROM product_images WHERE product_id=?", (pid,)).fetchone()[0]
+                    if cnt >= PRODUCT_IMAGE_MAX_COUNT:
+                        conn.rollback()
+                        self.json({"error": "limite de imagenes alcanzado (maximo %d)" % PRODUCT_IMAGE_MAX_COUNT}, 409)
+                        return True
+                    ts = _cat_now()
+                    iid = new_id("pimg_")
+                    fpath = _cat_image_path(user.get("company_id") or "", iid + ext)
+                    if not fpath:
+                        conn.rollback()
+                        self.json({"error": "empresa invalida para guardar imagenes"}, 400)
+                        return True
+                    try:
+                        _cat_save_image_file(fpath, raw)
+                        saved_path = fpath
+                    except Exception:
+                        conn.rollback()
+                        self.json({"error": "no se pudo guardar la imagen"}, 500)
+                        return True
+                    try:
+                        is_primary = 1 if (cnt == 0 or want_primary) else 0
+                        if is_primary:
+                            conn.execute("UPDATE product_images SET is_primary=0, updated_at=? "
+                                         "WHERE product_id=? AND is_primary=1", (ts, pid))
+                        sort_order = conn.execute(
+                            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM product_images WHERE product_id=?",
+                            (pid,)).fetchone()[0]
+                        conn.execute(
+                            "INSERT INTO product_images (id,product_id,filename,mime,size_bytes,original_name,"
+                            "sort_order,is_primary,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (iid, pid, iid + ext, mime, len(raw), original_name, sort_order, is_primary,
+                             user["id"], ts, ts))
+                        conn.execute("UPDATE products SET updated_at=? WHERE id=?", (ts, pid))
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        if saved_path:
+                            try:
+                                os.unlink(saved_path)
+                            except OSError:
+                                pass
+                        raise
+                    row = conn.execute("SELECT * FROM product_images WHERE id=?", (iid,)).fetchone()
+                    self.audit("products.image_upload", iid,
+                               {"product_id": pid, "is_primary": bool(is_primary), "mime": mime,
+                                "size_bytes": len(raw)})
+                    self.json({"image": _cat_image_public(row),
+                               "product": _cat_product_detail(conn, pid)}, 201)
+                finally:
+                    conn.close()
+                return True
+            return False
+
+        m = re.match(r"^/api/products/([A-Za-z0-9_]+)/images/([A-Za-z0-9_]+)$", path)
+        if m:
+            pid, iid = m.group(1), m.group(2)
+            if method == "PATCH":
+                user = self._catalog_admin("products:image_primary:" + iid)
+                if not user:
+                    return True
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                if type(data.get("is_primary")) is not bool:
+                    self.json({"error": "is_primary debe ser booleano (true/false)"}, 400)
+                    return True
+                if data["is_primary"] is not True:
+                    self.json({"error": "debe existir una imagen principal: marca otra imagen como principal"}, 400)
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM product_images WHERE id=? AND product_id=?",
+                                       (iid, pid)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "imagen no encontrada"}, 404)
+                        return True
+                    if row["is_primary"]:
+                        conn.rollback()
+                        self.json({"image": _cat_image_public(row),
+                                   "product": _cat_product_detail(conn, pid)})
+                        return True
+                    ts = _cat_now()
+                    conn.execute("UPDATE product_images SET is_primary=0, updated_at=? "
+                                 "WHERE product_id=? AND is_primary=1", (ts, pid))
+                    conn.execute("UPDATE product_images SET is_primary=1, updated_at=? WHERE id=?", (ts, iid))
+                    conn.execute("UPDATE products SET updated_at=? WHERE id=?", (ts, pid))
+                    conn.commit()
+                    row2 = conn.execute("SELECT * FROM product_images WHERE id=?", (iid,)).fetchone()
+                    self.audit("products.image_primary", iid, {"product_id": pid})
+                    self.json({"image": _cat_image_public(row2),
+                               "product": _cat_product_detail(conn, pid)})
+                finally:
+                    conn.close()
+                return True
+            if method == "DELETE":
+                user = self._catalog_admin("products:image_delete:" + iid)
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError:
+                        pass
+                    row = conn.execute("SELECT * FROM product_images WHERE id=? AND product_id=?",
+                                       (iid, pid)).fetchone()
+                    if not row:
+                        conn.rollback()
+                        self.json({"error": "imagen no encontrada"}, 404)
+                        return True
+                    was_primary = bool(row["is_primary"])
+                    ts = _cat_now()
+                    conn.execute("DELETE FROM product_images WHERE id=?", (iid,))
+                    promoted_id = ""
+                    if was_primary:
+                        nxt = conn.execute(
+                            "SELECT id FROM product_images WHERE product_id=? "
+                            "ORDER BY sort_order ASC, created_at ASC, id ASC LIMIT 1", (pid,)).fetchone()
+                        if nxt:
+                            conn.execute("UPDATE product_images SET is_primary=1, updated_at=? WHERE id=?",
+                                         (ts, nxt["id"]))
+                            promoted_id = nxt["id"]
+                    conn.execute("UPDATE products SET updated_at=? WHERE id=?", (ts, pid))
+                    conn.commit()
+                    fpath = _cat_image_path(user.get("company_id") or "", row["filename"])
+                    if fpath:
+                        try:
+                            os.unlink(fpath)
+                        except OSError:
+                            pass
+                    self.audit("products.image_delete", iid,
+                               {"product_id": pid, "was_primary": was_primary, "promoted": promoted_id})
+                    self.json({"ok": True, "product": _cat_product_detail(conn, pid)})
+                finally:
+                    conn.close()
+                return True
+            return False
+
         # ---------------- productos -> /api/products y /api/products/{id} ----------------
         if path == "/api/products":
             if method == "GET":
@@ -4555,6 +4889,11 @@ class Handler(BaseHTTPRequestHandler):
                                           "ORDER BY is_default DESC, name COLLATE NOCASE, id LIMIT 1", (r["id"],)).fetchone()
                         d["default_variant"] = ({"id": dv["id"], "name": dv["name"], "sku": dv["sku"],
                                                  "barcode": dv["barcode"], "is_default": bool(dv["is_default"])} if dv else None)
+                        d["images_count"] = conn.execute("SELECT COUNT(*) FROM product_images WHERE product_id=?", (r["id"],)).fetchone()[0]
+                        _pimg = conn.execute("SELECT * FROM product_images WHERE product_id=? "
+                                             "ORDER BY is_primary DESC, sort_order ASC, created_at ASC, id ASC LIMIT 1",
+                                             (r["id"],)).fetchone()
+                        d["primary_image"] = _cat_image_public(_pimg) if _pimg else None
                         out.append(d)
                     self.json({"products": out, "pagination": {"total": total, "limit": limit, "offset": offset,
                                                               "has_more": offset + len(out) < total}})

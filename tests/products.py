@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Etapa 4: catalogo central de productos y servicios (dominio + migracion v6).
+"""Etapa 4: catalogo central de productos y servicios (dominio + migracion v7).
 
 Sobre una copia temporal del arbol:
-- Migracion core v6 (via _init_tenant real): fresco con semillas, upgrade
-  desde v5 con datos existentes, reinicio idempotente, interrupcion reanudable,
+- Migracion core v7 (via _init_tenant real): fresco con semillas, upgrade
+  desde v5/v6 con datos existentes, reinicio idempotente, interrupcion reanudable,
   rollback ante fallo y foreign_key_check limpio.
 - Productos y servicios: simple con variante predeterminada, multiples
   variantes con atributos estructurados/unicos, SKU/barcode unicos, codigo
@@ -14,6 +14,10 @@ Sobre una copia temporal del arbol:
 - Listas de precios: predeterminada unica, activacion, borrado protegido.
 - Precios por variante/lista en centavos enteros, vigencias semiabiertas,
   solapamientos, concurrencia real (BEGIN IMMEDIATE) y desactivacion.
+- Imagen principal y galeria por producto: data URL base64 con validacion de
+  firma/tamano, archivo aislado por tenant en uploads/<cid>/products/, una sola
+  principal (indice parcial), promocion al eliminar, limite de 10, contenido
+  autenticado y borrado de metadatos + archivo.
 - Autorizacion (member lectura / escritura 403), aislamiento entre tenants,
   auditoria durable y ausencia de inventario/stock.
 
@@ -69,6 +73,33 @@ def req(jar, method, path, body=None):
         except Exception:
             j = txt
         return e.code, j
+
+
+def req_raw(jar, path):
+    r = urllib.request.Request(BASE + path)
+    if jar:
+        r.add_header("Cookie", "; ".join("%s=%s" % (k, v) for k, v in jar.items()))
+    try:
+        with urllib.request.urlopen(r) as resp:
+            return resp.status, resp.headers, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+def _png_data_url(rgb=(15, 118, 110), w=2, h=2):
+    """Genera un PNG valido minimo (sin dependencias) como data URL base64."""
+    import base64
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
 def _id(j, *keys):
@@ -329,6 +360,104 @@ def main():
         s, j = req(admin, "DELETE", "/api/products/units/%s" % doc_u)
         check("unidad: en uso por producto no se elimina -> 409", s == 409, (s, j))
 
+        # ============ imagen principal y galeria ============
+        png_a = _png_data_url((15, 118, 110))
+        png_b = _png_data_url((196, 120, 20))
+        s, j = req(member, "GET", "/api/products/%s/images" % prod1)
+        check("imagenes: producto sin imagenes lista vacia", s == 200 and j.get("images") == [] and j.get("primary_image") is None, (s, j))
+        s, j = req(anon, "GET", "/api/products/%s/images" % prod1)
+        check("imagenes: listado anonimo 401", s == 401, (s, j))
+        s, j = req(member, "POST", "/api/products/%s/images" % prod1, {"data": png_a, "filename": "frente.png"})
+        check("imagenes: member no sube (403)", s == 403, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": "data:text/plain;base64,aGVsbG8="})
+        check("imagenes: formato no soportado -> 400", s == 400, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1,
+                   {"data": "data:image/jpeg;base64," + png_a.split(",", 1)[1], "filename": "mala.jpg"})
+        check("imagenes: MIME declarado no coincide con firma -> 400", s == 400, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1,
+                   {"data": "data:image/png;base64,!!!", "filename": "mala.png"})
+        check("imagenes: base64 invalido -> 400", s == 400, (s, j))
+        import base64 as _b64
+        _over = "data:image/png;base64," + _b64.b64encode(
+            b"\x89PNG\r\n\x1a\n" + b"\x00" * (4 * 1024 * 1024)).decode("ascii")
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": _over, "filename": "grande.png"})
+        check("imagenes: archivo mayor a 4 MB -> 400", s == 400, (s, str(j)[:120]))
+        s, j = req(admin, "POST", "/api/products/pimg_nope/images", {"data": png_a})
+        check("imagenes: producto inexistente -> 404", s == 404, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": png_a, "filename": "frente.png"})
+        img1 = _id(j, "image")
+        _im1 = j.get("image") or {}
+        check("imagenes: primera imagen es principal automaticamente",
+              s == 201 and img1 and _im1.get("is_primary") is True and _im1.get("mime") == "image/png"
+              and _im1.get("original_name") == "frente.png" and _im1.get("size_bytes", 0) > 0, (s, j))
+        _f1 = os.path.join(work, "uploads", co1, "products", img1 + ".png")
+        check("imagenes: archivo guardado bajo uploads/<tenant>/products",
+              os.path.isfile(_f1) and open(_f1, "rb").read(8) == b"\x89PNG\r\n\x1a\n", _f1)
+        s, j = req(member, "GET", "/api/products/%s" % prod1)
+        _pd = j.get("product") or {}
+        check("imagenes: detalle incluye galeria y primary_image",
+              s == 200 and len(_pd.get("images") or []) == 1
+              and (_pd.get("primary_image") or {}).get("id") == img1
+              and _pd["images"][0]["is_primary"] is True, (s, _pd.get("images")))
+        s, j = req(member, "GET", "/api/products?q=MART-001")
+        _row = next((p for p in (j.get("products") or []) if p.get("id") == prod1), {})
+        check("imagenes: listado incluye miniatura principal y conteo",
+              (_row.get("primary_image") or {}).get("id") == img1 and _row.get("images_count") == 1, _row)
+        s, h, raw = req_raw(admin, "/api/products/images/%s/content" % img1)
+        check("imagenes: contenido autenticado con tipo/cache privada",
+              s == 200 and h.get("Content-Type") == "image/png"
+              and raw.startswith(b"\x89PNG\r\n\x1a\n")
+              and "private" in (h.get("Cache-Control") or ""), (s, h.get("Content-Type"), h.get("Cache-Control")))
+        s, h, raw = req_raw(member, "/api/products/images/%s/content" % img1)
+        check("imagenes: member lee contenido de imagen", s == 200 and raw.startswith(b"\x89PNG"), (s, raw[:8]))
+        s, _, _ = req_raw(anon, "/api/products/images/%s/content" % img1)
+        check("imagenes: contenido sin sesion -> 401", s == 401, s)
+        s, _, _ = req_raw(out_admin, "/api/products/images/%s/content" % img1)
+        check("aislamiento: contenido de imagen de otro tenant -> 404", s == 404, s)
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": png_b, "filename": "../lado.png"})
+        img2 = _id(j, "image")
+        _im2 = j.get("image") or {}
+        check("imagenes: segunda imagen no es principal y sanea nombre",
+              s == 201 and img2 and _im2.get("is_primary") is False and _im2.get("original_name") == "lado.png", (s, j))
+        s, j = req(admin, "GET", "/api/products/%s/images" % prod1)
+        check("imagenes: galeria ordena principal primero",
+              [x["id"] for x in (j.get("images") or [])] == [img1, img2], j)
+        s, j = req(member, "PATCH", "/api/products/%s/images/%s" % (prod1, img2), {"is_primary": True})
+        check("imagenes: member no cambia principal (403)", s == 403, (s, j))
+        s, j = req(admin, "PATCH", "/api/products/%s/images/%s" % (prod1, img2), {"is_primary": False})
+        check("imagenes: no se deja galeria sin principal -> 400", s == 400, (s, j))
+        s, j = req(admin, "PATCH", "/api/products/%s/images/%s" % (prod1, img2), {"is_primary": True})
+        _imgs = (j.get("product") or {}).get("images") or []
+        check("imagenes: cambiar principal mantiene una sola principal",
+              s == 200 and (j.get("image") or {}).get("is_primary") is True
+              and [(x["id"], x["is_primary"]) for x in _imgs] == [(img2, True), (img1, False)], (s, _imgs))
+        s, j = req(admin, "PATCH", "/api/products/%s/images/%s" % (prod_srv, img2), {"is_primary": True})
+        check("imagenes: no se opera imagen via otro producto -> 404", s == 404, (s, j))
+        s, j = req(member, "DELETE", "/api/products/%s/images/%s" % (prod1, img1))
+        check("imagenes: member no elimina (403)", s == 403, (s, j))
+        s, j = req(admin, "DELETE", "/api/products/%s/images/%s" % (prod1, img1))
+        check("imagenes: eliminar no principal conserva principal y borra archivo",
+              s == 200 and (j.get("product", {}).get("primary_image") or {}).get("id") == img2
+              and len((j.get("product") or {}).get("images") or []) == 1 and not os.path.exists(_f1), (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": png_a, "filename": "extra1.png"})
+        img3 = _id(j, "image")
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": png_b, "filename": "extra2.png"})
+        img4 = _id(j, "image")
+        s, j = req(admin, "DELETE", "/api/products/%s/images/%s" % (prod1, img2))
+        _pr = (j.get("product") or {}).get("primary_image") or {}
+        check("imagenes: eliminar principal promueve la siguiente",
+              s == 200 and _pr.get("id") == img3 and _pr.get("is_primary") is True, (s, _pr))
+        # limite de 10 imagenes por producto (quedan 2: img3,img4)
+        _limit_ok = True
+        for i in range(8):
+            st, jj = req(admin, "POST", "/api/products/%s/images" % prod1,
+                         {"data": png_b, "filename": "g%d.png" % i})
+            if st != 201:
+                _limit_ok = False
+                break
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": png_b, "filename": "g11.png"})
+        check("imagenes: maximo 10 por producto -> 409", _limit_ok and s == 409, (s, j))
+
         # ============ precios ============
         s, j = req(admin, "POST", "/api/products/prices",
                    {"variant_id": var_g, "price_list_id": pl_may, "price_cents": 150000,
@@ -480,6 +609,8 @@ def main():
         check("aislamiento: cada tenant tiene sus propias unidades semilla", s == 200 and len(j.get("units") or []) == 9, (s, len(j.get("units") or [])))
         s, j = req(out_admin, "PATCH", "/api/products/%s" % prod1, {"name": "Hack"})
         check("aislamiento: PATCH a producto de otro tenant -> 404", s == 404, (s, j))
+        s, j = req(out_admin, "POST", "/api/products/%s/images" % prod1, {"data": png_a})
+        check("aislamiento: admin ajeno no sube imagen a producto -> 404", s == 404, (s, j))
 
         # ============ auditoria ============
         _c = sqlite3.connect(os.path.join(work, "erp.db"))
@@ -490,10 +621,11 @@ def main():
                   "products.category_create", "products.category_update", "products.category_delete",
                   "products.unit_create", "products.unit_update", "products.unit_delete",
                   "products.pricelist_create", "products.pricelist_update", "products.pricelist_deactivate",
-                  "products.price_set", "products.price_update", "products.admin_denied"):
+                  "products.price_set", "products.price_update", "products.image_upload",
+                  "products.image_primary", "products.image_delete", "products.admin_denied"):
             check("audit registrado: " + a, a in acts, sorted(x for x in acts if "products" in x)[:20])
 
-        # ============ migracion core v6 (runner real) ============
+        # ============ migracion core v7 (runner real) ============
         srv = load_server(work)
         os.makedirs(srv.TENANTS_DIR, exist_ok=True)
 
@@ -510,10 +642,10 @@ def main():
         conn = sqlite3.connect(srv.tenant_path("co_fresh")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_fresh")
         _tabs = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        check("migracion fresco: core 6 + 6 tablas de catalogo + semillas",
-              tversions(conn).get("core") == 6
+        check("migracion fresco: core 7 + 7 tablas de catalogo (incl. imagenes) + semillas",
+              tversions(conn).get("core") == 7
               and {"products", "product_variants", "product_categories", "units_of_measure",
-                   "price_lists", "product_prices"} <= _tabs
+                   "price_lists", "product_prices", "product_images"} <= _tabs
               and conn.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
               and conn.execute("SELECT COUNT(*) FROM price_lists WHERE is_default=1").fetchone()[0] == 1
               and not _tabs & {"stock_movements", "stock_balances", "inventory"})
@@ -526,32 +658,53 @@ def main():
         ts = "2026-12-01T00:00:00"
         c.execute("INSERT INTO contacts (id,name,active,created_at,updated_at) VALUES ('ct_keep','Contacto v5',1,?,?)", (ts, ts))
         c.execute("INSERT INTO branches (id,name,code,active,is_default,created_at,updated_at) VALUES ('br_keep','Sucursal v5','S5',1,0,?,?)", (ts, ts))
-        for t in ("product_prices", "product_variants", "products", "price_lists", "units_of_measure", "product_categories"):
+        for t in ("product_images", "product_prices", "product_variants", "products", "price_lists",
+                  "units_of_measure", "product_categories"):
             c.execute("DROP TABLE IF EXISTS %s" % t)
         c.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=6")
         c.commit(); c.close()
         c = sqlite3.connect(srv.tenant_path("co_up")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_up")
-        check("migracion existente v5->v6: crea catalogo sin tocar datos",
-              tversions(c).get("core") == 6
+        check("migracion existente v5->v7: crea catalogo e imagenes sin tocar datos",
+              tversions(c).get("core") == 7
               and c.execute("SELECT COUNT(*) FROM contacts WHERE id='ct_keep'").fetchone()[0] == 1
               and c.execute("SELECT COUNT(*) FROM branches WHERE id='br_keep'").fetchone()[0] == 1
               and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
-              and c.execute("SELECT COUNT(*) FROM price_lists WHERE id='pl_default'").fetchone()[0] == 1)
+              and c.execute("SELECT COUNT(*) FROM price_lists WHERE id='pl_default'").fetchone()[0] == 1
+              and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
         c.close()
         check("migracion existente: foreign_key_check limpio", fk_ok(srv.tenant_path("co_up")))
 
         # reejecucion idempotente
         c = sqlite3.connect(srv.tenant_path("co_up")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_up")
-        check("migracion doble: semillas sin duplicar",
-              c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
+        check("migracion doble: semillas sin duplicar y v7 estable",
+              tversions(c).get("core") == 7
+              and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
               and c.execute("SELECT COUNT(*) FROM price_lists").fetchone()[0] == 1)
         c.close()
+
+        # upgrade v6 -> v7 conservando productos existentes
+        shutil.copy(srv.tenant_path("co_fresh"), srv.tenant_path("co_v6"))
+        c = sqlite3.connect(srv.tenant_path("co_v6")); c.row_factory = sqlite3.Row
+        c.execute("INSERT INTO products (id,name,description,code,type,category_id,unit_id,active,created_by,created_at,updated_at) "
+                  "VALUES ('prd_v6','Producto v6','','V6-1','product',NULL,'uom_und',1,'test',?,?)", (ts, ts))
+        c.execute("DROP TABLE product_images")
+        c.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=7")
+        c.commit(); c.close()
+        c = sqlite3.connect(srv.tenant_path("co_v6")); c.row_factory = sqlite3.Row
+        srv._init_tenant(c, "co_v6")
+        _tabv6 = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        check("migracion v6->v7: agrega product_images conservando productos",
+              tversions(c).get("core") == 7 and "product_images" in _tabv6
+              and c.execute("SELECT COUNT(*) FROM products WHERE id='prd_v6'").fetchone()[0] == 1, (dict(tversions(c)), sorted(_tabv6)))
+        c.close()
+        check("migracion v6->v7: foreign_key_check limpio", fk_ok(srv.tenant_path("co_v6")))
 
         # interrupcion (solo parte de las tablas) y reanudacion
         shutil.copy(srv.tenant_path("co_fresh"), srv.tenant_path("co_mid"))
         c = sqlite3.connect(srv.tenant_path("co_mid")); c.row_factory = sqlite3.Row
+        c.execute("DROP TABLE IF EXISTS product_images")
         c.execute("DROP TABLE IF EXISTS product_prices")
         c.execute("DROP TABLE IF EXISTS product_variants")
         c.execute("DROP TABLE IF EXISTS products")
@@ -560,15 +713,17 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_mid")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_mid")
         check("migracion interrumpida: completa sin duplicar",
-              tversions(c).get("core") == 6
+              tversions(c).get("core") == 7
               and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
-              and c.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0)
+              and c.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0
+              and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
         c.close()
 
-        # rollback ante fallo (vista 'products' rompe el paso)
+        # rollback ante fallo en v6 (vista 'products' rompe el paso)
         shutil.copy(srv.tenant_path("co_fresh"), srv.tenant_path("co_bad"))
         c = sqlite3.connect(srv.tenant_path("co_bad")); c.row_factory = sqlite3.Row
-        for t in ("product_prices", "product_variants", "products", "price_lists", "units_of_measure", "product_categories"):
+        for t in ("product_images", "product_prices", "product_variants", "products", "price_lists",
+                  "units_of_measure", "product_categories"):
             c.execute("DROP TABLE IF EXISTS %s" % t)
         c.execute("CREATE VIEW products AS SELECT 1 AS id")
         c.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=6")
@@ -579,16 +734,43 @@ def main():
         except Exception:
             _raised = True
         _tabs2 = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        check("migracion con fallo: excepcion, core sigue en 5 y sin tablas a medias",
+        check("migracion con fallo v6: excepcion, core sigue en 5 y sin tablas a medias",
               _raised and tversions(c).get("core") == 5 and "product_categories" not in _tabs2
               and "units_of_measure" not in _tabs2, (dict(tversions(c)), sorted(_tabs2)[:10]))
         c.execute("DROP VIEW products"); c.commit(); c.close()
         c = sqlite3.connect(srv.tenant_path("co_bad")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_bad")
-        check("migracion tras retirar obstaculo: completa a v6",
-              tversions(c).get("core") == 6 and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9)
+        check("migracion tras retirar obstaculo: completa a v7",
+              tversions(c).get("core") == 7 and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
+              and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
         c.close()
         check("migracion rollback: foreign_key_check limpio al final", fk_ok(srv.tenant_path("co_bad")))
+
+        # rollback ante fallo en v7 (vista 'product_images' rompe el paso)
+        shutil.copy(srv.tenant_path("co_fresh"), srv.tenant_path("co_bad7"))
+        c = sqlite3.connect(srv.tenant_path("co_bad7")); c.row_factory = sqlite3.Row
+        c.execute("DROP TABLE product_images")
+        c.execute("CREATE VIEW product_images AS SELECT 1 AS id")
+        c.execute("DELETE FROM schema_versions WHERE scope='core' AND version>=7")
+        c.commit()
+        _raised7 = False
+        try:
+            srv._init_tenant(c, "co_bad7")
+        except Exception:
+            _raised7 = True
+        _tabs7 = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        check("migracion con fallo v7: excepcion, core sigue en 6 y sin imagenes",
+              _raised7 and tversions(c).get("core") == 6 and "product_images" not in _tabs7
+              and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='product_images'").fetchone()[0] == 1,
+              (dict(tversions(c)), sorted(_tabs7)[:10]))
+        c.execute("DROP VIEW product_images"); c.commit(); c.close()
+        c = sqlite3.connect(srv.tenant_path("co_bad7")); c.row_factory = sqlite3.Row
+        srv._init_tenant(c, "co_bad7")
+        check("migracion v7 tras retirar obstaculo: completa",
+              tversions(c).get("core") == 7
+              and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
+        c.close()
+        check("migracion v7 rollback: foreign_key_check limpio al final", fk_ok(srv.tenant_path("co_bad7")))
 
         print("FALLOS:", fails if fails else "ninguno")
         return 1 if fails else 0

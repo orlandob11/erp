@@ -6,7 +6,9 @@ acceso al modulo sin errores JS, listado/busqueda/filtros, alta/edicion de
 productos (bottom sheet), FAB movil, variantes con atributos, precios por lista
 con vigencia y error de solapamiento, categorias (crear/editar/borrado
 protegido), unidades con conversor, listas de precios, estados
-vacios/error/reintento, icono propio, responsive 320/390/768/1280 sin
+vacios/error/reintento, icono propio, imagen principal y galeria (carga desde
+formulario y detalle, cambio de principal, eliminacion con promocion, miniatura
+en listado y lectura para miembros), responsive 320/390/768/1280 sin
 desbordamiento horizontal, navegacion movil/escritorio, teclado/foco/Escape y
 permisos admin vs miembro.
 
@@ -57,6 +59,19 @@ def req(jar, method, path, body=None):
         return e.code, e.read().decode("utf-8", "replace")[:300]
 
 
+def _png_bytes(rgb=(15, 118, 110), w=8, h=8):
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
 def seed():
     admin = {}
     s, j = req(admin, "POST", "/erp/api/setup", {
@@ -87,6 +102,12 @@ def main():
         return 0
     tmp = tempfile.mkdtemp(prefix="erp-prd-e2e-")
     work = os.path.join(tmp, "erp")
+    img_a = os.path.join(tmp, "mouse-frontal.png")
+    img_b = os.path.join(tmp, "mouse-lateral.png")
+    img_c = os.path.join(tmp, "mouse-extra.png")
+    for _p, _rgb in ((img_a, (15, 118, 110)), (img_b, (196, 120, 20)), (img_c, (45, 90, 180))):
+        with open(_p, "wb") as _fh:
+            _fh.write(_png_bytes(_rgb))
     shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(
         ".git", "erp.db*", "uploads", "tenants", "__pycache__", "*.pyc", "backups"))
     env = dict(os.environ, PORT=str(PORT))
@@ -172,11 +193,23 @@ def main():
             page.fill('#prProdForm [name="code"]', "MOU-01")
             page.select_option('#prProdForm [name="category_id"]', cat_id)
             page.select_option('#prProdForm [name="unit_id"]', "uom_und")
+            page.locator("#prProdImageInput").set_input_files([img_a, img_b])
+            page.wait_for_timeout(500)
+            check("alta: formulario muestra vistas previas y marca primera principal",
+                  page.locator("#prProdImagePreviews .pr-image-preview").count() == 2
+                  and page.locator("#prProdImagePreviews .pr-image-preview").first.locator(".pr-image-badge").count() == 1
+                  and "2 de 10 imágenes" in page.locator("#prProdImageHint").inner_text(),
+                  page.locator("#prProdImageHint").inner_text())
             page.click('[data-form-save]:visible')
-            page.wait_for_timeout(700)
+            page.wait_for_timeout(1100)
             check("alta crea producto y abre su detalle",
                   page.locator("#prodDetailSheet").is_visible()
                   and page.locator("#prodDetailTitle").inner_text() == "Mouse Inalámbrico", page.locator("#prodDetailTitle").inner_text())
+            _main_ok = page.evaluate("(() => { const im = document.querySelector('#prodDetailBody [data-pd-main-image]'); return !!(im && im.complete && im.naturalWidth > 0); })()")
+            check("alta: detalle muestra imagen principal y galeria de 2",
+                  _main_ok and page.locator("#prodDetailBody .pr-gallery-item").count() == 2
+                  and page.locator("#prodDetailBody .pr-gallery-item.is-primary").count() == 1,
+                  (_main_ok, page.locator("#prodDetailBody .pr-gallery-item").count()))
 
             # --- variante con atributos ---
             page.click("[data-pd-addvar]")
@@ -239,6 +272,32 @@ def main():
             page.wait_for_timeout(700)
             check("editar variante actualiza detalle",
                   "Negro Mate" in page.locator("#prodDetailBody").inner_text())
+            # --- galeria en detalle: cambiar principal, subir y eliminar ---
+            before_main = page.locator("#prodDetailBody [data-pd-main-image]").get_attribute("src")
+            page.locator("#prodDetailBody [data-pd-img-primary]").first.click()
+            page.wait_for_timeout(800)
+            after_main = page.locator("#prodDetailBody [data-pd-main-image]").get_attribute("src")
+            check("detalle: hacer principal cambia imagen principal y galeria",
+                  bool(after_main) and after_main != before_main
+                  and page.locator("#prodDetailBody .pr-gallery-item.is-primary").count() == 1
+                  and page.locator("#prodDetailBody .pr-gallery-item.is-primary [data-pd-img-primary]").count() == 0,
+                  (before_main, after_main))
+            page.locator("#pdImageInput").set_input_files(img_c)
+            page.wait_for_timeout(900)
+            check("detalle: admin agrega imagen a la galeria",
+                  page.locator("#prodDetailBody .pr-gallery-item").count() == 3
+                  and page.locator("#prodDetailBody .pr-gallery-item.is-primary").count() == 1,
+                  page.locator("#prodDetailBody .pr-gallery-item").count())
+            page.locator("#prodDetailBody [data-pd-img-del]").first.click()
+            page.wait_for_timeout(200)
+            check("detalle: eliminar imagen pide confirmacion", page.locator('.dialog [data-dlg="ok"]').count() == 1)
+            page.click('.dialog [data-dlg="ok"]')
+            page.wait_for_timeout(1000)
+            check("detalle: eliminar principal promueve otra y actualiza galeria",
+                  page.locator("#prodDetailBody .pr-gallery-item").count() == 2
+                  and page.locator("#prodDetailBody .pr-gallery-item.is-primary").count() == 1
+                  and page.locator("#prodDetailBody [data-pd-main-image]").count() == 1,
+                  page.locator("#prodDetailBody .pr-gallery-item").count())
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
             check("Escape cierra el detalle", not page.locator("#prodDetailSheet").is_visible())
@@ -257,6 +316,10 @@ def main():
                   page.locator('#prodFormSheet .sheet').is_visible()
                   and page.locator("#prodFormTitle").inner_text() == "Editar producto"
                   and page.locator('#prProdForm [name="name"]').input_value() == "Mouse Inalámbrico")
+            check("editar producto carga imagenes existentes en el formulario",
+                  page.locator('#prProdImagePreviews .pr-image-preview').count() == 2
+                  and "2 de 10 imágenes" in page.locator("#prProdImageHint").inner_text(),
+                  page.locator("#prProdImageHint").inner_text())
             page.fill('#prProdForm [name="name"]', "Mouse Inalámbrico Pro")
             page.click('[data-form-save]:visible')
             page.wait_for_timeout(700)
@@ -264,6 +327,10 @@ def main():
                   "Mouse Inalámbrico Pro" in page.locator("#prodList .item-title").first.inner_text()
                   or any("Mouse Inalámbrico Pro" in t for t in page.locator("#prodList .item-title").all_inner_texts()),
                   page.locator("#prodList .item-title").all_inner_texts()[:4])
+            _thumb = page.locator("#prodList .item", has_text="Mouse Inalámbrico Pro").first.locator("img.pr-thumb")
+            check("listado: producto con imagen muestra miniatura principal",
+                  _thumb.count() == 1 and _thumb.evaluate("el => !!(el.complete && el.naturalWidth > 0)"),
+                  _thumb.count())
 
             # --- categorias ---
             page.click('.seg [data-tab-seg="categorias"]')
@@ -384,6 +451,29 @@ def main():
                     add_ok = page.locator("#btnFabProduct").is_visible() and not page.locator("#btnNewProduct").is_visible()
                 controls = page.locator("#prodSearch").is_visible() and add_ok and nav_ok
                 check("responsive %dpx sin desbordamiento horizontal" % w, over <= 0 and wrap_ok and controls, (over, wrap_ok, controls))
+            # --- movil 320: detalle con imagen principal/galeria sin desbordar ---
+            page.set_viewport_size({"width": 320, "height": 780})
+            goto_products()
+            page.locator("#prodList .item", has_text="Mouse Inalámbrico Pro").first.locator("[data-prod-detail]").click()
+            page.wait_for_timeout(600)
+            _mg = page.evaluate("""() => {
+                const bd = document.querySelector('#prodDetailSheet');
+                const s = bd && bd.querySelector('.sheet');
+                const items = Array.from(document.querySelectorAll('#prodDetailBody .pr-gallery-item'));
+                if (!s || !items.length) return null;
+                const sr = s.getBoundingClientRect();
+                return {over: document.documentElement.scrollWidth - innerWidth,
+                        sheetRight: sr.right, sheetLeft: sr.left, vw: innerWidth,
+                        maxRight: Math.max.apply(null, items.map(x => x.getBoundingClientRect().right)),
+                        items: items.length,
+                        sheetScroll: s.scrollWidth - s.clientWidth};
+            }""")
+            check("movil 320: detalle con imagen y galeria sin desbordamiento",
+                  _mg and _mg["over"] <= 0 and _mg["sheetLeft"] >= -1 and _mg["sheetRight"] <= _mg["vw"] + 1
+                  and _mg["maxRight"] <= _mg["vw"] + 1 and _mg["items"] == 2 and _mg["sheetScroll"] <= 1,
+                  _mg)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
             # --- movil: FAB abre bottom sheet anclado abajo ---
             page.set_viewport_size({"width": 390, "height": 780})
             goto_products()
@@ -458,13 +548,20 @@ def main():
                   and not page2.locator("#btnNewCategory").is_visible()
                   and not page2.locator("#btnNewUnit").is_visible()
                   and not page2.locator("#btnNewPriceList").is_visible(), perr[:2])
-            page2.locator("#prodList .item", has_text="Teclado Mecánico").first.locator("[data-prod-detail]").click()
-            page2.wait_for_timeout(500)
+            page2.locator("#prodList .item", has_text="Mouse Inalámbrico Pro").first.locator("[data-prod-detail]").click()
+            page2.wait_for_timeout(600)
             check("miembro: detalle sin acciones de edicion",
                   page2.locator("#prodDetailSheet").is_visible()
                   and page2.locator("#prodDetailBody [data-pd-edit]").count() == 0
                   and page2.locator("#prodDetailBody [data-pd-addvar]").count() == 0
                   and page2.locator("#prodDetailBody [data-pd-addprice]").count() == 0)
+            check("miembro: ve imagen principal y galeria sin controles de imagen",
+                  page2.locator("#prodDetailBody [data-pd-main-image]").count() == 1
+                  and page2.locator("#prodDetailBody .pr-gallery-item").count() == 2
+                  and page2.locator("#prodDetailBody [data-pd-addimg]").count() == 0
+                  and page2.locator("#prodDetailBody [data-pd-img-primary]").count() == 0
+                  and page2.locator("#prodDetailBody [data-pd-img-del]").count() == 0,
+                  page2.locator("#prodDetailBody .pr-gallery-item").count())
             s, j = req({}, "GET", "/erp/api/health")
             # backend: miembro no puede mutar (403) con su sesion real de navegador
             pid = None

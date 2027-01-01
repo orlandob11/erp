@@ -18,6 +18,13 @@ let currentTab = "productos";
 let tabReady = false;
 let prodOpenOnce = false;
 let editingProduct = null;
+let formImages = [];
+let formImageOriginalIds = new Set();
+let formImageOriginalPrimaryId = null;
+let formImageKeySeq = 0;
+const PRODUCT_IMAGE_MAX_COUNT = 10;
+const PRODUCT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+const PRODUCT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 function fmtMoney(cents) {
   return currency + " " + (Number(cents || 0) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -81,6 +88,125 @@ function fillConverterSelects() {
   if (t) { const v = t.value; t.innerHTML = opts; if (v && unitsCache.some((u) => u.id === v)) t.value = v; }
 }
 
+/* ================= IMAGENES DE PRODUCTO ================= */
+function productThumbHtml(p) {
+  if (p.primary_image && p.primary_image.url) {
+    return '<img class="pr-thumb" src="' + esc(p.primary_image.url) + '" alt="" loading="lazy">';
+  }
+  return '<span class="pr-thumb pr-thumb-empty" aria-hidden="true">' + icon("image") + "</span>";
+}
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ""));
+    fr.onerror = () => reject(new Error("No se pudo leer la imagen."));
+    fr.readAsDataURL(file);
+  });
+}
+async function readProductImageFiles(fileList, existingCount) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return [];
+  if (existingCount >= PRODUCT_IMAGE_MAX_COUNT) {
+    throw new Error("Máximo " + PRODUCT_IMAGE_MAX_COUNT + " imágenes por producto.");
+  }
+  const out = [];
+  for (const file of files) {
+    if (!PRODUCT_IMAGE_TYPES.includes(file.type)) {
+      throw new Error("Formato no soportado: " + (file.name || "archivo") + ". Usa JPG, PNG o WebP.");
+    }
+    if (file.size > PRODUCT_IMAGE_MAX_BYTES) {
+      throw new Error("La imagen " + (file.name || "") + " supera el máximo de 4 MB.");
+    }
+    if (existingCount + out.length >= PRODUCT_IMAGE_MAX_COUNT) {
+      throw new Error("Máximo " + PRODUCT_IMAGE_MAX_COUNT + " imágenes por producto.");
+    }
+    const dataUrl = await fileToDataUrl(file);
+    out.push({
+      key: "new_" + (++formImageKeySeq), data_url: dataUrl, url: dataUrl,
+      original_name: file.name || "imagen", is_primary: false,
+    });
+  }
+  return out;
+}
+function formImageKey(img) { return img.id || img.key || ""; }
+function setFormImageErr(msg) {
+  const el = $("#prProdImageErr");
+  if (!el) return;
+  if (!msg) { el.classList.add("hidden"); el.textContent = ""; }
+  else { el.textContent = msg; el.classList.remove("hidden"); }
+}
+function renderFormImages() {
+  const grid = $("#prProdImagePreviews");
+  const hint = $("#prProdImageHint");
+  if (!grid) return;
+  if (hint) hint.textContent = formImages.length ? (formImages.length + " de " + PRODUCT_IMAGE_MAX_COUNT + " imágenes") : "Sin imágenes";
+  grid.innerHTML = formImages.map((img) => {
+    const k = formImageKey(img);
+    return '<div class="pr-image-preview' + (img.is_primary ? " is-primary" : "") + '" data-form-image="' + esc(k) + '">'
+      + '<img src="' + esc(img.url || img.data_url || "") + '" alt="' + esc(img.original_name || "Imagen del producto") + '">'
+      + (img.is_primary ? '<span class="badge success pr-image-badge">Principal</span>' : "")
+      + '<div class="pr-image-preview-actions">'
+      + (!img.is_primary ? '<button type="button" class="btn-mini" data-form-img-primary="' + esc(k) + '">Principal</button>' : "")
+      + '<button type="button" class="btn-mini danger" data-form-img-remove="' + esc(k) + '">Quitar</button>'
+      + "</div></div>";
+  }).join("");
+  grid.querySelectorAll("[data-form-img-primary]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.formImgPrimary;
+    formImages.forEach((img) => { img.is_primary = (formImageKey(img) === k); });
+    renderFormImages();
+  }));
+  grid.querySelectorAll("[data-form-img-remove]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.formImgRemove;
+    const idx = formImages.findIndex((img) => formImageKey(img) === k);
+    if (idx < 0) return;
+    const wasPrimary = !!formImages[idx].is_primary;
+    formImages.splice(idx, 1);
+    if (wasPrimary && formImages.length) formImages[0].is_primary = true;
+    renderFormImages();
+  }));
+}
+function loadFormImagesFrom(p) {
+  formImages = ((p && p.images) || []).map((img) => ({
+    id: img.id, url: img.url, original_name: img.original_name || "", is_primary: !!img.is_primary,
+  }));
+  formImageOriginalIds = new Set(formImages.map((img) => img.id));
+  formImageOriginalPrimaryId = ((formImages.find((img) => img.is_primary)) || {}).id || null;
+  setFormImageErr(null);
+  const inp = $("#prProdImageInput");
+  if (inp) inp.value = "";
+  renderFormImages();
+}
+function ensureFormPrimary() {
+  if (!formImages.length) return;
+  if (!formImages.some((img) => img.is_primary)) formImages[0].is_primary = true;
+}
+async function syncFormImages(pid) {
+  const keptIds = new Set(formImages.filter((img) => img.id).map((img) => img.id));
+  const removedIds = Array.from(formImageOriginalIds).filter((id) => !keptIds.has(id));
+  const newImgs = formImages.filter((img) => !img.id);
+  const desiredPrimary = formImages.find((img) => img.is_primary) || null;
+  for (const iid of removedIds) {
+    await api("/erp/api/products/" + pid + "/images/" + iid, {method: "DELETE"});
+  }
+  for (const img of newImgs) {
+    const res = await api("/erp/api/products/" + pid + "/images", {
+      method: "POST", body: {data: img.data_url, filename: img.original_name || "imagen"},
+    });
+    const created = res.image || {};
+    img.id = created.id || "";
+    img.url = created.url || img.url;
+    img.is_primary = !!created.is_primary;
+  }
+  const desiredChanged = desiredPrimary && desiredPrimary.id && desiredPrimary.id !== formImageOriginalPrimaryId;
+  if (desiredPrimary && desiredPrimary.id && (removedIds.length || newImgs.length || desiredChanged)) {
+    const cur = (await api("/erp/api/products/" + pid)).product || {};
+    if (!cur.primary_image || cur.primary_image.id !== desiredPrimary.id) {
+      await api("/erp/api/products/" + pid + "/images/" + desiredPrimary.id,
+                {method: "PATCH", body: {is_primary: true}});
+    }
+  }
+}
+
 /* ================= PRODUCTOS ================= */
 function prodRowHtml(p) {
   const meta = [];
@@ -90,9 +216,10 @@ function prodRowHtml(p) {
   if (p.unit_code) meta.push("<span>Unidad " + esc(p.unit_code) + "</span>");
   if (typeof p.variants_count === "number") meta.push("<span>" + p.variants_count + " variante(s)</span>");
   return '<div class="item pr-item" data-prod-row="' + esc(p.id) + '">'
-    + '<div class="item-main"><div class="item-title">' + esc(p.name)
+    + '<div class="item-main pr-item-main">' + productThumbHtml(p)
+    + '<div class="pr-item-text"><div class="item-title">' + esc(p.name)
     + (p.active ? "" : ' <span class="badge">inactivo</span>') + "</div>"
-    + '<div class="item-meta">' + meta.join('<span aria-hidden="true">·</span>') + "</div></div>"
+    + '<div class="item-meta">' + meta.join('<span aria-hidden="true">·</span>') + "</div></div></div>"
     + '<div class="item-side"><button type="button" class="btn-mini" data-prod-detail="' + esc(p.id) + '">Ver detalle</button>'
     + (isAdmin ? '<button type="button" class="btn-mini pr-more" data-prod-menu="' + esc(p.id) + '" aria-label="Más acciones de ' + esc(p.name) + '" aria-haspopup="menu">⋯</button>' : "")
     + "</div></div>";
@@ -174,6 +301,11 @@ async function toggleProductActive(p) {
 
 async function openProductModal(p) {
   await ensureLookups(true);
+  if (p && p.id && !Array.isArray(p.images)) {
+    try {
+      p = (await api("/erp/api/products/" + p.id)).product;
+    } catch (e) { prErr(e); return; }
+  }
   editingProduct = p || null;
   const isEdit = !!p;
   const catSel = $("#prProdCategory"), unitSel = $("#prProdUnit");
@@ -195,6 +327,7 @@ async function openProductModal(p) {
   if (!unitSel.value) unitSel.selectedIndex = 0;
   $("#prProdActiveRow").classList.toggle("hidden", !isEdit);
   $("#prProdActive").checked = isEdit ? !!p.active : true;
+  loadFormImagesFrom(p);
   const errP = $("#prProdFormErr");
   errP.classList.add("hidden"); errP.textContent = "";
   const saveBtn = $("#btnSaveProdSheet");
@@ -219,17 +352,45 @@ async function openProductDetail(id) {
   $("#prodDetailTitle").textContent = d.name;
   const catName = d.category ? d.category.name : "—";
   const unitTxt = d.unit ? (d.unit.name + " (" + d.unit.code + ")") : "—";
+  const imgs = d.images || [];
+  const primary = d.primary_image || imgs.find((x) => x.is_primary) || imgs[0] || null;
+  const cover = primary
+    ? '<figure class="pr-cover" data-pd-cover><img src="' + esc(primary.url) + '" alt="Imagen principal de ' + esc(d.name) + '" data-pd-main-image></figure>'
+    : '<div class="pr-cover pr-cover-empty" data-pd-cover-empty>' + icon("image") + "<span>Sin imagen principal</span></div>";
+  let gallery = '<div class="pr-gallery-head"><h5>Galería de imágenes</h5>'
+    + (isAdmin ? '<input type="file" id="pdImageInput" accept="image/jpeg,image/png,image/webp" multiple class="hidden">'
+      + '<button type="button" class="btn-mini" data-pd-addimg>＋ Agregar imágenes</button>' : "")
+    + "</div>";
+  if (!imgs.length) {
+    gallery += '<div class="pr-gallery-empty">Este producto aún no tiene imágenes.</div>';
+  } else {
+    gallery += '<div class="pr-gallery">' + imgs.map((im) => {
+      const iid = esc(im.id);
+      return '<div class="pr-gallery-item' + (im.is_primary ? " is-primary" : "") + '" data-gallery-image="' + iid + '">'
+        + '<img src="' + esc(im.url) + '" alt="' + esc(im.original_name || ("Imagen de " + d.name)) + '" loading="lazy">'
+        + '<div class="pr-gallery-meta">'
+        + (im.is_primary ? '<span class="badge success">Principal</span>' : '<span class="hint">Galería</span>')
+        + (isAdmin ? '<div class="pr-gallery-actions">'
+          + (im.is_primary ? "" : '<button type="button" class="btn-mini" data-pd-img-primary="' + iid + '">Hacer principal</button>')
+          + '<button type="button" class="btn-mini danger" data-pd-img-del="' + iid + '">Eliminar</button>'
+          + "</div>" : "")
+        + "</div></div>";
+    }).join("") + "</div>";
+  }
   let h = '<div class="pr-detail-actions">'
     + (isAdmin ? '<button type="button" class="btn-mini" data-pd-edit>Editar</button>'
       + '<button type="button" class="btn-mini" data-pd-toggle>' + (d.active ? "Desactivar" : "Activar") + "</button>"
       + '<button type="button" class="btn-mini" data-pd-addvar>+ Variante</button>'
       + '<button type="button" class="btn-mini" data-pd-addprice>+ Precio</button>' : "")
     + "</div>"
+    + '<p id="pdImageErr" class="form-err hidden" role="alert"></p>'
+    + cover
     + '<div class="pr-line"><strong>Tipo:</strong> ' + (d.type === "service" ? "Servicio (sin inventario)" : "Producto") + "</div>"
     + '<div class="pr-line"><strong>Código:</strong> ' + esc(d.code || "—") + " · <strong>Categoría:</strong> " + esc(catName)
     + " · <strong>Unidad base:</strong> " + esc(unitTxt) + "</div>"
     + (d.description ? '<div class="pr-line">' + esc(d.description) + "</div>" : "")
-    + (d.active ? "" : '<div class="pr-line"><span class="badge">inactivo</span></div>');
+    + (d.active ? "" : '<div class="pr-line"><span class="badge">inactivo</span></div>')
+    + gallery;
   h += "<h5>Variantes</h5>";
   if (!(d.variants || []).length) h += '<p class="hint">Sin variantes.</p>';
   (d.variants || []).forEach((v) => {
@@ -304,6 +465,64 @@ async function openProductDetail(id) {
   panel.querySelectorAll("[data-price-toggle]").forEach((b) => b.addEventListener("click", () => {
     const found = findPrice(b.dataset.priceToggle);
     if (found) togglePriceActive(d, found.price);
+  }));
+  const pdAdd = panel.querySelector("[data-pd-addimg]");
+  const pdInput = panel.querySelector("#pdImageInput");
+  if (pdAdd && pdInput) {
+    pdAdd.addEventListener("click", () => pdInput.click());
+    pdInput.addEventListener("change", async () => {
+      const errEl = panel.querySelector("#pdImageErr");
+      if (errEl) { errEl.classList.add("hidden"); errEl.textContent = ""; }
+      let ready = [];
+      try {
+        ready = await readProductImageFiles(pdInput.files, (d.images || []).length);
+      } catch (e) {
+        if (errEl) { errEl.textContent = e && e.message ? e.message : String(e); errEl.classList.remove("hidden"); }
+        pdInput.value = "";
+        return;
+      }
+      pdInput.value = "";
+      if (!ready.length) return;
+      pdAdd.disabled = true;
+      ERP.setBtnLoading(pdAdd, true, "Subiendo…");
+      let ok = 0, failure = null;
+      for (const im of ready) {
+        try {
+          await api("/erp/api/products/" + d.id + "/images",
+                    {method: "POST", body: {data: im.data_url, filename: im.original_name}});
+          ok += 1;
+        } catch (e) { failure = e; break; }
+      }
+      if (failure) {
+        toast("Se guardaron " + ok + " de " + ready.length + " imágenes. " + (failure.message || failure), true);
+      } else {
+        toast(ready.length > 1 ? "Imágenes agregadas." : "Imagen agregada.");
+      }
+      await openProductDetail(d.id);
+      await loadProducts().catch(() => {});
+    });
+  }
+  panel.querySelectorAll("[data-pd-img-primary]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api("/erp/api/products/" + d.id + "/images/" + b.dataset.pdImgPrimary,
+                {method: "PATCH", body: {is_primary: true}});
+      toast("Imagen principal actualizada.");
+      await openProductDetail(d.id);
+      await loadProducts().catch(() => {});
+    } catch (e) { prErr(e); }
+  }));
+  panel.querySelectorAll("[data-pd-img-del]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      if (!await confirmDialog({
+        title: "Eliminar imagen",
+        message: "La imagen se quitará de la galería del producto. Si era la principal, se elegirá otra automáticamente.",
+        confirmText: "Eliminar", danger: true,
+      })) return;
+      await api("/erp/api/products/" + d.id + "/images/" + b.dataset.pdImgDel, {method: "DELETE"});
+      toast("Imagen eliminada.");
+      await openProductDetail(d.id);
+      await loadProducts().catch(() => {});
+    } catch (e) { prErr(e); }
   }));
 }
 
@@ -773,6 +992,29 @@ $("#prodSearch").addEventListener("input", () => { prodPage = 1; loadProducts().
 $("#btnNewProduct").addEventListener("click", () => openProductModal(null).catch(prErr));
 $("#btnFabProduct").addEventListener("click", () => openProductModal(null).catch(prErr));
 $("#btnCancelProdSheet").addEventListener("click", () => closeSheet("prodFormSheet"));
+$("#btnProdImagePick").addEventListener("click", () => {
+  const inp = $("#prProdImageInput");
+  if (inp) inp.click();
+});
+$("#prProdImageInput").addEventListener("change", async (e) => {
+  const inp = e.currentTarget;
+  setFormImageErr(null);
+  if (!inp.files || !inp.files.length) return;
+  let added;
+  try {
+    added = await readProductImageFiles(inp.files, formImages.length);
+  } catch (err) {
+    setFormImageErr(err && err.message ? err.message : String(err));
+    inp.value = "";
+    return;
+  }
+  inp.value = "";
+  if (!added.length) return;
+  if (!formImages.some((img) => img.is_primary) && added.length) added[0].is_primary = true;
+  formImages = formImages.concat(added);
+  ensureFormPrimary();
+  renderFormImages();
+});
 $("#prProdForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const p = editingProduct;
@@ -794,12 +1036,30 @@ $("#prProdForm").addEventListener("submit", async (e) => {
   try {
     const res = await api(isEdit ? "/erp/api/products/" + p.id : "/erp/api/products",
                           {method: isEdit ? "PATCH" : "POST", body: body});
+    const pid = isEdit ? p.id : (res.product || {}).id;
+    try {
+      if (pid) await syncFormImages(pid);
+    } catch (imgErr) {
+      try {
+        const fresh = (await api("/erp/api/products/" + pid)).product;
+        editingProduct = fresh;
+        $("#prodFormTitle").textContent = "Editar producto";
+        $("#prProdActiveRow").classList.remove("hidden");
+        $("#prProdActive").checked = !!fresh.active;
+        loadFormImagesFrom(fresh);
+        saveBtn.textContent = "Guardar";
+      } catch (ignore) {}
+      ERP.setBtnLoading(saveBtn, false);
+      errP.textContent = "El producto se guardó, pero no se pudieron guardar todas las imágenes: "
+        + (imgErr && imgErr.message ? imgErr.message : String(imgErr));
+      errP.classList.remove("hidden");
+      return;
+    }
     ERP.setBtnLoading(saveBtn, false);
     closeSheet("prodFormSheet");
     toast(isEdit ? "Producto actualizado." : "Producto creado.");
     lookupsLoaded = false;
     await loadProducts();
-    const pid = isEdit ? p.id : (res.product || {}).id;
     if (pid && (!isEdit || detailWasOpen)) {
       if (!isEdit) { openProductDetail(pid).catch(() => {}); }
       else { await openProductDetail(pid); }

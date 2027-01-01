@@ -389,8 +389,8 @@ def main():
 
         conn = sqlite3.connect(srv.tenant_path("co_fresh")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_fresh")
-        check("migracion fresco: core 6 + tablas de contactos + fiscal default",
-              tversions(conn).get("core") == 6
+        check("migracion fresco: core 7 + tablas de contactos + fiscal default",
+              tversions(conn).get("core") == 7
               and conn.execute("SELECT COUNT(*) FROM company_fiscal_profile WHERE id='default'").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 0)
         conn.close()
@@ -425,7 +425,7 @@ def main():
         _roles = {(r[0], r[1]) for r in conn.execute("SELECT c.doc_number, r.role FROM contacts c JOIN contact_roles r ON r.contact_id=c.id")}
         _tp = conn.execute("SELECT rnc_cedula FROM contact_tax_profiles").fetchall()
         check("migracion existente: fiscal sembrado desde settings (empresa + f606_tax_id)",
-              tversions(conn).get("core") == 6 and _fp["legal_name"] == "Mi Empresa Vieja" and _fp["rnc"] == "11122233344", dict(_fp) if _fp else None)
+              tversions(conn).get("core") == 7 and _fp["legal_name"] == "Mi Empresa Vieja" and _fp["rnc"] == "11122233344", dict(_fp) if _fp else None)
         check("migracion existente: siembra sin duplicar (vendor case-insensitive = 1 contacto)",
               len(_cts) == 3 and sorted(c["name"].lower() for c in _cts if not c["doc_number"]) == ["vendor uno"], _cts)
         check("migracion existente: roles desde RNC emisor/comprador y nunca el propio",
@@ -452,7 +452,7 @@ def main():
         # Re-correr el paso completo via runner: todo debe completarse una vez.
         srv._init_tenant(conn, "co_mid")
         check("migracion interrumpida: completa sin duplicar",
-              tversions(conn).get("core") == 6 and conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 3)
+              tversions(conn).get("core") == 7 and conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 3)
         conn.close()
 
         # Rollback: vista llamada contacts rompe el paso; core sigue en 3 sin tablas a medias.
@@ -473,7 +473,7 @@ def main():
         conn = sqlite3.connect(srv.tenant_path("co_bad")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_bad")
         check("migracion tras retirar obstaculo: completa a v5",
-              tversions(conn).get("core") == 6 and conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 3)
+              tversions(conn).get("core") == 7 and conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 3)
         conn.close()
         check("migracion rollback: foreign_key_check limpio al final", fk_ok(srv.tenant_path("co_bad")))
 

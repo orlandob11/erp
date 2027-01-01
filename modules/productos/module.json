@@ -2,7 +2,7 @@
   "id": "productos",
   "name": "Productos",
   "version": "1.0.0",
-  "description": "Catálogo central de productos y servicios: categorías jerárquicas, variantes con atributos, unidades de medida con conversiones exactas, listas de precios y precios por variante con vigencia.",
+  "description": "Catálogo central de productos y servicios con imagen principal y galería: categorías jerárquicas, variantes con atributos, unidades de medida con conversiones exactas, listas de precios y precios por variante con vigencia.",
   "entry": "module.py",
   "app_dir": "app",
   "icon": "icon-512.png",

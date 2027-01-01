@@ -1,8 +1,8 @@
 """Modulo Productos (Etapa 4): unidad funcional propia en la navegacion del ERP.
 
 Las tablas del catalogo (products, product_variants, product_categories,
-units_of_measure, price_lists, product_prices) y su API viven en el NUCLEO
-(migracion core v6 y rutas /api/products/* en server.py): este modulo no
+units_of_measure, price_lists, product_prices, product_images) y su API viven en el NUCLEO
+(migracion core v7 y rutas /api/products/* en server.py): este modulo no
 duplica logica ni tablas. Aqui solo se declara el manifiesto/pagina del
 modulo, su aporte al Home y al buscador global. El catalogo pertenece al
 tenant (no a sucursal/almacen) y no incluye inventario en esta etapa.
@@ -11,7 +11,7 @@ _CTX = [None]
 
 
 def init_db(conn):
-    # Sin tablas propias: el esquema del catalogo es del nucleo (core v6).
+    # Sin tablas propias: el esquema del catalogo es del nucleo (core v7).
     pass
 
 
