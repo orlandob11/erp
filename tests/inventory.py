@@ -1207,6 +1207,270 @@ def main():
         check("negativo: tenant 2 sigue pudiendo quedar negativo (-3)",
               s == 201 and (j.get("balance") or {}).get("quantity") == "-3", (s, j))
 
+        # ---------- integridad entre salidas fisicas y reservas activas ----------
+        s, j = req(admin, "GET", "/api/inventory/settings")
+        check("reservas/salidas: politica negativa desactivada para pruebas", s == 200 and j.get("allow_negative_inventory") is False, (s, j))
+        s, j = req(admin, "POST", "/api/products", {"name": "Reservas Integridad", "code": "RES-INT", "unit_id": "uom_und"})
+        prod_ri = _id(j, "product"); var_ri = ((j.get("product") or {}).get("variants") or [{}])[0].get("id")
+        check("reservas/salidas: producto de prueba", s == 201 and prod_ri and var_ri, (s, j))
+        for wh, loc, qty in ((wh1, loc1, "10"), (wh1, loc1b, "5"), (wh2, loc2, "5")):
+            st, jj = req(admin, "POST", "/api/inventory/movements",
+                         {"variant_id": var_ri, "warehouse_id": wh, "location_id": loc,
+                          "movement_type": "in", "quantity": qty})
+            check("reservas/salidas: stock inicial %s en %s/%s" % (qty, wh, loc), st == 201, (st, jj))
+        s, j = req(admin, "POST", "/api/inventory/reservations",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1, "quantity": "7"})
+        res_ri = _id(j, "reservation")
+        _bd = j.get("balance") or {}
+        check("reservas/salidas: existencia 10, reserva 7, disponible 3",
+              s == 201 and res_ri and _bd.get("quantity") == "10" and _bd.get("reserved") == "7"
+              and _bd.get("available") == "3", (s, j))
+        # 1) salida 5 con reserva 7 -> rechazar
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "out", "quantity": "5"})
+        check("reservas/salidas 1: salida 5 con reserva 7 -> 409 insufficient_available",
+              s == 409 and j.get("code") == "insufficient_available"
+              and (j.get("details") or {}).get("physical_after") == "5"
+              and (j.get("details") or {}).get("reserved_after") == "7", (s, j))
+        s, j = req(admin, "GET", "/api/inventory/balances?variant_id=%s&warehouse_id=%s&location_id=%s" % (var_ri, wh1, loc1))
+        check("reservas/salidas 1: saldo intacto tras rechazo (10/7/3)",
+              s == 200 and (j.get("balances") or [{}])[0].get("quantity") == "10"
+              and (j["balances"][0].get("reserved") == "7" and j["balances"][0].get("available") == "3"), (s, j))
+        # operaciones en otro bucket (misma sucursal/almacen distinta ubicacion y otro almacen) no se bloquean
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1b,
+                    "movement_type": "out", "quantity": "5"})
+        check("reservas/salidas: reserva en loc1 no bloquea salida en loc1b (mismo almacen)",
+              s == 201 and (j.get("balance") or {}).get("quantity") == "0", (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1b,
+             "movement_type": "in", "quantity": "5"})
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh2, "location_id": loc2,
+                    "movement_type": "out", "quantity": "5"})
+        check("reservas/salidas: reserva en otro almacen no bloquea salida en wh2/loc2",
+              s == 201 and (j.get("balance") or {}).get("quantity") == "0", (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh2, "location_id": loc2,
+             "movement_type": "in", "quantity": "5"})
+        # 2) salida 3 con reserva 7 -> permitir (deja disponible 0)
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "out", "quantity": "3"})
+        check("reservas/salidas 2: salida 3 con reserva 7 -> permitida (7/7/0)",
+              s == 201 and (j.get("balance") or {}).get("quantity") == "7"
+              and (j["balance"].get("reserved") == "7" and j["balance"].get("available") == "0"), (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+             "movement_type": "in", "quantity": "3"})
+        # 3) transferencia de salida 5 con reserva 7 -> rechazar (entre almacenes y entre ubicaciones)
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh1, "destination_warehouse_id": wh2,
+                    "origin_location_id": loc1, "destination_location_id": loc2, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "5"}]})
+        check("reservas/salidas 3: transferencia entre almacenes de salida 5 con reserva 7 -> 409 insufficient_available",
+              s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh1, "destination_warehouse_id": wh1,
+                    "origin_location_id": loc1, "destination_location_id": loc1b, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "5"}]})
+        check("reservas/salidas 3b: transferencia entre ubicaciones del mismo almacen 5 con reserva 7 -> 409",
+              s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "GET", "/api/inventory/balances?variant_id=%s&warehouse_id=%s&location_id=%s" % (var_ri, wh1, loc1))
+        check("reservas/salidas 3: transferencias rechazadas no alteran saldos ni crean borradores",
+              s == 200 and (j.get("balances") or [{}])[0].get("quantity") == "10"
+              and (j["balances"][0].get("reserved") == "7"), (s, j))
+        s, j = req(admin, "GET", "/api/inventory/transfers?status=draft")
+        check("reservas/salidas 3: transferencia fallida con confirm=true no deja borrador",
+              s == 200 and j.get("transfers") == [], (s, j))
+        # transferencia permitida de 3 (agota disponible) entre ubicaciones y regreso
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh1, "destination_warehouse_id": wh1,
+                    "origin_location_id": loc1, "destination_location_id": loc1b, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "3"}]})
+        check("reservas/salidas 3c: transferencia interna de 3 permitida con reserva 7",
+              s == 201 and (j.get("transfer") or {}).get("status") == "confirmed", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh1, "destination_warehouse_id": wh1,
+                    "origin_location_id": loc1b, "destination_location_id": loc1, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "3"}]})
+        check("reservas/salidas 3c: regreso de transferencia a loc1 permitido",
+              s == 201 and (j.get("transfer") or {}).get("status") == "confirmed", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh1, "destination_warehouse_id": wh2,
+                    "origin_location_id": loc1, "destination_location_id": loc2, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "3"}]})
+        check("reservas/salidas 3d: transferencia permitida de 3 entre almacenes",
+              s == 201 and (j.get("transfer") or {}).get("status") == "confirmed", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh2, "destination_warehouse_id": wh1,
+                    "origin_location_id": loc2, "destination_location_id": loc1, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "3"}]})
+        check("reservas/salidas 3d: regreso entre almacenes permitido",
+              s == 201 and (j.get("transfer") or {}).get("status") == "confirmed", (s, j))
+        s, j = req(admin, "GET", "/api/inventory/balances?variant_id=%s&warehouse_id=%s&location_id=%s" % (var_ri, wh1, loc1))
+        check("reservas/salidas 3: saldo restaurado 10/7/3 tras transferencias permitidas",
+              s == 200 and (j.get("balances") or [{}])[0].get("quantity") == "10"
+              and (j["balances"][0].get("reserved") == "7" and j["balances"][0].get("available") == "3"), (s, j))
+        # 4) ajuste negativo 5 con reserva 7 -> rechazar; ajuste negativo 3 -> permitir
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "adjustment", "quantity": "-5", "reason": "merma"})
+        check("reservas/salidas 4: ajuste negativo 5 con reserva 7 -> 409 insufficient_available",
+              s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "adjustment", "quantity": "-3", "reason": "merma permitida"})
+        check("reservas/salidas 4: ajuste negativo 3 con reserva 7 -> permitido (7/7/0)",
+              s == 201 and (j.get("balance") or {}).get("quantity") == "7"
+              and (j["balance"].get("reserved") == "7" and j["balance"].get("available") == "0"), (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+             "movement_type": "in", "quantity": "3"})
+        # 5) consumir reserva 7 -> permitido y deja existencia 3, reserva 0; doble consumo bloqueado
+        s, j = req(admin, "POST", "/api/inventory/reservations/%s/consume" % res_ri, {})
+        _mv = j.get("movement") or {}; _rs = j.get("reservation") or {}; _bd = j.get("balance") or {}
+        check("reservas/salidas 5: consumir reserva 7 deja existencia 3 y reserva 0",
+              s == 200 and _rs.get("status") == "consumed" and _mv.get("quantity") == "-7"
+              and _bd.get("quantity") == "3" and _bd.get("reserved") == "0"
+              and _bd.get("available") == "3", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/reservations/%s/consume" % res_ri, {})
+        check("reservas/salidas 5: consumir dos veces la misma reserva -> 409",
+              s == 409, (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+             "movement_type": "in", "quantity": "7"})
+        # 6) liberar reserva recupera disponibilidad
+        s, j = req(admin, "POST", "/api/inventory/reservations",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1, "quantity": "8"})
+        res_rel = _id(j, "reservation")
+        check("reservas/salidas 6: reserva de 8 deja disponible 2",
+              s == 201 and (j.get("balance") or {}).get("available") == "2", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "out", "quantity": "3"})
+        check("reservas/salidas 6: salida 3 con disponible 2 -> 409", s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/reservations/%s/release" % res_rel, {})
+        _bd = j.get("balance") or {}
+        check("reservas/salidas 6: liberar reserva devuelve disponible 10",
+              s == 200 and _bd.get("quantity") == "10" and _bd.get("reserved") == "0"
+              and _bd.get("available") == "10", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "out", "quantity": "3"})
+        check("reservas/salidas 6: tras liberar, salida 3 se permite",
+              s == 201 and (j.get("balance") or {}).get("quantity") == "7", (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+             "movement_type": "in", "quantity": "3"})
+        # 7) allow_negative_inventory activo NO permite consumir reservas ajenas
+        s, j = req(admin, "PATCH", "/api/inventory/settings", {"allow_negative_inventory": True})
+        check("reservas/salidas 7: activar politica negativa", s == 200 and j.get("allow_negative_inventory") is True, (s, j))
+        s, j = req(admin, "POST", "/api/inventory/reservations",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1, "quantity": "7"})
+        res_neg = _id(j, "reservation")
+        check("reservas/salidas 7: reserva 7 activa con politica negativa", s == 201 and res_neg, (s, j))
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "out", "quantity": "5"})
+        check("reservas/salidas 7: politica negativa no permite salida 5 que consume reserva 7 -> 409",
+              s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/transfers",
+                   {"origin_warehouse_id": wh1, "destination_warehouse_id": wh2,
+                    "origin_location_id": loc1, "destination_location_id": loc2, "confirm": True,
+                    "lines": [{"variant_id": var_ri, "quantity": "5"}]})
+        check("reservas/salidas 7: politica negativa no permite transferencia de 5 con reserva 7",
+              s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "POST", "/api/inventory/movements",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                    "movement_type": "adjustment", "quantity": "-5", "reason": "ajuste con reserva"})
+        check("reservas/salidas 7: politica negativa no permite ajuste -5 con reserva 7",
+              s == 409 and j.get("code") == "insufficient_available", (s, j))
+        s, j = req(admin, "GET", "/api/inventory/balances?variant_id=%s&warehouse_id=%s&location_id=%s" % (var_ri, wh1, loc1))
+        check("reservas/salidas 7: saldo intacto 10/7/3 con politica negativa",
+              s == 200 and (j.get("balances") or [{}])[0].get("quantity") == "10"
+              and j["balances"][0].get("reserved") == "7", (s, j))
+        # consumir su propia reserva si es la excepcion controlada
+        s, j = req(admin, "POST", "/api/inventory/reservations/%s/consume" % res_neg, {})
+        check("reservas/salidas 7: consumo de la propia reserva sigue permitido (3/0)",
+              s == 200 and (j.get("balance") or {}).get("quantity") == "3"
+              and (j.get("balance") or {}).get("reserved") == "0", (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+             "movement_type": "in", "quantity": "7"})
+        s, j = req(admin, "PATCH", "/api/inventory/settings", {"allow_negative_inventory": False})
+        check("reservas/salidas 7: desactivar politica negativa al finalizar", s == 200, (s, j))
+        # 9) conteo con diferencia negativa que dejaria reservas sin respaldo
+        s, j = req(admin, "POST", "/api/inventory/reservations",
+                   {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1, "quantity": "7"})
+        res_cnt = _id(j, "reservation")
+        s, j = req(admin, "POST", "/api/inventory/counts",
+                   {"warehouse_id": wh1, "note": "conteo con reservas",
+                    "lines": [{"variant_id": var_ri, "location_id": loc1, "counted_quantity": "2"}]})
+        cnt_ri = _id(j, "count")
+        _n_mov = sqlite3.connect(os.path.join(work, "tenants", co1 + ".db")).execute(
+            "SELECT COUNT(*) FROM stock_movements").fetchone()[0]
+        s, j = req(admin, "POST", "/api/inventory/counts/%s/close" % cnt_ri, {"reason": "conteo con reservas"})
+        _n_mov2 = sqlite3.connect(os.path.join(work, "tenants", co1 + ".db")).execute(
+            "SELECT COUNT(*) FROM stock_movements").fetchone()[0]
+        check("reservas/salidas 9: conteo que reduce existencia bajo reserva activa -> 409 insufficient_available",
+              s == 409 and j.get("code") == "insufficient_available"
+              and "reserva" in str(j.get("error", "")).lower()
+              and _n_mov2 == _n_mov, (s, j))
+        s, j = req(admin, "GET", "/api/inventory/counts/" + cnt_ri)
+        check("reservas/salidas 9: conteo sigue en borrador y saldo intacto (10/7/3)",
+              s == 200 and (j.get("count") or {}).get("status") == "draft"
+              and (((j.get("count") or {}).get("lines") or [{}])[0].get("reference_balance") == "10"), (s, j))
+        # resolver: liberar la reserva (o consumirla) y volver a cerrar el conteo
+        s, j = req(admin, "POST", "/api/inventory/reservations/%s/release" % res_cnt, {})
+        check("reservas/salidas 9: liberar reserva permite conciliar el conteo", s == 200, (s, j))
+        s, j = req(admin, "POST", "/api/inventory/counts/%s/close" % cnt_ri, {"reason": "conteo conciliado sin reservas"})
+        check("reservas/salidas 9: tras liberar reserva el conteo cierra y ajusta a 2",
+              s == 200 and (j.get("count") or {}).get("status") == "closed"
+              and j.get("adjustments") == 1
+              and (j.get("movements") or [{}])[0].get("quantity") == "-8", (s, j))
+        s, j = req(admin, "GET", "/api/inventory/balances?variant_id=%s&warehouse_id=%s&location_id=%s" % (var_ri, wh1, loc1))
+        check("reservas/salidas 9: saldo final 2 tras conciliacion",
+              s == 200 and (j.get("balances") or [{}])[0].get("quantity") == "2", (s, j))
+        req(admin, "POST", "/api/inventory/movements",
+            {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+             "movement_type": "in", "quantity": "8"})
+        # 8) concurrencia: salida 6 vs reserva 6 sobre existencia 10 sin reservas
+        barrier_rs = threading.Barrier(2); res_rs = []
+        def _out_race():
+            jar = dict(admin); barrier_rs.wait()
+            st, jj = req(jar, "POST", "/api/inventory/movements",
+                         {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                          "movement_type": "out", "quantity": "6"})
+            res_rs.append(("out", st, jj))
+        def _res_race():
+            jar = dict(admin); barrier_rs.wait()
+            st, jj = req(jar, "POST", "/api/inventory/reservations",
+                         {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                          "quantity": "6"})
+            res_rs.append(("res", st, jj))
+        t1 = threading.Thread(target=_out_race); t2 = threading.Thread(target=_res_race)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        s, j = req(admin, "GET", "/api/inventory/balances?variant_id=%s&warehouse_id=%s&location_id=%s" % (var_ri, wh1, loc1))
+        _bd = (j.get("balances") or [{}])[0]
+        _ok_rs = sorted(x[1] for x in res_rs)
+        check("reservas/salidas 8: salida y reserva concurrentes -> solo una gana y saldo>=reservado",
+              _ok_rs == [201, 409] and Decimal(_bd.get("quantity", "0")) >= Decimal(_bd.get("reserved", "0"))
+              and Decimal(_bd.get("available", "0")) >= 0
+              and ((_bd.get("quantity") == "4" and _bd.get("reserved") == "0")
+                   or (_bd.get("quantity") == "10" and _bd.get("reserved") == "6")),
+              (res_rs, _bd))
+        # limpiar la reserva si gano y restaurar el bucket a 10
+        if _bd.get("reserved") != "0":
+            s, j = req(admin, "GET", "/api/inventory/reservations?status=active&variant_id=%s" % var_ri)
+            for rr in j.get("reservations") or []:
+                req(admin, "POST", "/api/inventory/reservations/%s/release" % rr["id"], {})
+        else:
+            req(admin, "POST", "/api/inventory/movements",
+                {"variant_id": var_ri, "warehouse_id": wh1, "location_id": loc1,
+                 "movement_type": "in", "quantity": "6"})
+
         # ---------- auditoria ----------
         _cent = sqlite3.connect(os.path.join(work, "erp.db"))
         acts = {r[0] for r in _cent.execute(

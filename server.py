@@ -2128,14 +2128,21 @@ def _inv_subsequent_movements(conn, variant_id, warehouse_id, location_id, refer
 
 def _inv_apply_movement(conn, *, variant_id, product_id, warehouse_id, movement_type,
                         quantity, reason="", source_type="", source_id="", location_id=None,
-                        lot_code="", serial_code="", created_by="", created_at=None):
+                        lot_code="", serial_code="", created_by="", created_at=None,
+                        consume_reservation_id=None):
     """UNICA funcion que aplica un movimiento fisico y proyecta el saldo del bucket.
 
     Bucket = variante x almacen x ubicacion (sin ubicacion = bucket ''). No hace
     commit: el llamador controla la transaccion (BEGIN IMMEDIATE). Valida signo,
-    respeta la politica allow_negative_inventory del tenant, rechaza saldo
-    negativo con 409 insufficient_stock si no esta permitido, e inserta la fila
-    inmutable. Devuelve (movement_id, balance_qty)."""
+    protege las reservas activas del bucket: ninguna salida/ajuste/transferencia
+    puede reducir la existencia fisica por debajo de las reservas activas
+    (physical_after - active_reserved_after >= 0). La UNICA excepcion es el
+    consumo de una reserva (consume_reservation_id), que reduce en la misma
+    transaccion la existencia y esa reserva activa; las demas reservas siguen
+    protegidas. Respeta allow_negative_inventory solo cuando no hay reservas
+    activas comprometidas; rechaza con 409 insufficient_available si afecta
+    reservas y con 409 insufficient_stock si la politica prohibe negativos.
+    Inserta la fila inmutable y devuelve (movement_id, balance_qty)."""
     if movement_type not in INV_MOVEMENT_TYPES:
         raise _InvError(400, "tipo de movimiento invalido")
     q = quantity if isinstance(quantity, Decimal) else _inv_decimal(quantity, allow_negative=True)
@@ -2145,11 +2152,34 @@ def _inv_apply_movement(conn, *, variant_id, product_id, warehouse_id, movement_
         raise _InvError(400, "este movimiento requiere cantidad positiva")
     if movement_type in INV_NEGATIVE_TYPES and q >= 0:
         raise _InvError(400, "este movimiento requiere cantidad negativa")
+    if consume_reservation_id and movement_type != "reservation_out":
+        raise _InvError(400, "solo el consumo de reserva puede ignorar su propia reserva activa")
     loc_ref = location_id or None
     current = _inv_balance_qty(conn, variant_id, warehouse_id, loc_ref)
     with localcontext() as ctx:
         ctx.prec = 60
         new_qty = current + q
+    reserved_after = _inv_reserved_qty(conn, variant_id, warehouse_id, loc_ref)
+    if consume_reservation_id:
+        rr = conn.execute("SELECT * FROM stock_reservations WHERE id=?",
+                          (consume_reservation_id,)).fetchone()
+        if not rr or rr["status"] != "active":
+            raise _InvError(409, "la reserva a consumir ya no esta activa", "reservation_not_active")
+        if (rr["variant_id"] != variant_id or rr["warehouse_id"] != warehouse_id
+                or (rr["location_id"] or "") != (loc_ref or "")):
+            raise _InvError(400, "la reserva no corresponde al bucket del movimiento")
+        reserved_after = _inv_sub(reserved_after, _inv_dec(rr["quantity"]))
+    if q < 0 and reserved_after > 0 and new_qty < reserved_after:
+        available_after = _inv_sub(new_qty, reserved_after)
+        raise _InvError(
+            409,
+            "stock disponible insuficiente: la operacion consumiria reservas activas "
+            "(existencia resultante %s, reservado %s, disponible %s); libera o consume "
+            "las reservas o corrige la cantidad" % (_inv_str(new_qty), _inv_str(reserved_after),
+                                                    _inv_str(available_after)),
+            "insufficient_available",
+            {"physical_after": _inv_str(new_qty), "reserved_after": _inv_str(reserved_after),
+             "available_after": _inv_str(available_after)})
     if new_qty < 0 and not _inv_allow_negative(conn):
         raise _InvError(409, "stock insuficiente en el almacen/ubicacion", "insufficient_stock")
     ts = created_at or _cat_now()
@@ -7075,7 +7105,8 @@ class Handler(BaseHTTPRequestHandler):
                         warehouse_id=row["warehouse_id"], location_id=row["location_id"],
                         movement_type="reservation_out",
                         quantity=-qty, reason=reason, source_type="reservation", source_id=rid,
-                        created_by=user["id"], created_at=ts)
+                        created_by=user["id"], created_at=ts,
+                        consume_reservation_id=rid)
                     conn.execute("UPDATE stock_reservations SET status='consumed', consumed_at=?, "
                                  "consumed_movement_id=?, updated_at=? WHERE id=?", (ts, mid, ts, rid))
                     return {"rid": rid, "mid": mid,

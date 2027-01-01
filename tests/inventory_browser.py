@@ -458,6 +458,23 @@ def main():
             check("reserva activa reduce disponible sin alterar existencia fisica",
                   "6" in _harina_card.locator(".iv-qty").inner_text()
                   and "Reservado 1.5" in _harina_card.inner_text(), _harina_card.inner_text())
+            # una salida que consumiria la reserva activa se rechaza desde la UI
+            page.click("#btnBalNewMovement")
+            page.wait_for_timeout(250)
+            page.select_option('#ivMovementForm [name="movement_type"]', "out")
+            page.select_option('#ivMovementForm [name="variant_id"]', var_h)
+            page.select_option('#ivMovementForm [name="warehouse_id"]', wh1)
+            page.select_option('#ivMovementForm [name="location_id"]', locs["a"])
+            page.fill('#ivMovementForm [name="quantity"]', "5")
+            page.click('[data-form-save]:visible')
+            page.wait_for_timeout(500)
+            _rerr = page.locator('#ivMovementForm [data-form-err]')
+            check("salida que consumiria reserva activa muestra error inline (insufficient_available)",
+                  page.locator("#ivMovementForm").is_visible() and _rerr.is_visible()
+                  and ("reserva" in _rerr.inner_text().lower() or "disponible" in _rerr.inner_text().lower()),
+                  _rerr.inner_text() if _rerr.count() else "sin error")
+            page.click('#ivMovementForm [data-form-cancel]')
+            page.wait_for_timeout(200)
             page.click('.seg [data-tab-seg="reservas"]')
             page.wait_for_timeout(450)
             _active = page.locator("#resList .item.compact.iv-res-item", has_text="apartado 2").first

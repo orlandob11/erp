@@ -1,17 +1,18 @@
-"""Modulo Inventario (Etapa 5): existencias por almacen como proyeccion de
-movimientos inmutables.
+"""Modulo Inventario (Etapa 5): existencias por almacen y ubicacion como
+proyeccion de movimientos inmutables.
 
-Las tablas (stock_movements, stock_balances, stock_reservations,
-stock_transfers, stock_counts, stock_count_lines) y la API /api/inventory/*
-viven en el NUCLEO (migracion core v8 y rutas en server.py): este modulo no
-duplica logica ni crea tablas. Aqui solo se declara el manifiesto/pagina del
-modulo, su aporte al Home y al buscador global. El acceso operativo se
-controla por almacen con la fundacion organizacional (Etapa 2)."""
+Las tablas (stock_movements, stock_balances por variante x almacen x ubicacion,
+stock_reservations, stock_transfers + stock_transfer_lines y stock_counts +
+stock_count_lines con evidencia temporal) y la API /api/inventory/* viven en
+el NUCLEO (migracion core v9 y rutas en server.py): este modulo no duplica
+logica ni crea tablas. Aqui solo se declara el manifiesto/pagina del modulo,
+su aporte al Home y al buscador global. El acceso operativo se controla por
+almacen con la fundacion organizacional (Etapa 2)."""
 _CTX = [None]
 
 
 def init_db(conn):
-    # Sin tablas propias: el esquema de inventario es del nucleo (core v8).
+    # Sin tablas propias: el esquema de inventario es del nucleo (core v9).
     pass
 
 
