@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Inventario — ERP</title>
+<link rel="icon" href="/erp/modules/inventario/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=2">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=14">
+<link rel="stylesheet" href="/erp/modules/inventario/style.css?v=1">
+</head>
+<body>
+<div id="mainView">
+  <header class="topbar" data-erp-topbar data-title="Inventario"></header>
+  <main class="wrap">
+    <section id="view-inventario" aria-label="Inventario">
+      <div class="seg" role="tablist" aria-label="Secciones de Inventario">
+        <button type="button" role="tab" data-tab-seg="existencias" class="active" aria-selected="true">Existencias</button>
+        <button type="button" role="tab" data-tab-seg="movimientos" aria-selected="false">Movimientos</button>
+        <button type="button" role="tab" data-tab-seg="transferencias" aria-selected="false">Transferencias</button>
+        <button type="button" role="tab" data-tab-seg="reservas" aria-selected="false">Reservas</button>
+        <button type="button" role="tab" data-tab-seg="conteos" aria-selected="false">Conteos</button>
+      </div>
+
+      <!-- Existencias -->
+      <div data-tab-panel="existencias" id="ivPanelExistencias" role="tabpanel">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="balSearch" type="search" placeholder="Buscar producto, código, SKU o almacén…" autocomplete="off" aria-label="Buscar existencias">
+          </div>
+          <button type="button" id="btnBalNewMovement" class="btn-primary btn-sm iv-op hidden">＋ Movimiento</button>
+        </div>
+        <div class="iv-filters">
+          <select id="balWarehouseFilter" aria-label="Filtrar existencias por almacén"><option value="">Todos los almacenes</option></select>
+          <button type="button" id="btnVerifyBalances" class="btn-mini iv-admin hidden" title="Reconstruir saldos desde movimientos y comparar">Verificar saldos</button>
+        </div>
+        <div id="balBanner" class="banner error hidden" role="alert"></div>
+        <div id="balList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="balPager"></div>
+      </div>
+
+      <!-- Movimientos -->
+      <div data-tab-panel="movimientos" class="hidden" id="ivPanelMovimientos" role="tabpanel">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="movSearch" type="search" placeholder="Buscar producto, variante o motivo…" autocomplete="off" aria-label="Buscar movimientos">
+          </div>
+          <button type="button" id="btnNewMovement" class="btn-primary btn-sm iv-op hidden">＋ Movimiento</button>
+        </div>
+        <div class="iv-filters">
+          <select id="movWarehouseFilter" aria-label="Filtrar movimientos por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="movTypeFilter" aria-label="Filtrar movimientos por tipo">
+            <option value="">Todos los tipos</option>
+            <option value="in">Entrada</option>
+            <option value="out">Salida</option>
+            <option value="adjustment">Ajuste</option>
+            <option value="return">Devolución</option>
+            <option value="transfer_out">Transferencia (salida)</option>
+            <option value="transfer_in">Transferencia (entrada)</option>
+            <option value="count_adjustment">Ajuste por conteo</option>
+            <option value="reservation_out">Consumo de reserva</option>
+          </select>
+        </div>
+        <div id="movBanner" class="banner error hidden" role="alert"></div>
+        <div id="movList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="movPager"></div>
+      </div>
+
+      <!-- Transferencias -->
+      <div data-tab-panel="transferencias" class="hidden" id="ivPanelTransferencias" role="tabpanel">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="trfSearch" type="search" placeholder="Buscar producto, variante o motivo…" autocomplete="off" aria-label="Buscar transferencias">
+          </div>
+          <button type="button" id="btnNewTransfer" class="btn-primary btn-sm iv-op hidden">＋ Transferencia</button>
+        </div>
+        <div class="iv-filters">
+          <select id="trfWarehouseFilter" aria-label="Filtrar transferencias por almacén"><option value="">Todos los almacenes</option></select>
+        </div>
+        <div id="trfBanner" class="banner error hidden" role="alert"></div>
+        <div id="trfList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="trfPager"></div>
+      </div>
+
+      <!-- Reservas -->
+      <div data-tab-panel="reservas" class="hidden" id="ivPanelReservas" role="tabpanel">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="resSearch" type="search" placeholder="Buscar producto, variante o motivo…" autocomplete="off" aria-label="Buscar reservas">
+          </div>
+          <button type="button" id="btnNewReservation" class="btn-primary btn-sm iv-op hidden">＋ Reserva</button>
+        </div>
+        <div class="iv-filters">
+          <select id="resWarehouseFilter" aria-label="Filtrar reservas por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="resStatusFilter" aria-label="Filtrar reservas por estado">
+            <option value="">Todos los estados</option>
+            <option value="active">Activas</option>
+            <option value="released">Liberadas</option>
+            <option value="consumed">Consumidas</option>
+          </select>
+        </div>
+        <div id="resBanner" class="banner error hidden" role="alert"></div>
+        <div id="resList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="resPager"></div>
+      </div>
+
+      <!-- Conteos -->
+      <div data-tab-panel="conteos" class="hidden" id="ivPanelConteos" role="tabpanel">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="cntSearch" type="search" placeholder="Buscar por almacén o nota…" autocomplete="off" aria-label="Buscar conteos">
+          </div>
+          <button type="button" id="btnNewCount" class="btn-primary btn-sm iv-op hidden">＋ Conteo</button>
+        </div>
+        <div class="iv-filters">
+          <select id="cntWarehouseFilter" aria-label="Filtrar conteos por almacén"><option value="">Todos los almacenes</option></select>
+          <select id="cntStatusFilter" aria-label="Filtrar conteos por estado">
+            <option value="">Todos los estados</option>
+            <option value="draft">Borradores</option>
+            <option value="closed">Cerrados</option>
+            <option value="cancelled">Cancelados</option>
+          </select>
+        </div>
+        <div id="cntBanner" class="banner error hidden" role="alert"></div>
+        <div id="cntList" class="iv-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="cntPager"></div>
+      </div>
+
+      <p class="form-err hidden" id="ivErr" role="alert"></p>
+    </section>
+  </main>
+  <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Inventario"></nav>
+</div>
+
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=7"></script>
+<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit-ds.js?v=2"></script>
+<script src="/erp/app/spa.js?v=16"></script>
+<script src="/erp/modules/inventario/script.js?v=1"></script>
+</body>
+</html>

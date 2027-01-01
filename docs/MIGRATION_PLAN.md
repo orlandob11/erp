@@ -1,6 +1,6 @@
 # Plan de migración y evolución
 
-- **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución desde el estado real sobre `development` @ `a2e79cb` (Etapas 1 y 2 completadas; `main` @ `8934084` es la versión entregable vigente hasta la primera promoción etiquetada).
+- **Estado:** vigente. Reemplaza al plan anterior (que proponía PostgreSQL/FastAPI por fases): la arquitectura vigente es **SQLite central + SQLite por tenant en monolito modular** (`ARCHITECTURE.md` §2). Este plan ordena la evolución: sobre `development` están fusionadas las Etapas 1–4 y la Etapa 5 está implementada en `foundation/inventory-domain` (pendiente de auditoría y fusión); `main` @ `8934084` sigue siendo la versión entregable vigente hasta la primera promoción etiquetada.
 - **Documentación del modelo:** fusionada a `main` (`505f887`, rama `docs/core-domain-model`). El trabajo futuro va en ramas por etapa desde `development` (modelo de ramas en `AGENT_DEVELOPMENT_RULES.md` §1: `main` es la versión entregable, `development` la construcción).
 - **Puerta de aprobación (superada):** el modelo de dominio ya fue revisado y aprobado; por eso Productos/Inventario pueden planificarse — pero solo en su orden de etapas (§7 Etapa 4, §8 Etapa 5), sin saltarse la fundación organizacional (Etapa 2) ni Contactos (Etapa 3).
 
@@ -88,11 +88,13 @@ Objetivo: cerrar las brechas A1/A2/M2/M5/M6/M7 antes de crecer el modelo. **Fluj
 
 ## 8. Etapa 5 — Inventario centralizado por almacén
 
-**Alcance:** `stock_movements`, `stock_balances`, `stock_reservations`, `stock_counts`, `stock_transfers`.
+**Alcance:** `stock_movements`, `stock_balances`, `stock_reservations`, `stock_counts` (+ `stock_count_lines`), `stock_transfers`.
 
 - Entradas/salidas/ajustes solo vía movimientos; saldos como proyección transaccional; transferencias atómicas entre almacenes (con control de acceso por almacén de la Etapa 2).
 - Lotes/series: columnas preparadas, exigencia solo cuando el producto/almacén los activa.
 - Pruebas específicas: reconstrucción de saldos desde movimientos = saldos guardados; concurrencia de transferencias opuestas sin negativos inconsistentes; reservas no alteran existencia física.
+
+**Avance:** implementada en `foundation/inventory-domain` — migración core v7→v8 (transacción del núcleo, idempotente, reanudable, rollback probado) con `stock_movements` (fuente de verdad inmutable con triggers SQLite contra UPDATE/DELETE y columnas `lot_code`/`serial_code` preparadas), `stock_balances` (proyección transaccional por variante × almacén), `stock_reservations`, `stock_transfers` y `stock_counts` + `stock_count_lines`; cantidades decimales exactas en texto con signo (sin float), función única `_inv_apply_movement` que rechaza saldos negativos, ajustes manuales con motivo obligatorio, servicios/inactivos rechazados, transferencias atómicas enlazadas, reservas que no alteran existencia física (liberación y consumo con salida enlazada), conteos con cierre que genera ajustes solo por diferencias y motivo obligatorio, verificación/reconstrucción administrativa de saldos desde movimientos, concurrencia serializada con `BEGIN IMMEDIATE` (transferencias opuestas/sobregiros y reservas sin negativos) y control operativo por almacén de la Etapa 2 (admin todo; miembros solo almacenes asignados, filtrado en listados y 403/404 en backend); API `/api/inventory/*` con paginación, búsqueda/filtros, aislamiento tenant y auditoría durable `inventory.*`; módulo principal `modules/inventario/` con icono propio y Design System (pestañas Existencias/Movimientos/Transferencias/Reservas/Conteos, cards compactas del UIKit con avatar/estado/menú vertical, modales de operación con errores inline, verificación de saldos admin, estados carga/vacío/error y responsive); pruebas de dominio `tests/inventory.py` y navegador `tests/inventory_browser.py` en CI; contrato en `docs/INVENTORY.md`. **Pendiente de auditoría independiente y fusión a `development`.**
 
 **Riesgos:** el mayor del plan (es el corazón transaccional nuevo). Mitigación: función única de aplicación de movimientos, tests de propiedad (property-based sobre secuencias aleatorias de movimientos) y despliegue por tenant piloto antes que general.
 **Criterio de salida:** el piloto opera entradas/salidas/transferencias reales con cuadre de saldos verificado en dos cortes.
@@ -155,6 +157,6 @@ Las migraciones destructivas se posponen hasta confirmar que ninguna versión ac
 | P2 | Fundación organizacional (sucursales/almacenes/accesos) | Prerrequisito de inventario por sede | **Completada** (Etapa 2, core v3 en `development`); falta integrar cada módulo |
 | P2 | Contactos y perfil fiscal | Eliminar duplicación cliente/proveedor | **Completada** (Etapa 3, fusionada en `development`) |
 | P3 | Catálogo de productos | Prerrequisito de compras/ventas | **Completada** (Etapa 4, core v7, incl. imagen principal/galería y listado compacto; fusionada en `development`, merge `711a33f`) |
-| P3 | Inventario por almacén | Corazón transaccional nuevo | Pendiente (Etapa 5) |
+| P3 | Inventario por almacén | Corazón transaccional nuevo | **Implementada** (Etapa 5, core v8, `foundation/inventory-domain`); pendiente auditoría y fusión |
 | P4 | Compras → Ventas/Facturación → Finanzas | Flujos completos sobre lo anterior | Pendiente (Etapas 6+) |
 | Futuro condicionado | PostgreSQL / Redis / multi-proceso | Solo con evidencia medida (§10) | Condicionado |

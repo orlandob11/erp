@@ -33,7 +33,7 @@ import time
 import traceback
 import warnings
 from datetime import date as _date, datetime as _datetime, timezone as _timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -312,6 +312,19 @@ def _init_tenant(conn, cid):
             print("ERP: migracion core v7 fallo en tenant %s: %s" % (cid, e), flush=True)
             raise RuntimeError("tenant %s no listo: migracion core v7 fallo: %s" % (cid, e)) from e
         _record_schema_version(conn, "core", 7)
+        conn.commit()
+    if _schema_version(conn, "core") < 8:
+        # v8: inventario centralizado por almacen (Etapa 5): movimientos
+        # inmutables (fuente de verdad), saldos como proyeccion transaccional,
+        # reservas, transferencias atomicas y conteos con lineas.
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v8(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v8 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v8 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 8)
         conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
@@ -1038,6 +1051,121 @@ def _migrate_core_v7(conn):
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pimg_one_primary ON product_images(product_id) WHERE is_primary=1")
 
 
+def _migrate_core_v8(conn):
+    """Core v7 -> v8 (Etapa 5): inventario centralizado por almacen.
+
+    Crea stock_movements (fuente de verdad inmutable), stock_balances
+    (proyeccion por variante x almacen), stock_reservations, stock_transfers,
+    stock_counts y stock_count_lines. Columnas lot_code/serial_code quedan
+    preparadas para lotes/series. Sin tablas de documentos comerciales.
+    Aditiva, idempotente y reintentable: CREATE/INDEX/TRIGGER IF NOT EXISTS,
+    sin tocar datos existentes ni hacer commit() internos (la transaccion la
+    controla _init_tenant). Triggers impiden UPDATE/DELETE de movimientos y
+    transferencias: las correcciones son contramovimientos/transferencias
+    inversas, nunca edicion de historial."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_movements (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES product_variants(id) ON DELETE RESTRICT,
+        product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+        warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        location_id TEXT REFERENCES warehouse_locations(id) ON DELETE RESTRICT,
+        movement_type TEXT NOT NULL CHECK(movement_type IN
+            ('in','out','adjustment','return','transfer_out','transfer_in','count_adjustment','reservation_out')),
+        quantity TEXT NOT NULL CHECK(quantity<>'' AND quantity<>'0'),
+        reason TEXT NOT NULL DEFAULT '',
+        source_type TEXT NOT NULL DEFAULT '',
+        source_id TEXT NOT NULL DEFAULT '',
+        lot_code TEXT NOT NULL DEFAULT '',
+        serial_code TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stmov_variant_wh ON stock_movements(variant_id, warehouse_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stmov_wh_created ON stock_movements(warehouse_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stmov_product ON stock_movements(product_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stmov_source ON stock_movements(source_type, source_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_balances (
+        variant_id TEXT NOT NULL REFERENCES product_variants(id) ON DELETE RESTRICT,
+        warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        quantity TEXT NOT NULL DEFAULT '0',
+        lot_code TEXT NOT NULL DEFAULT '',
+        serial_code TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(variant_id, warehouse_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stbal_wh ON stock_balances(warehouse_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_reservations (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES product_variants(id) ON DELETE RESTRICT,
+        warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        quantity TEXT NOT NULL CHECK(quantity<>'' AND quantity<>'0'),
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','released','consumed')),
+        source_type TEXT NOT NULL DEFAULT 'manual',
+        source_id TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        released_at TEXT NOT NULL DEFAULT '',
+        consumed_at TEXT NOT NULL DEFAULT '',
+        consumed_movement_id TEXT REFERENCES stock_movements(id) ON DELETE RESTRICT)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stres_variant_wh ON stock_reservations(variant_id, warehouse_id, status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stres_wh_status ON stock_reservations(warehouse_id, status)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_transfers (
+        id TEXT PRIMARY KEY,
+        variant_id TEXT NOT NULL REFERENCES product_variants(id) ON DELETE RESTRICT,
+        origin_warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        destination_warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        origin_location_id TEXT REFERENCES warehouse_locations(id) ON DELETE RESTRICT,
+        destination_location_id TEXT REFERENCES warehouse_locations(id) ON DELETE RESTRICT,
+        quantity TEXT NOT NULL CHECK(quantity<>'' AND quantity<>'0'),
+        reason TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'completed' CHECK(status IN ('completed')),
+        out_movement_id TEXT NOT NULL REFERENCES stock_movements(id) ON DELETE RESTRICT,
+        in_movement_id TEXT NOT NULL REFERENCES stock_movements(id) ON DELETE RESTRICT,
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        CHECK(origin_warehouse_id <> destination_warehouse_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sttrf_origin ON stock_transfers(origin_warehouse_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sttrf_dest ON stock_transfers(destination_warehouse_id, created_at)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_counts (
+        id TEXT PRIMARY KEY,
+        warehouse_id TEXT NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
+        status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','closed','cancelled')),
+        note TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        closed_by TEXT NOT NULL DEFAULT '',
+        closed_at TEXT NOT NULL DEFAULT '',
+        cancelled_by TEXT NOT NULL DEFAULT '',
+        cancelled_at TEXT NOT NULL DEFAULT '')""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stcnt_wh_status ON stock_counts(warehouse_id, status, created_at)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS stock_count_lines (
+        id TEXT PRIMARY KEY,
+        count_id TEXT NOT NULL REFERENCES stock_counts(id) ON DELETE CASCADE,
+        variant_id TEXT NOT NULL REFERENCES product_variants(id) ON DELETE RESTRICT,
+        counted_quantity TEXT NOT NULL,
+        expected_quantity TEXT NOT NULL DEFAULT '',
+        difference_quantity TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(count_id, variant_id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_stcntl_count ON stock_count_lines(count_id)")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_stock_movements_no_update
+        BEFORE UPDATE ON stock_movements
+        BEGIN SELECT RAISE(ABORT, 'stock_movements es historial inmutable'); END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_stock_movements_no_delete
+        BEFORE DELETE ON stock_movements
+        BEGIN SELECT RAISE(ABORT, 'stock_movements es historial inmutable'); END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_stock_transfers_no_update
+        BEFORE UPDATE ON stock_transfers
+        BEGIN SELECT RAISE(ABORT, 'stock_transfers es historial inmutable'); END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_stock_transfers_no_delete
+        BEFORE DELETE ON stock_transfers
+        BEGIN SELECT RAISE(ABORT, 'stock_transfers es historial inmutable'); END""")
+
+
 PRODUCT_IMAGE_MAX_BYTES = 4 * 1024 * 1024
 PRODUCT_IMAGE_MAX_COUNT = 10
 PRODUCT_IMAGE_BODY_MAX = 6 * 1024 * 1024
@@ -1520,6 +1648,462 @@ def _cat_variant_detail(conn, vid):
     d["prices"] = [_cat_price_public(p) for p in prices]
     return d
 
+
+
+class _InvError(Exception):
+    """Error de dominio de inventario con status HTTP y codigo estable."""
+
+    def __init__(self, status, message, code=""):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.code = code
+
+
+INV_MANUAL_TYPES = ("in", "out", "adjustment", "return")
+INV_MOVEMENT_TYPES = ("in", "out", "adjustment", "return", "transfer_out", "transfer_in",
+                      "count_adjustment", "reservation_out")
+INV_RESERVATION_STATUSES = ("active", "released", "consumed")
+INV_POSITIVE_TYPES = ("in", "return", "transfer_in")
+INV_NEGATIVE_TYPES = ("out", "transfer_out", "reservation_out")
+
+
+def _inv_decimal(value, allow_zero=False, allow_negative=False):
+    """Decimal exacto para cantidades de inventario (sin float de calculo).
+
+    Acepta numero JSON o texto decimal, rechaza bool/list/dict/NaN/Infinity,
+    precisión/scale absurdos y (salvo indicacion) cero y negativos."""
+    if value is None or isinstance(value, bool) or isinstance(value, (list, dict)):
+        return None
+    s = str(value).strip()
+    if not s or len(s) > 40:
+        return None
+    try:
+        d = Decimal(s)
+    except (InvalidOperation, ValueError, ArithmeticError):
+        return None
+    if not d.is_finite():
+        return None
+    if d < 0 and not allow_negative:
+        return None
+    if d == 0 and not allow_zero:
+        return None
+    _sign, digits, exp = d.as_tuple()
+    if abs(exp) > 10 or len(digits) > 20:
+        return None
+    return d
+
+
+def _inv_str(d):
+    if d == 0:
+        return "0"
+    s = format(d.normalize(), "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def _inv_dec(value):
+    if value is None or value == "":
+        return Decimal("0")
+    return Decimal(str(value))
+
+
+def _inv_add(a, b):
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return a + b
+
+
+def _inv_sub(a, b):
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return a - b
+
+
+def _inv_begin(conn):
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise _InvError(409, "no se pudo iniciar la transaccion de inventario; intenta de nuevo", "busy")
+
+
+def _inv_warehouse_or_error(conn, user, wid, require_active=True):
+    row = _org_warehouse_row(conn, wid)
+    if row is None:
+        raise _InvError(404, "almacen no encontrado")
+    if require_active:
+        brow = _org_branch_row(conn, row["branch_id"])
+        if not row["active"] or brow is None or not brow["active"]:
+            raise _InvError(400, "el almacen o su sucursal esta inactivo")
+        if not _org_can_warehouse(conn, user, wid):
+            raise _InvError(403, "sin acceso a este almacen", "warehouse_denied")
+    else:
+        if not _org_can_warehouse(conn, user, wid):
+            raise _InvError(403, "sin acceso a este almacen", "warehouse_denied")
+    return row
+
+
+def _inv_warehouses_for(conn, user):
+    """Almacenes operativos visibles para el usuario (admin ve todos los activos;
+    member solo los asignados con sucursal activa)."""
+    rows = conn.execute(
+        "SELECT w.*, b.name AS branch_name, b.code AS branch_code FROM warehouses w "
+        "JOIN branches b ON b.id=w.branch_id ORDER BY b.name COLLATE NOCASE, w.is_default DESC, "
+        "w.name COLLATE NOCASE, w.id").fetchall()
+    return [r for r in rows if _org_can_warehouse(conn, user, r["id"])]
+
+
+def _inv_warehouse_public(r):
+    d = _warehouse_public(r)
+    if "branch_name" in r.keys():
+        d["branch_name"] = r["branch_name"]
+    if "branch_code" in r.keys():
+        d["branch_code"] = r["branch_code"]
+    return d
+
+
+def _inv_variant_or_error(conn, variant_id, active_required=True):
+    vrow = conn.execute("SELECT * FROM product_variants WHERE id=?", (variant_id,)).fetchone()
+    if not vrow:
+        raise _InvError(404, "variante no encontrada")
+    prow = conn.execute("SELECT * FROM products WHERE id=?", (vrow["product_id"],)).fetchone()
+    if not prow:
+        raise _InvError(404, "producto no encontrado")
+    if prow["type"] != "product":
+        raise _InvError(400, "los servicios no manejan inventario")
+    if active_required and (not vrow["active"] or not prow["active"]):
+        raise _InvError(400, "el producto o la variante esta inactiva")
+    return vrow, prow
+
+
+def _inv_location_or_error(conn, loc_id, wid, require_active=True):
+    if not loc_id:
+        return None
+    row = _org_location_row(conn, loc_id)
+    if not row:
+        raise _InvError(404, "ubicacion no encontrada")
+    if row["warehouse_id"] != wid:
+        raise _InvError(400, "la ubicacion no pertenece al almacen indicado")
+    if require_active and not row["active"]:
+        raise _InvError(400, "la ubicacion esta inactiva")
+    return row
+
+
+def _inv_balance_line(conn, variant_id, warehouse_id):
+    return conn.execute("SELECT * FROM stock_balances WHERE variant_id=? AND warehouse_id=?",
+                        (variant_id, warehouse_id)).fetchone()
+
+
+def _inv_balance_qty(conn, variant_id, warehouse_id):
+    row = _inv_balance_line(conn, variant_id, warehouse_id)
+    return _inv_dec(row["quantity"]) if row else Decimal("0")
+
+
+def _inv_reserved_qty(conn, variant_id, warehouse_id):
+    with localcontext() as ctx:
+        ctx.prec = 60
+        total = Decimal("0")
+        for row in conn.execute("SELECT quantity FROM stock_reservations "
+                                "WHERE variant_id=? AND warehouse_id=? AND status='active'",
+                                (variant_id, warehouse_id)).fetchall():
+            total += _inv_dec(row["quantity"])
+        return total
+
+
+def _inv_apply_movement(conn, *, variant_id, product_id, warehouse_id, movement_type,
+                        quantity, reason="", source_type="", source_id="", location_id=None,
+                        lot_code="", serial_code="", created_by="", created_at=None):
+    """UNICA funcion que aplica un movimiento fisico y proyecta el saldo.
+
+    No hace commit: el llamador controla la transaccion (BEGIN IMMEDIATE).
+    Valida signo por tipo, rechaza saldo negativo con 409 insufficient_stock e
+    inserta la fila inmutable en stock_movements. Devuelve (movement_id, balance_qty)."""
+    if movement_type not in INV_MOVEMENT_TYPES:
+        raise _InvError(400, "tipo de movimiento invalido")
+    q = quantity if isinstance(quantity, Decimal) else _inv_decimal(quantity, allow_negative=True)
+    if q is None or q == 0:
+        raise _InvError(400, "cantidad invalida (decimal distinto de cero)")
+    if movement_type in INV_POSITIVE_TYPES and q <= 0:
+        raise _InvError(400, "este movimiento requiere cantidad positiva")
+    if movement_type in INV_NEGATIVE_TYPES and q >= 0:
+        raise _InvError(400, "este movimiento requiere cantidad negativa")
+    current = _inv_balance_qty(conn, variant_id, warehouse_id)
+    with localcontext() as ctx:
+        ctx.prec = 60
+        new_qty = current + q
+    if new_qty < 0:
+        raise _InvError(409, "stock insuficiente en el almacen", "insufficient_stock")
+    ts = created_at or _cat_now()
+    mid = new_id("stmov_")
+    conn.execute(
+        "INSERT INTO stock_movements (id,variant_id,product_id,warehouse_id,location_id,"
+        "movement_type,quantity,reason,source_type,source_id,lot_code,serial_code,created_by,created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (mid, variant_id, product_id, warehouse_id, location_id, movement_type, _inv_str(q),
+         clean_str(reason, 300), clean_str(source_type, 40), clean_str(source_id, 80),
+         clean_str(lot_code, 80), clean_str(serial_code, 80), created_by or "", ts))
+    row = _inv_balance_line(conn, variant_id, warehouse_id)
+    if row:
+        conn.execute("UPDATE stock_balances SET quantity=?, lot_code=?, serial_code=?, updated_at=? "
+                     "WHERE variant_id=? AND warehouse_id=?",
+                     (_inv_str(new_qty), clean_str(lot_code, 80) or row["lot_code"],
+                      clean_str(serial_code, 80) or row["serial_code"], ts, variant_id, warehouse_id))
+    else:
+        conn.execute("INSERT INTO stock_balances (variant_id,warehouse_id,quantity,lot_code,serial_code,updated_at) "
+                     "VALUES (?,?,?,?,?,?)",
+                     (variant_id, warehouse_id, _inv_str(new_qty), clean_str(lot_code, 80),
+                      clean_str(serial_code, 80), ts))
+    return mid, new_qty
+
+
+def _inv_movement_public(r):
+    keys = set(r.keys()) if hasattr(r, "keys") else set()
+    d = {"id": r["id"], "variant_id": r["variant_id"], "product_id": r["product_id"],
+         "warehouse_id": r["warehouse_id"], "location_id": r["location_id"] or "",
+         "movement_type": r["movement_type"], "type": r["movement_type"],
+         "quantity": r["quantity"], "quantity_signed": r["quantity"], "reason": r["reason"],
+         "source_type": r["source_type"], "source_id": r["source_id"],
+         "lot_code": r["lot_code"], "serial_code": r["serial_code"],
+         "created_by": r["created_by"], "created_at": r["created_at"]}
+    for k in ("product_name", "product_code", "variant_name", "variant_sku", "warehouse_name",
+              "warehouse_code", "branch_name", "location_name", "unit_code"):
+        if k in keys:
+            d[k] = r[k] or ""
+    return d
+
+
+def _inv_movement_select():
+    return ("SELECT m.*, p.name AS product_name, p.code AS product_code, "
+            "v.name AS variant_name, v.sku AS variant_sku, w.name AS warehouse_name, "
+            "w.code AS warehouse_code, b.name AS branch_name, l.name AS location_name, "
+            "u.code AS unit_code FROM stock_movements m "
+            "JOIN products p ON p.id=m.product_id "
+            "JOIN product_variants v ON v.id=m.variant_id "
+            "JOIN warehouses w ON w.id=m.warehouse_id "
+            "JOIN branches b ON b.id=w.branch_id "
+            "JOIN units_of_measure u ON u.id=p.unit_id "
+            "LEFT JOIN warehouse_locations l ON l.id=m.location_id ")
+
+
+def _inv_movement_detail(conn, mid):
+    row = conn.execute(_inv_movement_select() + "WHERE m.id=?", (mid,)).fetchone()
+    return _inv_movement_public(row) if row else None
+
+
+def _inv_balance_public(conn, r):
+    reserved = _inv_reserved_qty(conn, r["variant_id"], r["warehouse_id"])
+    qty = _inv_dec(r["quantity"])
+    available = _inv_sub(qty, reserved)
+    keys = set(r.keys())
+    d = {"variant_id": r["variant_id"], "product_id": r["product_id"],
+         "warehouse_id": r["warehouse_id"], "quantity": r["quantity"],
+         "on_hand": r["quantity"], "reserved": _inv_str(reserved),
+         "reserved_quantity": _inv_str(reserved), "available": _inv_str(available),
+         "available_quantity": _inv_str(available), "updated_at": r["updated_at"],
+         "lot_code": r["lot_code"] if "lot_code" in keys else "",
+         "serial_code": r["serial_code"] if "serial_code" in keys else ""}
+    for k in ("product_name", "product_code", "variant_name", "variant_sku", "unit_code",
+              "warehouse_name", "warehouse_code", "branch_name"):
+        if k in keys:
+            d[k] = r[k] or ""
+    return d
+
+
+def _inv_balance_select():
+    return ("SELECT sb.*, p.id AS product_id, p.name AS product_name, p.code AS product_code, "
+            "v.name AS variant_name, v.sku AS variant_sku, w.name AS warehouse_name, "
+            "w.code AS warehouse_code, b.name AS branch_name, u.code AS unit_code "
+            "FROM stock_balances sb "
+            "JOIN product_variants v ON v.id=sb.variant_id "
+            "JOIN products p ON p.id=v.product_id "
+            "JOIN warehouses w ON w.id=sb.warehouse_id "
+            "JOIN branches b ON b.id=w.branch_id "
+            "JOIN units_of_measure u ON u.id=p.unit_id ")
+
+
+def _inv_balance_detail(conn, variant_id, warehouse_id):
+    row = conn.execute(_inv_balance_select() + "WHERE sb.variant_id=? AND sb.warehouse_id=?",
+                       (variant_id, warehouse_id)).fetchone()
+    if not row:
+        return {"variant_id": variant_id, "warehouse_id": warehouse_id, "product_id": "",
+                "quantity": "0", "on_hand": "0", "reserved": "0", "reserved_quantity": "0",
+                "available": "0", "available_quantity": "0", "updated_at": "",
+                "lot_code": "", "serial_code": ""}
+    return _inv_balance_public(conn, row)
+
+
+def _inv_reservation_select():
+    return ("SELECT r.*, p.id AS product_id, p.name AS product_name, p.code AS product_code, "
+            "v.name AS variant_name, v.sku AS variant_sku, w.name AS warehouse_name, "
+            "w.code AS warehouse_code, b.name AS branch_name, u.code AS unit_code "
+            "FROM stock_reservations r "
+            "JOIN product_variants v ON v.id=r.variant_id "
+            "JOIN products p ON p.id=v.product_id "
+            "JOIN warehouses w ON w.id=r.warehouse_id "
+            "JOIN branches b ON b.id=w.branch_id "
+            "JOIN units_of_measure u ON u.id=p.unit_id ")
+
+
+def _inv_reservation_public(r):
+    keys = set(r.keys())
+    d = {"id": r["id"], "variant_id": r["variant_id"], "warehouse_id": r["warehouse_id"],
+         "quantity": r["quantity"], "status": r["status"], "source_type": r["source_type"],
+         "source_id": r["source_id"], "reason": r["reason"], "created_by": r["created_by"],
+         "created_at": r["created_at"], "updated_at": r["updated_at"],
+         "released_at": r["released_at"], "consumed_at": r["consumed_at"],
+         "consumed_movement_id": r["consumed_movement_id"] or ""}
+    for k in ("product_id", "product_name", "product_code", "variant_name", "variant_sku",
+              "warehouse_name", "warehouse_code", "branch_name", "unit_code"):
+        if k in keys:
+            d[k] = r[k] or ""
+    return d
+
+
+def _inv_reservation_detail(conn, rid):
+    row = conn.execute(_inv_reservation_select() + "WHERE r.id=?", (rid,)).fetchone()
+    return _inv_reservation_public(row) if row else None
+
+
+def _inv_transfer_select():
+    return ("SELECT t.*, p.id AS product_id, p.name AS product_name, p.code AS product_code, "
+            "v.name AS variant_name, v.sku AS variant_sku, "
+            "wo.name AS origin_warehouse_name, wo.code AS origin_warehouse_code, "
+            "wd.name AS destination_warehouse_name, wd.code AS destination_warehouse_code, "
+            "lo.name AS origin_location_name, ld.name AS destination_location_name, "
+            "u.code AS unit_code FROM stock_transfers t "
+            "JOIN product_variants v ON v.id=t.variant_id "
+            "JOIN products p ON p.id=v.product_id "
+            "JOIN warehouses wo ON wo.id=t.origin_warehouse_id "
+            "JOIN warehouses wd ON wd.id=t.destination_warehouse_id "
+            "LEFT JOIN warehouse_locations lo ON lo.id=t.origin_location_id "
+            "LEFT JOIN warehouse_locations ld ON ld.id=t.destination_location_id "
+            "JOIN units_of_measure u ON u.id=p.unit_id ")
+
+
+def _inv_transfer_public(r):
+    keys = set(r.keys())
+    d = {"id": r["id"], "variant_id": r["variant_id"], "quantity": r["quantity"],
+         "origin_warehouse_id": r["origin_warehouse_id"],
+         "destination_warehouse_id": r["destination_warehouse_id"],
+         "origin_location_id": r["origin_location_id"] or "",
+         "destination_location_id": r["destination_location_id"] or "",
+         "reason": r["reason"], "note": r["note"], "status": r["status"],
+         "out_movement_id": r["out_movement_id"], "in_movement_id": r["in_movement_id"],
+         "created_by": r["created_by"], "created_at": r["created_at"]}
+    for k in ("product_id", "product_name", "product_code", "variant_name", "variant_sku",
+              "origin_warehouse_name", "origin_warehouse_code",
+              "destination_warehouse_name", "destination_warehouse_code",
+              "origin_location_name", "destination_location_name", "unit_code"):
+        if k in keys:
+            d[k] = r[k] or ""
+    return d
+
+
+def _inv_transfer_detail(conn, tid):
+    row = conn.execute(_inv_transfer_select() + "WHERE t.id=?", (tid,)).fetchone()
+    if not row:
+        return None
+    d = _inv_transfer_public(row)
+    d["out_movement"] = _inv_movement_detail(conn, d["out_movement_id"])
+    d["in_movement"] = _inv_movement_detail(conn, d["in_movement_id"])
+    return d
+
+
+def _inv_count_detail(conn, cid):
+    row = conn.execute(
+        "SELECT c.*, w.name AS warehouse_name, w.code AS warehouse_code, b.name AS branch_name "
+        "FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id "
+        "JOIN branches b ON b.id=w.branch_id WHERE c.id=?", (cid,)).fetchone()
+    if not row:
+        return None
+    d = {"id": row["id"], "warehouse_id": row["warehouse_id"],
+         "warehouse_name": row["warehouse_name"], "warehouse_code": row["warehouse_code"],
+         "branch_name": row["branch_name"], "status": row["status"], "note": row["note"],
+         "reason": row["reason"], "created_by": row["created_by"],
+         "created_at": row["created_at"], "updated_at": row["updated_at"],
+         "closed_by": row["closed_by"], "closed_at": row["closed_at"],
+         "cancelled_by": row["cancelled_by"], "cancelled_at": row["cancelled_at"], "lines": []}
+    lines = conn.execute(
+        "SELECT l.*, p.id AS product_id, p.name AS product_name, p.code AS product_code, "
+        "v.name AS variant_name, v.sku AS variant_sku, u.code AS unit_code "
+        "FROM stock_count_lines l JOIN product_variants v ON v.id=l.variant_id "
+        "JOIN products p ON p.id=v.product_id JOIN units_of_measure u ON u.id=p.unit_id "
+        "WHERE l.count_id=? ORDER BY p.name COLLATE NOCASE, v.name COLLATE NOCASE, l.id",
+        (cid,)).fetchall()
+    for l in lines:
+        counted = _inv_dec(l["counted_quantity"])
+        if l["expected_quantity"] != "":
+            expected_s = l["expected_quantity"]
+            diff_s = l["difference_quantity"] or "0"
+        else:
+            expected = _inv_balance_qty(conn, l["variant_id"], row["warehouse_id"])
+            expected_s = _inv_str(expected)
+            diff_s = _inv_str(_inv_sub(counted, expected))
+        d["lines"].append({
+            "id": l["id"], "count_id": l["count_id"], "variant_id": l["variant_id"],
+            "product_id": l["product_id"], "product_name": l["product_name"],
+            "product_code": l["product_code"] or "", "variant_name": l["variant_name"],
+            "variant_sku": l["variant_sku"] or "", "unit_code": l["unit_code"] or "",
+            "counted_quantity": l["counted_quantity"], "expected_quantity": expected_s,
+            "difference_quantity": diff_s, "created_at": l["created_at"],
+            "updated_at": l["updated_at"]})
+    return d
+
+
+def _inv_rebuild_data(conn, apply=False):
+    """Reconstruye la proyeccion de saldos desde stock_movements y la compara.
+
+    Sin apply solo reporta discrepancias (verificacion). Con apply reemplaza
+    las filas de stock_balances por la suma exacta de movimientos dentro de la
+    transaccion del llamador. Es la unica escritura de saldos que no nace de un
+    movimiento: recuperacion administrativa explicita y auditada."""
+    saved = {}
+    for r in conn.execute("SELECT variant_id,warehouse_id,quantity FROM stock_balances").fetchall():
+        saved[(r["variant_id"], r["warehouse_id"])] = _inv_dec(r["quantity"])
+    computed = {}
+    n_mov = 0
+    with localcontext() as ctx:
+        ctx.prec = 60
+        for r in conn.execute("SELECT variant_id,warehouse_id,quantity FROM stock_movements ORDER BY rowid").fetchall():
+            n_mov += 1
+            k = (r["variant_id"], r["warehouse_id"])
+            computed[k] = computed.get(k, Decimal("0")) + _inv_dec(r["quantity"])
+    for k, v in computed.items():
+        if v < 0:
+            raise _InvError(409, "los movimientos reconstruyen un saldo negativo; revise el historial",
+                            "negative_reconstruction")
+    discrepancies = []
+    for k in sorted(set(saved) | set(computed)):
+        sv = saved.get(k, Decimal("0"))
+        cv = computed.get(k, Decimal("0"))
+        if k not in saved and cv == 0:
+            continue
+        if k not in computed and sv == 0:
+            continue
+        if sv != cv:
+            discrepancies.append({"variant_id": k[0], "warehouse_id": k[1],
+                                  "stored": _inv_str(sv), "computed": _inv_str(cv)})
+    if apply:
+        ts = _cat_now()
+        for k in set(saved) | set(computed):
+            if k in computed:
+                q = _inv_str(computed[k])
+                if k in saved:
+                    conn.execute("UPDATE stock_balances SET quantity=?, updated_at=? "
+                                 "WHERE variant_id=? AND warehouse_id=?", (q, ts, k[0], k[1]))
+                else:
+                    conn.execute("INSERT INTO stock_balances "
+                                 "(variant_id,warehouse_id,quantity,lot_code,serial_code,updated_at) "
+                                 "VALUES (?,?,?,'','',?)", (k[0], k[1], q, ts))
+            elif k in saved:
+                conn.execute("DELETE FROM stock_balances WHERE variant_id=? AND warehouse_id=?", k)
+    return {"ok": not discrepancies, "discrepancies": discrepancies,
+            "movements_count": n_mov, "balances_count": len(computed), "repaired": bool(apply)}
 
 
 def _create_subscription(conn, cid, plan_id, status, trial_days=0, period_days=0):
@@ -5293,6 +5877,1018 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
 
+    def _inventory_route(self, method, path, q):
+        """Rutas del dominio central de Inventario (/api/inventory/*).
+
+        Fuente de verdad: stock_movements (inmutable). Saldos = proyeccion
+        transaccional via _inv_apply_movement. Acceso operativo por almacen:
+        admin/super todo; member solo almacenes asignados y activos (Etapa 2).
+        Los listados filtran por los almacenes visibles; un ID ajeno/inaccesible
+        no se opera."""
+        def qp(name, default=""):
+            return clean_str((q.get(name) or [default])[0], 120)
+
+        def fail(e):
+            payload = {"error": e.message}
+            if e.code:
+                payload["code"] = e.code
+            self.json(payload, e.status)
+
+        def page_args():
+            try:
+                limit = int(qp("limit", "100"))
+                offset = int(qp("offset", "0"))
+            except ValueError:
+                raise _InvError(400, "limit/offset invalidos")
+            if not (1 <= limit <= 200) or offset < 0:
+                raise _InvError(400, "limit debe estar entre 1 y 200 y offset >= 0")
+            return limit, offset
+
+        def tx(fn):
+            conn = self.db()
+            try:
+                _inv_begin(conn)
+                try:
+                    out = fn(conn)
+                except Exception:
+                    conn.rollback()
+                    raise
+                conn.commit()
+                return out
+            finally:
+                conn.close()
+
+        def real_body(required=True):
+            data = self.body()
+            if data is None:
+                if required:
+                    raise _InvError(400, "datos invalidos")
+                return {}
+            return data
+
+        def accessible_ids(conn, user):
+            return [r["id"] for r in _inv_warehouses_for(conn, user)]
+
+        def marks(ids):
+            return ",".join("?" * len(ids))
+
+        try:
+            # ---------------- almacenes accesibles ----------------
+            if path == "/api/inventory/warehouses" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    rows = _inv_warehouses_for(conn, user)
+                    self.json({"warehouses": [_inv_warehouse_public(r) for r in rows]})
+                finally:
+                    conn.close()
+                return True
+
+            # ---------------- variantes inventariables (lookup UI) ----------------
+            if path == "/api/inventory/variants" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                term = qp("q")
+                conn = self.db()
+                try:
+                    where = ["p.type='product'", "p.active=1", "v.active=1"]
+                    params = []
+                    if term:
+                        like = "%" + term + "%"
+                        where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
+                                     "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE "
+                                     "OR v.barcode LIKE ? COLLATE NOCASE)")
+                        params.extend([like] * 5)
+                    rows = conn.execute(
+                        "SELECT v.*, p.name AS product_name, p.code AS product_code, p.unit_id, "
+                        "u.code AS unit_code, u.name AS unit_name FROM product_variants v "
+                        "JOIN products p ON p.id=v.product_id "
+                        "JOIN units_of_measure u ON u.id=p.unit_id WHERE " + " AND ".join(where) +
+                        " ORDER BY p.name COLLATE NOCASE, v.name COLLATE NOCASE, v.id LIMIT 500",
+                        params).fetchall()
+                    out = [{"id": r["id"], "product_id": r["product_id"], "product_name": r["product_name"],
+                            "product_code": r["product_code"] or "", "variant_name": r["name"],
+                            "sku": r["sku"], "barcode": r["barcode"], "is_default": bool(r["is_default"]),
+                            "unit_id": r["unit_id"], "unit_code": r["unit_code"], "unit_name": r["unit_name"]}
+                           for r in rows]
+                    self.json({"variants": out})
+                finally:
+                    conn.close()
+                return True
+
+            # ---------------- verificacion / reconstruccion de saldos ----------------
+            if path == "/api/inventory/balances/verify" and method == "GET":
+                user = self.require_admin()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    self.json(_inv_rebuild_data(conn, apply=False))
+                finally:
+                    conn.close()
+                return True
+            if path == "/api/inventory/balances/rebuild" and method == "POST":
+                user = self.require_admin()
+                if not user:
+                    return True
+                res = tx(lambda conn: _inv_rebuild_data(conn, apply=True))
+                self.audit("inventory.balances_rebuild", "",
+                           {"discrepancies": len(res["discrepancies"]),
+                            "movements_count": res["movements_count"],
+                            "balances_count": res["balances_count"]})
+                self.json(res)
+                return True
+
+            # ---------------- saldos / existencias ----------------
+            if path == "/api/inventory/balances" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                limit, offset = page_args()
+                wh_f = qp("warehouse_id")
+                var_f = qp("variant_id")
+                prod_f = qp("product_id")
+                term = qp("q")
+                conn = self.db()
+                try:
+                    if wh_f:
+                        _inv_warehouse_or_error(conn, user, wh_f)
+                    allowed = accessible_ids(conn, user)
+                    if wh_f:
+                        allowed = [x for x in allowed if x == wh_f]
+                    if not allowed:
+                        self.json({"balances": [], "pagination": {"total": 0, "limit": limit,
+                                                                  "offset": offset, "has_more": False}})
+                        return True
+                    where = ["sb.warehouse_id IN (%s)" % marks(allowed)]
+                    params = list(allowed)
+                    if var_f:
+                        where.append("sb.variant_id=?")
+                        params.append(var_f)
+                    if prod_f:
+                        where.append("p.id=?")
+                        params.append(prod_f)
+                    if term:
+                        like = "%" + term + "%"
+                        where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
+                                     "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE "
+                                     "OR v.barcode LIKE ? COLLATE NOCASE OR w.name LIKE ? COLLATE NOCASE)")
+                        params.extend([like] * 6)
+                    wsql = " WHERE " + " AND ".join(where)
+                    base_from = (" FROM stock_balances sb JOIN product_variants v ON v.id=sb.variant_id "
+                                 "JOIN products p ON p.id=v.product_id JOIN warehouses w ON w.id=sb.warehouse_id "
+                                 "JOIN branches b ON b.id=w.branch_id JOIN units_of_measure u ON u.id=p.unit_id ")
+                    total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
+                    rows = conn.execute(_inv_balance_select() + wsql +
+                                        " ORDER BY p.name COLLATE NOCASE, v.name COLLATE NOCASE, w.name COLLATE NOCASE, sb.variant_id, sb.warehouse_id "
+                                        "LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
+                    out = [_inv_balance_public(conn, r) for r in rows]
+                    self.json({"balances": out, "pagination": {"total": total, "limit": limit,
+                                                              "offset": offset, "has_more": offset + len(out) < total}})
+                finally:
+                    conn.close()
+                return True
+
+            # ---------------- movimientos ----------------
+            if path == "/api/inventory/movements":
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    limit, offset = page_args()
+                    wh_f = qp("warehouse_id")
+                    var_f = qp("variant_id")
+                    prod_f = qp("product_id")
+                    mtype = qp("movement_type", qp("type")).lower()
+                    if mtype and mtype not in INV_MOVEMENT_TYPES:
+                        raise _InvError(400, "tipo de movimiento invalido")
+                    dfrom = _cat_date(qp("from"))
+                    dto = _cat_date(qp("to"))
+                    if dfrom is None or dto is None:
+                        raise _InvError(400, "fechas invalidas (AAAA-MM-DD)")
+                    term = qp("q")
+                    conn = self.db()
+                    try:
+                        if wh_f:
+                            _inv_warehouse_or_error(conn, user, wh_f)
+                        allowed = accessible_ids(conn, user)
+                        if wh_f:
+                            allowed = [x for x in allowed if x == wh_f]
+                        if not allowed:
+                            self.json({"movements": [], "pagination": {"total": 0, "limit": limit,
+                                                                        "offset": offset, "has_more": False}})
+                            return True
+                        where = ["m.warehouse_id IN (%s)" % marks(allowed)]
+                        params = list(allowed)
+                        if var_f:
+                            where.append("m.variant_id=?")
+                            params.append(var_f)
+                        if prod_f:
+                            where.append("m.product_id=?")
+                            params.append(prod_f)
+                        if mtype:
+                            where.append("m.movement_type=?")
+                            params.append(mtype)
+                        if dfrom:
+                            where.append("substr(m.created_at,1,10) >= ?")
+                            params.append(dfrom)
+                        if dto:
+                            where.append("substr(m.created_at,1,10) <= ?")
+                            params.append(dto)
+                        if term:
+                            like = "%" + term + "%"
+                            where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
+                                         "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE "
+                                         "OR m.reason LIKE ? COLLATE NOCASE)")
+                            params.extend([like] * 5)
+                        wsql = " WHERE " + " AND ".join(where)
+                        base_from = (" FROM stock_movements m JOIN products p ON p.id=m.product_id "
+                                     "JOIN product_variants v ON v.id=m.variant_id "
+                                     "JOIN warehouses w ON w.id=m.warehouse_id "
+                                     "JOIN branches b ON b.id=w.branch_id "
+                                     "JOIN units_of_measure u ON u.id=p.unit_id "
+                                     "LEFT JOIN warehouse_locations l ON l.id=m.location_id ")
+                        total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
+                        rows = conn.execute(_inv_movement_select() + wsql +
+                                            " ORDER BY m.created_at DESC, m.rowid DESC LIMIT ? OFFSET ?",
+                                            params + [limit, offset]).fetchall()
+                        out = [_inv_movement_public(r) for r in rows]
+                        self.json({"movements": out, "pagination": {"total": total, "limit": limit,
+                                                                   "offset": offset, "has_more": offset + len(out) < total}})
+                    finally:
+                        conn.close()
+                    return True
+                if method == "POST":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    data = real_body()
+                    variant_id = clean_str(data.get("variant_id"), 64)
+                    warehouse_id = clean_str(data.get("warehouse_id"), 64)
+                    mtype = clean_str(data.get("movement_type", data.get("type")), 20).lower()
+                    if not variant_id or not warehouse_id:
+                        raise _InvError(400, "variant_id y warehouse_id son requeridos")
+                    if mtype not in INV_MANUAL_TYPES:
+                        raise _InvError(400, "movement_type debe ser in, out, adjustment o return")
+                    raw_qty = data.get("quantity")
+                    if raw_qty is None and mtype == "adjustment":
+                        raw_qty = data.get("delta")
+                    if mtype == "adjustment":
+                        qty = _inv_decimal(raw_qty, allow_zero=False, allow_negative=True)
+                    else:
+                        qty = _inv_decimal(raw_qty, allow_zero=False, allow_negative=False)
+                    if qty is None:
+                        raise _InvError(400, "cantidad invalida (decimal exacto; en ajustes puede ser negativa, no cero)")
+                    if mtype == "adjustment" and not clean_str(data.get("reason"), 300):
+                        raise _InvError(400, "motivo requerido para un ajuste manual")
+                    reason = clean_str(data.get("reason"), 300)
+                    loc_id = clean_str(data.get("location_id"), 64) or None
+                    lot_code = clean_str(data.get("lot_code"), 80)
+                    serial_code = clean_str(data.get("serial_code"), 80)
+
+                    def op(conn):
+                        _inv_warehouse_or_error(conn, user, warehouse_id)
+                        _inv_variant_or_error(conn, variant_id, active_required=True)
+                        _inv_location_or_error(conn, loc_id, warehouse_id)
+                        if mtype == "out":
+                            signed = -qty
+                        elif mtype == "adjustment":
+                            signed = qty
+                        else:
+                            signed = qty
+                        mid, _newbal = _inv_apply_movement(
+                            conn, variant_id=variant_id, product_id=_inv_variant_or_error(conn, variant_id)[1]["id"],
+                            warehouse_id=warehouse_id, movement_type=mtype, quantity=signed,
+                            reason=reason, source_type="manual", location_id=loc_id,
+                            lot_code=lot_code, serial_code=serial_code, created_by=user["id"])
+                        return {"mid": mid,
+                                "movement": _inv_movement_detail(conn, mid),
+                                "balance": _inv_balance_detail(conn, variant_id, warehouse_id)}
+                    res = tx(op)
+                    mid = res.pop("mid")
+                    self.audit("inventory.movement_create", mid,
+                               {"variant_id": variant_id, "warehouse_id": warehouse_id,
+                                "movement_type": mtype, "quantity": _inv_str(qty), "reason": reason})
+                    self.json(res, 201)
+                    return True
+                return False
+            m = re.match(r"^/api/inventory/movements/([A-Za-z0-9_]+)$", path)
+            if m:
+                mid = m.group(1)
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute(_inv_movement_select() + "WHERE m.id=?", (mid,)).fetchone()
+                        if not row:
+                            self.json({"error": "movimiento no encontrado"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                        self.json({"movement": _inv_movement_public(row)})
+                    finally:
+                        conn.close()
+                    return True
+                if method in ("PATCH", "DELETE"):
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute("SELECT * FROM stock_movements WHERE id=?", (mid,)).fetchone()
+                        if not row:
+                            self.json({"error": "movimiento no encontrado"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                    finally:
+                        conn.close()
+                    self.json({"error": "el movimiento es historial inmutable: corrige con un contramovimiento",
+                               "code": "immutable"}, 409)
+                    return True
+                return False
+
+            # ---------------- reservas ----------------
+            if path == "/api/inventory/reservations":
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    limit, offset = page_args()
+                    wh_f = qp("warehouse_id")
+                    var_f = qp("variant_id")
+                    st_f = qp("status").lower()
+                    if st_f and st_f not in INV_RESERVATION_STATUSES:
+                        raise _InvError(400, "status invalido (active/released/consumed)")
+                    term = qp("q")
+                    conn = self.db()
+                    try:
+                        if wh_f:
+                            _inv_warehouse_or_error(conn, user, wh_f)
+                        allowed = accessible_ids(conn, user)
+                        if wh_f:
+                            allowed = [x for x in allowed if x == wh_f]
+                        if not allowed:
+                            self.json({"reservations": [], "pagination": {"total": 0, "limit": limit,
+                                                                           "offset": offset, "has_more": False}})
+                            return True
+                        where = ["r.warehouse_id IN (%s)" % marks(allowed)]
+                        params = list(allowed)
+                        if var_f:
+                            where.append("r.variant_id=?")
+                            params.append(var_f)
+                        if st_f:
+                            where.append("r.status=?")
+                            params.append(st_f)
+                        if term:
+                            like = "%" + term + "%"
+                            where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
+                                         "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE "
+                                         "OR r.reason LIKE ? COLLATE NOCASE)")
+                            params.extend([like] * 5)
+                        wsql = " WHERE " + " AND ".join(where)
+                        base_from = (" FROM stock_reservations r JOIN product_variants v ON v.id=r.variant_id "
+                                     "JOIN products p ON p.id=v.product_id "
+                                     "JOIN warehouses w ON w.id=r.warehouse_id "
+                                     "JOIN branches b ON b.id=w.branch_id "
+                                     "JOIN units_of_measure u ON u.id=p.unit_id ")
+                        total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
+                        rows = conn.execute(_inv_reservation_select() + wsql +
+                                            " ORDER BY CASE r.status WHEN 'active' THEN 0 ELSE 1 END, "
+                                            "r.created_at DESC, r.rowid DESC LIMIT ? OFFSET ?",
+                                            params + [limit, offset]).fetchall()
+                        out = [_inv_reservation_public(r) for r in rows]
+                        self.json({"reservations": out, "pagination": {"total": total, "limit": limit,
+                                                                       "offset": offset, "has_more": offset + len(out) < total}})
+                    finally:
+                        conn.close()
+                    return True
+                if method == "POST":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    data = real_body()
+                    variant_id = clean_str(data.get("variant_id"), 64)
+                    warehouse_id = clean_str(data.get("warehouse_id"), 64)
+                    qty = _inv_decimal(data.get("quantity"), allow_zero=False, allow_negative=False)
+                    if not variant_id or not warehouse_id:
+                        raise _InvError(400, "variant_id y warehouse_id son requeridos")
+                    if qty is None:
+                        raise _InvError(400, "cantidad de reserva invalida (decimal positivo)")
+                    reason = clean_str(data.get("reason"), 300)
+                    source_type = clean_str(data.get("source_type") or "manual", 40)
+                    source_id = clean_str(data.get("source_id"), 80)
+
+                    def op(conn):
+                        _inv_warehouse_or_error(conn, user, warehouse_id)
+                        _inv_variant_or_error(conn, variant_id, active_required=True)
+                        physical = _inv_balance_qty(conn, variant_id, warehouse_id)
+                        reserved = _inv_reserved_qty(conn, variant_id, warehouse_id)
+                        available = _inv_sub(physical, reserved)
+                        if qty > available:
+                            raise _InvError(409, "stock disponible insuficiente (disponible %s)" % _inv_str(available),
+                                            "insufficient_available")
+                        rid = new_id("sres_")
+                        ts = _cat_now()
+                        conn.execute(
+                            "INSERT INTO stock_reservations (id,variant_id,warehouse_id,quantity,status,"
+                            "source_type,source_id,reason,created_by,created_at,updated_at) "
+                            "VALUES (?,?,?,?,'active',?,?,?,?,?,?)",
+                            (rid, variant_id, warehouse_id, _inv_str(qty), source_type, source_id,
+                             reason, user["id"], ts, ts))
+                        return {"rid": rid, "reservation": _inv_reservation_detail(conn, rid),
+                                "balance": _inv_balance_detail(conn, variant_id, warehouse_id)}
+                    res = tx(op)
+                    rid = res.pop("rid")
+                    self.audit("inventory.reservation_create", rid,
+                               {"variant_id": variant_id, "warehouse_id": warehouse_id,
+                                "quantity": _inv_str(qty)})
+                    self.json(res, 201)
+                    return True
+                return False
+            m = re.match(r"^/api/inventory/reservations/([A-Za-z0-9_]+)$", path)
+            if m:
+                rid = m.group(1)
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute(_inv_reservation_select() + "WHERE r.id=?", (rid,)).fetchone()
+                        if not row:
+                            self.json({"error": "reserva no encontrada"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                        self.json({"reservation": _inv_reservation_public(row),
+                                   "balance": _inv_balance_detail(conn, row["variant_id"], row["warehouse_id"])})
+                    finally:
+                        conn.close()
+                    return True
+                if method in ("PATCH", "DELETE"):
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute("SELECT * FROM stock_reservations WHERE id=?", (rid,)).fetchone()
+                        if not row:
+                            self.json({"error": "reserva no encontrada"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                    finally:
+                        conn.close()
+                    self.json({"error": "las reservas se liberan o consumen, no se editan ni eliminan",
+                               "code": "immutable"}, 409)
+                    return True
+                return False
+            m = re.match(r"^/api/inventory/reservations/([A-Za-z0-9_]+)/(release|consume)$", path)
+            if m and method == "POST":
+                rid, action = m.group(1), m.group(2)
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = real_body(required=False)
+
+                def op(conn):
+                    row = conn.execute("SELECT * FROM stock_reservations WHERE id=?", (rid,)).fetchone()
+                    if not row:
+                        raise _InvError(404, "reserva no encontrada")
+                    _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                    if row["status"] != "active":
+                        raise _InvError(409, "la reserva ya no esta activa (estado: %s)" % row["status"])
+                    ts = _cat_now()
+                    if action == "release":
+                        conn.execute("UPDATE stock_reservations SET status='released', released_at=?, updated_at=? WHERE id=?",
+                                     (ts, ts, rid))
+                        return {"reservation": _inv_reservation_detail(conn, rid),
+                                "balance": _inv_balance_detail(conn, row["variant_id"], row["warehouse_id"])}
+                    _vrow, prow = _inv_variant_or_error(conn, row["variant_id"], active_required=False)
+                    qty = _inv_dec(row["quantity"])
+                    reason = clean_str(data.get("reason"), 300) or row["reason"] or "Consumo de reserva"
+                    mid, _newbal = _inv_apply_movement(
+                        conn, variant_id=row["variant_id"], product_id=prow["id"],
+                        warehouse_id=row["warehouse_id"], movement_type="reservation_out",
+                        quantity=-qty, reason=reason, source_type="reservation", source_id=rid,
+                        created_by=user["id"], created_at=ts)
+                    conn.execute("UPDATE stock_reservations SET status='consumed', consumed_at=?, "
+                                 "consumed_movement_id=?, updated_at=? WHERE id=?", (ts, mid, ts, rid))
+                    return {"rid": rid, "mid": mid,
+                            "reservation": _inv_reservation_detail(conn, rid),
+                            "movement": _inv_movement_detail(conn, mid),
+                            "balance": _inv_balance_detail(conn, row["variant_id"], row["warehouse_id"])}
+                res = tx(op)
+                if action == "release":
+                    self.audit("inventory.reservation_release", rid, {})
+                else:
+                    mid = res.pop("mid")
+                    self.audit("inventory.reservation_consume", rid, {"movement_id": mid})
+                res.pop("rid", None)
+                self.json(res)
+                return True
+
+            # ---------------- transferencias ----------------
+            if path == "/api/inventory/transfers":
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    limit, offset = page_args()
+                    wh_f = qp("warehouse_id")
+                    var_f = qp("variant_id")
+                    term = qp("q")
+                    conn = self.db()
+                    try:
+                        if wh_f:
+                            _inv_warehouse_or_error(conn, user, wh_f)
+                        allowed = accessible_ids(conn, user)
+                        if wh_f:
+                            if wh_f not in allowed:
+                                self.json({"transfers": [], "pagination": {"total": 0, "limit": limit,
+                                                                           "offset": offset, "has_more": False}})
+                                return True
+                        if not allowed:
+                            self.json({"transfers": [], "pagination": {"total": 0, "limit": limit,
+                                                                       "offset": offset, "has_more": False}})
+                            return True
+                        mks = marks(allowed)
+                        where = ["t.origin_warehouse_id IN (%s)" % mks,
+                                 "t.destination_warehouse_id IN (%s)" % mks]
+                        params = list(allowed) + list(allowed)
+                        if wh_f:
+                            where.append("(t.origin_warehouse_id=? OR t.destination_warehouse_id=?)")
+                            params.extend([wh_f, wh_f])
+                        if var_f:
+                            where.append("t.variant_id=?")
+                            params.append(var_f)
+                        if term:
+                            like = "%" + term + "%"
+                            where.append("(p.name LIKE ? COLLATE NOCASE OR p.code LIKE ? COLLATE NOCASE "
+                                         "OR v.name LIKE ? COLLATE NOCASE OR v.sku LIKE ? COLLATE NOCASE "
+                                         "OR t.reason LIKE ? COLLATE NOCASE OR t.note LIKE ? COLLATE NOCASE)")
+                            params.extend([like] * 6)
+                        wsql = " WHERE " + " AND ".join(where)
+                        base_from = (" FROM stock_transfers t JOIN product_variants v ON v.id=t.variant_id "
+                                     "JOIN products p ON p.id=v.product_id "
+                                     "JOIN warehouses wo ON wo.id=t.origin_warehouse_id "
+                                     "JOIN warehouses wd ON wd.id=t.destination_warehouse_id "
+                                     "LEFT JOIN warehouse_locations lo ON lo.id=t.origin_location_id "
+                                     "LEFT JOIN warehouse_locations ld ON ld.id=t.destination_location_id "
+                                     "JOIN units_of_measure u ON u.id=p.unit_id ")
+                        total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
+                        rows = conn.execute(_inv_transfer_select() + wsql +
+                                            " ORDER BY t.created_at DESC, t.rowid DESC LIMIT ? OFFSET ?",
+                                            params + [limit, offset]).fetchall()
+                        out = [_inv_transfer_public(r) for r in rows]
+                        self.json({"transfers": out, "pagination": {"total": total, "limit": limit,
+                                                                   "offset": offset, "has_more": offset + len(out) < total}})
+                    finally:
+                        conn.close()
+                    return True
+                if method == "POST":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    data = real_body()
+                    variant_id = clean_str(data.get("variant_id"), 64)
+                    origin_wh = clean_str(data.get("origin_warehouse_id", data.get("from_warehouse_id")), 64)
+                    dest_wh = clean_str(data.get("destination_warehouse_id", data.get("to_warehouse_id")), 64)
+                    qty = _inv_decimal(data.get("quantity"), allow_zero=False, allow_negative=False)
+                    if not variant_id or not origin_wh or not dest_wh:
+                        raise _InvError(400, "variant_id, origin_warehouse_id y destination_warehouse_id son requeridos")
+                    if origin_wh == dest_wh:
+                        raise _InvError(400, "el almacen de origen y destino deben ser distintos")
+                    if qty is None:
+                        raise _InvError(400, "cantidad de transferencia invalida (decimal positivo)")
+                    reason = clean_str(data.get("reason"), 300)
+                    note = clean_str(data.get("note"), 400)
+                    origin_loc = clean_str(data.get("origin_location_id"), 64) or None
+                    dest_loc = clean_str(data.get("destination_location_id"), 64) or None
+                    lot_code = clean_str(data.get("lot_code"), 80)
+                    serial_code = clean_str(data.get("serial_code"), 80)
+
+                    def op(conn):
+                        _inv_warehouse_or_error(conn, user, origin_wh)
+                        _inv_warehouse_or_error(conn, user, dest_wh)
+                        _vrow, prow = _inv_variant_or_error(conn, variant_id, active_required=True)
+                        _inv_location_or_error(conn, origin_loc, origin_wh)
+                        _inv_location_or_error(conn, dest_loc, dest_wh)
+                        tid = new_id("strf_")
+                        ts = _cat_now()
+                        mid_out, _b1 = _inv_apply_movement(
+                            conn, variant_id=variant_id, product_id=prow["id"],
+                            warehouse_id=origin_wh, movement_type="transfer_out", quantity=-qty,
+                            reason=reason or note, source_type="transfer", source_id=tid,
+                            location_id=origin_loc, lot_code=lot_code, serial_code=serial_code,
+                            created_by=user["id"], created_at=ts)
+                        mid_in, _b2 = _inv_apply_movement(
+                            conn, variant_id=variant_id, product_id=prow["id"],
+                            warehouse_id=dest_wh, movement_type="transfer_in", quantity=qty,
+                            reason=reason or note, source_type="transfer", source_id=tid,
+                            location_id=dest_loc, lot_code=lot_code, serial_code=serial_code,
+                            created_by=user["id"], created_at=_cat_now())
+                        conn.execute(
+                            "INSERT INTO stock_transfers (id,variant_id,origin_warehouse_id,"
+                            "destination_warehouse_id,origin_location_id,destination_location_id,"
+                            "quantity,reason,note,status,out_movement_id,in_movement_id,created_by,created_at) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,'completed',?,?,?,?)",
+                            (tid, variant_id, origin_wh, dest_wh, origin_loc, dest_loc,
+                             _inv_str(qty), reason, note, mid_out, mid_in, user["id"], ts))
+                        return {"tid": tid, "transfer": _inv_transfer_detail(conn, tid),
+                                "origin_balance": _inv_balance_detail(conn, variant_id, origin_wh),
+                                "destination_balance": _inv_balance_detail(conn, variant_id, dest_wh)}
+                    res = tx(op)
+                    tid = res.pop("tid")
+                    self.audit("inventory.transfer_create", tid,
+                               {"variant_id": variant_id, "origin_warehouse_id": origin_wh,
+                                "destination_warehouse_id": dest_wh, "quantity": _inv_str(qty)})
+                    self.json(res, 201)
+                    return True
+                return False
+            m = re.match(r"^/api/inventory/transfers/([A-Za-z0-9_]+)$", path)
+            if m:
+                tid = m.group(1)
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute("SELECT * FROM stock_transfers WHERE id=?", (tid,)).fetchone()
+                        if not row:
+                            self.json({"error": "transferencia no encontrada"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["origin_warehouse_id"])
+                        _inv_warehouse_or_error(conn, user, row["destination_warehouse_id"])
+                        self.json({"transfer": _inv_transfer_detail(conn, tid)})
+                    finally:
+                        conn.close()
+                    return True
+                if method in ("PATCH", "DELETE"):
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute("SELECT * FROM stock_transfers WHERE id=?", (tid,)).fetchone()
+                        if not row:
+                            self.json({"error": "transferencia no encontrada"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["origin_warehouse_id"])
+                    finally:
+                        conn.close()
+                    self.json({"error": "la transferencia es historial inmutable: crea una transferencia inversa",
+                               "code": "immutable"}, 409)
+                    return True
+                return False
+
+            # ---------------- conteos fisicos ----------------
+            if path == "/api/inventory/counts":
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    limit, offset = page_args()
+                    wh_f = qp("warehouse_id")
+                    st_f = qp("status").lower()
+                    term = qp("q")
+                    if st_f and st_f not in ("draft", "closed", "cancelled"):
+                        raise _InvError(400, "status invalido (draft/closed/cancelled)")
+                    conn = self.db()
+                    try:
+                        if wh_f:
+                            _inv_warehouse_or_error(conn, user, wh_f)
+                        allowed = accessible_ids(conn, user)
+                        if wh_f:
+                            allowed = [x for x in allowed if x == wh_f]
+                        if not allowed:
+                            self.json({"counts": [], "pagination": {"total": 0, "limit": limit,
+                                                                    "offset": offset, "has_more": False}})
+                            return True
+                        where = ["c.warehouse_id IN (%s)" % marks(allowed)]
+                        params = list(allowed)
+                        if st_f:
+                            where.append("c.status=?")
+                            params.append(st_f)
+                        if term:
+                            like = "%" + term + "%"
+                            where.append("(w.name LIKE ? COLLATE NOCASE OR w.code LIKE ? COLLATE NOCASE "
+                                         "OR c.note LIKE ? COLLATE NOCASE OR c.reason LIKE ? COLLATE NOCASE)")
+                            params.extend([like] * 4)
+                        wsql = " WHERE " + " AND ".join(where)
+                        base_from = (" FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id "
+                                     "JOIN branches b ON b.id=w.branch_id ")
+                        total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
+                        rows = conn.execute(
+                            "SELECT c.*, w.name AS warehouse_name, w.code AS warehouse_code, "
+                            "b.name AS branch_name FROM stock_counts c "
+                            "JOIN warehouses w ON w.id=c.warehouse_id JOIN branches b ON b.id=w.branch_id " +
+                            wsql + " ORDER BY c.created_at DESC, c.rowid DESC LIMIT ? OFFSET ?",
+                            params + [limit, offset]).fetchall()
+                        out = []
+                        for r in rows:
+                            d = {"id": r["id"], "warehouse_id": r["warehouse_id"],
+                                 "warehouse_name": r["warehouse_name"], "warehouse_code": r["warehouse_code"],
+                                 "branch_name": r["branch_name"], "status": r["status"], "note": r["note"],
+                                 "reason": r["reason"], "created_by": r["created_by"],
+                                 "created_at": r["created_at"], "updated_at": r["updated_at"],
+                                 "closed_by": r["closed_by"], "closed_at": r["closed_at"],
+                                 "cancelled_by": r["cancelled_by"], "cancelled_at": r["cancelled_at"],
+                                 "lines_count": conn.execute("SELECT COUNT(*) FROM stock_count_lines WHERE count_id=?",
+                                                             (r["id"],)).fetchone()[0]}
+                            out.append(d)
+                        self.json({"counts": out, "pagination": {"total": total, "limit": limit,
+                                                                "offset": offset, "has_more": offset + len(out) < total}})
+                    finally:
+                        conn.close()
+                    return True
+                if method == "POST":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    data = real_body()
+                    warehouse_id = clean_str(data.get("warehouse_id"), 64)
+                    if not warehouse_id:
+                        raise _InvError(400, "warehouse_id requerido")
+                    note = clean_str(data.get("note"), 400)
+                    raw_lines = data.get("lines", [])
+                    if raw_lines is None:
+                        raw_lines = []
+                    if not isinstance(raw_lines, list) or len(raw_lines) > 500:
+                        raise _InvError(400, "lines debe ser una lista (max. 500 lineas)")
+                    parsed = []
+                    seen_vars = set()
+                    for item in raw_lines:
+                        if not isinstance(item, dict):
+                            raise _InvError(400, "cada linea del conteo debe ser un objeto")
+                        vid = clean_str(item.get("variant_id"), 64)
+                        if not vid or vid in seen_vars:
+                            raise _InvError(400, "variant_id invalido o duplicado en el conteo")
+                        seen_vars.add(vid)
+                        qty = _inv_decimal(item.get("counted_quantity"), allow_zero=True, allow_negative=False)
+                        if qty is None:
+                            raise _InvError(400, "counted_quantity invalida (decimal no negativo)")
+                        parsed.append((vid, qty))
+
+                    def op(conn):
+                        _inv_warehouse_or_error(conn, user, warehouse_id)
+                        for vid, _q in parsed:
+                            _inv_variant_or_error(conn, vid, active_required=True)
+                        cid = new_id("scnt_")
+                        ts = _cat_now()
+                        conn.execute("INSERT INTO stock_counts (id,warehouse_id,status,note,created_by,created_at,updated_at) "
+                                     "VALUES (?,?,'draft',?,?,?,?)",
+                                     (cid, warehouse_id, note, user["id"], ts, ts))
+                        for vid, qty in parsed:
+                            conn.execute("INSERT INTO stock_count_lines "
+                                         "(id,count_id,variant_id,counted_quantity,created_at,updated_at) "
+                                         "VALUES (?,?,?,?,?,?)",
+                                         (new_id("scln_"), cid, vid, _inv_str(qty), ts, ts))
+                        return {"cid": cid, "count": _inv_count_detail(conn, cid)}
+                    res = tx(op)
+                    cid = res.pop("cid")
+                    self.audit("inventory.count_create", cid,
+                               {"warehouse_id": warehouse_id, "lines": len(parsed)})
+                    self.json(res, 201)
+                    return True
+                return False
+            m = re.match(r"^/api/inventory/counts/([A-Za-z0-9_]+)$", path)
+            if m:
+                cid = m.group(1)
+                if method == "GET":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                        if not row:
+                            self.json({"error": "conteo no encontrado"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                        self.json({"count": _inv_count_detail(conn, cid)})
+                    finally:
+                        conn.close()
+                    return True
+                if method == "PATCH":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    data = real_body()
+                    if "lines" in data:
+                        raw_lines = data.get("lines") or []
+                        if not isinstance(raw_lines, list) or len(raw_lines) > 500:
+                            raise _InvError(400, "lines debe ser una lista (max. 500 lineas)")
+                        parsed = []
+                        seen_vars = set()
+                        for item in raw_lines:
+                            if not isinstance(item, dict):
+                                raise _InvError(400, "cada linea del conteo debe ser un objeto")
+                            vid = clean_str(item.get("variant_id"), 64)
+                            if not vid or vid in seen_vars:
+                                raise _InvError(400, "variant_id invalido o duplicado en el conteo")
+                            seen_vars.add(vid)
+                            qty = _inv_decimal(item.get("counted_quantity"), allow_zero=True, allow_negative=False)
+                            if qty is None:
+                                raise _InvError(400, "counted_quantity invalida (decimal no negativo)")
+                            parsed.append((vid, qty))
+                    else:
+                        parsed = None
+                    note_new = clean_str(data.get("note"), 400) if "note" in data else None
+
+                    def op(conn):
+                        row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                        if not row:
+                            raise _InvError(404, "conteo no encontrado")
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                        if row["status"] != "draft":
+                            raise _InvError(409, "solo se edita un conteo en borrador")
+                        ts = _cat_now()
+                        if note_new is not None:
+                            conn.execute("UPDATE stock_counts SET note=?, updated_at=? WHERE id=?",
+                                         (note_new, ts, cid))
+                        if parsed is not None:
+                            for vid, _q in parsed:
+                                _inv_variant_or_error(conn, vid, active_required=True)
+                            conn.execute("DELETE FROM stock_count_lines WHERE count_id=?", (cid,))
+                            for vid, qty in parsed:
+                                conn.execute("INSERT INTO stock_count_lines "
+                                             "(id,count_id,variant_id,counted_quantity,created_at,updated_at) "
+                                             "VALUES (?,?,?,?,?,?)",
+                                             (new_id("scln_"), cid, vid, _inv_str(qty), ts, ts))
+                            conn.execute("UPDATE stock_counts SET updated_at=? WHERE id=?", (ts, cid))
+                        return {"count": _inv_count_detail(conn, cid)}
+                    res = tx(op)
+                    self.audit("inventory.count_update", cid, {"lines_replaced": parsed is not None})
+                    self.json(res)
+                    return True
+                if method == "DELETE":
+                    user = self.require_auth()
+                    if not user:
+                        return True
+                    conn = self.db()
+                    try:
+                        row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                        if not row:
+                            self.json({"error": "conteo no encontrado"}, 404)
+                            return True
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                    finally:
+                        conn.close()
+                    self.json({"error": "el conteo se conserva: usa cancelar (borrador) en lugar de eliminar",
+                               "code": "immutable"}, 409)
+                    return True
+                return False
+            m = re.match(r"^/api/inventory/counts/([A-Za-z0-9_]+)/(close|cancel)$", path)
+            if m and method == "POST":
+                cid, action = m.group(1), m.group(2)
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = real_body(required=False)
+                reason = clean_str(data.get("reason"), 300)
+                if action == "close" and not reason:
+                    raise _InvError(400, "motivo requerido para cerrar el conteo")
+                if action == "close":
+                    def op(conn):
+                        row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                        if not row:
+                            raise _InvError(404, "conteo no encontrado")
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                        if row["status"] != "draft":
+                            raise _InvError(409, "el conteo ya no esta en borrador")
+                        lines = conn.execute("SELECT * FROM stock_count_lines WHERE count_id=? ORDER BY id",
+                                             (cid,)).fetchall()
+                        if not lines:
+                            raise _InvError(400, "el conteo no tiene lineas")
+                        ts = _cat_now()
+                        mids = []
+                        for ln in lines:
+                            _vrow, prow = _inv_variant_or_error(conn, ln["variant_id"], active_required=False)
+                            expected = _inv_balance_qty(conn, ln["variant_id"], row["warehouse_id"])
+                            counted = _inv_dec(ln["counted_quantity"])
+                            diff = _inv_sub(counted, expected)
+                            if diff != 0:
+                                mid, _nb = _inv_apply_movement(
+                                    conn, variant_id=ln["variant_id"], product_id=prow["id"],
+                                    warehouse_id=row["warehouse_id"], movement_type="count_adjustment",
+                                    quantity=diff, reason=reason, source_type="count", source_id=cid,
+                                    created_by=user["id"], created_at=ts)
+                                mids.append(mid)
+                            conn.execute("UPDATE stock_count_lines SET expected_quantity=?, difference_quantity=?, "
+                                         "updated_at=? WHERE id=?",
+                                         (_inv_str(expected), _inv_str(diff), ts, ln["id"]))
+                        conn.execute("UPDATE stock_counts SET status='closed', reason=?, closed_by=?, "
+                                     "closed_at=?, updated_at=? WHERE id=?",
+                                     (reason, user["id"], ts, ts, cid))
+                        return {"count": _inv_count_detail(conn, cid),
+                                "movements": [_inv_movement_detail(conn, mid) for mid in mids],
+                                "adjustments": len(mids), "cid": cid}
+                    res = tx(op)
+                    res.pop("cid", None)
+                    self.audit("inventory.count_close", cid,
+                               {"reason": reason, "adjustments": res["adjustments"]})
+                    self.json(res)
+                    return True
+                else:
+                    def op(conn):
+                        row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                        if not row:
+                            raise _InvError(404, "conteo no encontrado")
+                        _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                        if row["status"] != "draft":
+                            raise _InvError(409, "solo se cancela un conteo en borrador")
+                        ts = _cat_now()
+                        conn.execute("UPDATE stock_counts SET status='cancelled', reason=?, cancelled_by=?, "
+                                     "cancelled_at=?, updated_at=? WHERE id=?",
+                                     (reason, user["id"], ts, ts, cid))
+                        return {"count": _inv_count_detail(conn, cid)}
+                    res = tx(op)
+                    self.audit("inventory.count_cancel", cid, {"reason": reason})
+                    self.json(res)
+                    return True
+            m = re.match(r"^/api/inventory/counts/([A-Za-z0-9_]+)/lines$", path)
+            if m and method == "POST":
+                cid = m.group(1)
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = real_body()
+                vid = clean_str(data.get("variant_id"), 64)
+                qty = _inv_decimal(data.get("counted_quantity"), allow_zero=True, allow_negative=False)
+                if not vid:
+                    raise _InvError(400, "variant_id requerido")
+                if qty is None:
+                    raise _InvError(400, "counted_quantity invalida (decimal no negativo)")
+
+                def op(conn):
+                    row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                    if not row:
+                        raise _InvError(404, "conteo no encontrado")
+                    _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                    if row["status"] != "draft":
+                        raise _InvError(409, "solo se agregan lineas a un conteo en borrador")
+                    _inv_variant_or_error(conn, vid, active_required=True)
+                    if conn.execute("SELECT 1 FROM stock_count_lines WHERE count_id=? AND variant_id=?",
+                                    (cid, vid)).fetchone():
+                        raise _InvError(409, "la variante ya esta en el conteo")
+                    ts = _cat_now()
+                    lid = new_id("scln_")
+                    conn.execute("INSERT INTO stock_count_lines (id,count_id,variant_id,counted_quantity,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?,?)", (lid, cid, vid, _inv_str(qty), ts, ts))
+                    conn.execute("UPDATE stock_counts SET updated_at=? WHERE id=?", (ts, cid))
+                    return {"lid": lid, "line": next((x for x in _inv_count_detail(conn, cid)["lines"]
+                                                      if x["id"] == lid), None),
+                            "count": _inv_count_detail(conn, cid)}
+                res = tx(op)
+                lid = res.pop("lid")
+                self.audit("inventory.count_line_add", cid, {"line_id": lid, "variant_id": vid})
+                self.json(res, 201)
+                return True
+            m = re.match(r"^/api/inventory/counts/([A-Za-z0-9_]+)/lines/([A-Za-z0-9_]+)$", path)
+            if m and method in ("PATCH", "DELETE"):
+                cid, lid = m.group(1), m.group(2)
+                user = self.require_auth()
+                if not user:
+                    return True
+                if method == "PATCH":
+                    data = real_body()
+                    qty = _inv_decimal(data.get("counted_quantity"), allow_zero=True, allow_negative=False)
+                    if qty is None:
+                        raise _InvError(400, "counted_quantity invalida (decimal no negativo)")
+
+                def op(conn):
+                    row = conn.execute("SELECT * FROM stock_counts WHERE id=?", (cid,)).fetchone()
+                    if not row:
+                        raise _InvError(404, "conteo no encontrado")
+                    _inv_warehouse_or_error(conn, user, row["warehouse_id"])
+                    if row["status"] != "draft":
+                        raise _InvError(409, "solo se editan lineas de un conteo en borrador")
+                    ln = conn.execute("SELECT * FROM stock_count_lines WHERE id=? AND count_id=?",
+                                      (lid, cid)).fetchone()
+                    if not ln:
+                        raise _InvError(404, "linea de conteo no encontrada")
+                    ts = _cat_now()
+                    if method == "PATCH":
+                        conn.execute("UPDATE stock_count_lines SET counted_quantity=?, updated_at=? WHERE id=?",
+                                     (_inv_str(qty), ts, lid))
+                    else:
+                        conn.execute("DELETE FROM stock_count_lines WHERE id=?", (lid,))
+                    conn.execute("UPDATE stock_counts SET updated_at=? WHERE id=?", (ts, cid))
+                    return {"count": _inv_count_detail(conn, cid)}
+                res = tx(op)
+                self.audit("inventory.count_line_update" if method == "PATCH" else "inventory.count_line_delete",
+                           cid, {"line_id": lid})
+                self.json(res)
+                return True
+            return False
+        except _InvError as e:
+            fail(e)
+            return True
+
     def require_super(self):
         user = self.require_auth()
         if not user:
@@ -5633,7 +7229,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._serve_static_file(os.path.join(LANDING_DIR, _fname))
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
         if (self._org_route("GET", path, q) or self._contacts_route("GET", path, q)
-                or self._products_route("GET", path, q)):
+                or self._products_route("GET", path, q)
+                or self._inventory_route("GET", path, q)):
             return
         if path == "/ui-kit" or path.startswith("/ui-kit/"):
             # Laboratorio y sus assets: la MISMA guardia para HTML, JS y CSS.
@@ -6005,7 +7602,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
         if (self._org_route("POST", path, q) or self._contacts_route("POST", path, q)
-                or self._products_route("POST", path, q)):
+                or self._products_route("POST", path, q)
+                or self._inventory_route("POST", path, q)):
             return
 
         if path == "/api/track":
@@ -6593,7 +8191,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
         if (self._org_route("PATCH", path, q) or self._contacts_route("PATCH", path, q)
-                or self._products_route("PATCH", path, q)):
+                or self._products_route("PATCH", path, q)
+                or self._inventory_route("PATCH", path, q)):
             return
         m = re.match(r"^/api/super/plans/([A-Za-z0-9_]+)$", path)
         if m:
@@ -6735,7 +8334,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
         if (self._org_route("DELETE", path, q) or self._contacts_route("DELETE", path, q)
-                or self._products_route("DELETE", path, q)):
+                or self._products_route("DELETE", path, q)
+                or self._inventory_route("DELETE", path, q)):
             return
         if path == "/api/ai/history":
             user = self.require_auth()

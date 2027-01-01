@@ -1,0 +1,16 @@
+{
+  "id": "inventario",
+  "name": "Inventario",
+  "version": "1.0.0",
+  "description": "Inventario centralizado por almacén: existencias como proyección de movimientos inmutables, entradas/salidas/ajustes, transferencias atómicas, reservas y conteos físicos con acceso por almacén.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 22,
+  "shortcuts": [
+    {"id": "movimiento", "label": "Nuevo movimiento", "icon": "package", "url": "/erp/modules/inventario/?accion=movimiento"},
+    {"id": "transferencia", "label": "Nueva transferencia", "icon": "send", "url": "/erp/modules/inventario/?vista=transferencias&accion=transferencia"},
+    {"id": "reserva", "label": "Nueva reserva", "icon": "clock", "url": "/erp/modules/inventario/?vista=reservas&accion=reserva"},
+    {"id": "conteo", "label": "Nuevo conteo", "icon": "checklist", "url": "/erp/modules/inventario/?vista=conteos&accion=conteo"}
+  ]
+}

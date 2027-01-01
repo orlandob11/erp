@@ -1,6 +1,6 @@
 # Arquitectura del ERP
 
-- **Estado:** vigente (describe el sistema real sobre `development` @ `a2e79cb` — Etapas 1 y 2 fusionadas — y la arquitectura objetivo aprobada en este documento; `main` @ `8934084` sigue siendo la última versión entregable hasta la primera promoción etiquetada).
+- **Estado:** vigente (describe el sistema real: Etapas 1–4 fusionadas en `development` y Etapa 5 implementada en `foundation/inventory-domain` pendiente de auditoría/fusión; `main` @ `8934084` sigue siendo la última versión entregable hasta la primera promoción etiquetada).
 - **Modelo de dominio:** aprobado y fusionado a `main` (`505f887`); ver `CORE_DOMAIN_MODEL.md`.
 - Este documento reemplaza la propuesta anterior (FastAPI/PostgreSQL como destino). La decisión de persistencia vigente es la contraria y queda cerrada en §2.
 
@@ -37,8 +37,11 @@ flowchart LR
         GM["Gastos"]
         NM["Nomina"]
         IM["Impuestos 606"]
+        CM["Contactos"]
+        PM["Productos"]
+        IVM["Inventario"]
         CORE --> REG
-        REG --> GM & NM & IM
+        REG --> GM & NM & IM & CM & PM & IVM
     end
     subgraph Datos["SQLite (WAL, FK on)"]
         CDB[("erp.db\nCore SaaS")]
@@ -48,7 +51,7 @@ flowchart LR
     Cliente --> Server
     CORE --> CDB
     CORE --> T1 & T2
-    GM & NM & IM --> T1 & T2
+    GM & NM & IM & CM & PM & IVM --> T1 & T2
 ```
 
 - **Un solo servicio Docker** (`docker-compose.yml`, repo montado en `/app`). Sin colas externas: ni siquiera hay Redis; las sesiones colaborativas (escaneo/share de Impuestos) viven en memoria del proceso — consecuencia aceptada y documentada en la auditoría técnica (A3).
@@ -78,6 +81,7 @@ Cada empresa opera sobre su propio archivo SQLite. Contenido:
 - **Registro local de módulos**: `installed_modules` (activado por defecto al descubrirse, flag por tenant) y `schema_versions` (scope `core` + scope por módulo).
 - **Datos de módulos**: tablas con prefijo inequívoco por módulo (§7).
 - **Catálogo central de productos (Etapa 4, core v7)**: `product_categories` → `products` → `product_variants` → `product_prices` ← `price_lists`, más `units_of_measure` (factor decimal exacto como texto) y `product_images` (imagen principal + galería; archivos por tenant en `uploads/<company_id>/products/`). Vive en la BD del tenant (no por sucursal/almacén), sin saldos ni movimientos de inventario; API del núcleo `/api/products/*` (lectura para miembros, mutaciones solo admin, paginación real, vigencias semiabiertas sin solapes bajo transacción inmediata, conversiones racionales exactas, imágenes validadas decodificando el contenido con Pillow —límites 12 000 px/lado y 40 MP— con borrado íntegro y limpieza de huérfanos, servidas autenticadas) y módulo principal `modules/productos/` (icono propio). Contrato en `docs/PRODUCTS.md`.
+- **Inventario centralizado por almacén (Etapa 5, core v8, rama `foundation/inventory-domain`)**: `stock_movements` (fuente de verdad inmutable con triggers SQLite contra UPDATE/DELETE y `lot_code`/`serial_code` preparadas) → `stock_balances` (proyección por variante × almacén), `stock_reservations`, `stock_transfers` (salida+entrada atómicas enlazadas) y `stock_counts` + `stock_count_lines`. Cantidades decimales exactas en texto con signo (sin `float`), una única función transaccional aplica movimientos y rechaza saldos negativos; ajustes con motivo obligatorio; concurrencia con `BEGIN IMMEDIATE`; control operativo por almacén de la Etapa 2 (admin todo; miembro solo asignados, filtrado también en listados); API del núcleo `/api/inventory/*`, auditoría durable `inventory.*`, verificación/reconstrucción admin de saldos desde movimientos y módulo principal `modules/inventario/` (icono propio, cards compactas del UIKit, sin tablas propias). Contrato en `docs/INVENTORY.md`.
 - **Datos de trabajo del núcleo en el tenant**: conversaciones/pendientes IA, logo de empresa en `uploads/<tenant>/`.
 
 ### 5.1 Modelo organizacional (implementado en la Etapa 2, core v3)
@@ -103,9 +107,9 @@ Reglas:
 - Una empresa puede operar con una sucursal y un almacén (caso por defecto semilla); la multiplicidad no se exige a ningún cliente.
 - **No todos los usuarios tienen acceso a todo**: `user_branch_access` / `user_warehouse_access` acotan qué sucursales/almacenes puede operar cada usuario. Sin fila de acceso = sin acceso a esa sucursal/almacén (salvo admin/super del tenant, según se defina en las reglas de autorización); la comprobación es **siempre en backend**. Esas tablas viven en la BD del tenant pero referencian usuarios del Core central: SQLite no puede declarar FKs entre archivos, así que la integridad es **de aplicación** (validar membresía activa al escribir y al autorizar — la fila residual deniega siempre sin membresía activa — y podar las filas obsoletas de forma idempotente y auditable) — detalle en `CORE_DOMAIN_MODEL.md` §2.
 - **Perfil fiscal propio separado de contactos**: la identidad fiscal de la propia empresa (razón legal, RNC, régimen) es un `CompanyFiscalProfile` único del tenant, distinto de los `ContactTaxProfile` de clientes/proveedores externos (`CORE_DOMAIN_MODEL.md` §2.1).
-- El inventario se controlará por producto, variante y almacén (§8 y modelo de dominio).
+- El inventario (implementado en la Etapa 5, core v8) se controla por producto/variante y almacén; los almacenes sin acceso no son visibles ni operables, ni siquiera en listados.
 
-Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access` y `user_warehouse_access` **ya existen** (migración core v3 de la Etapa 2, fusionada a `development` en `a2e79cb`): siembra idempotente de Casa Matriz/CM y Almacén principal/AP, helpers operativos que rechazan inactivos y su cadena, y API administrativa `/api/org/*` con auditoría durable. Lo que aún no existe es la **integración de cada módulo funcional** con este alcance (los módulos actuales operan por tenant completo): es una etapa explícita posterior, no una contradicción con este modelo ya implementado.
+Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access` y `user_warehouse_access` **ya existen** (migración core v3 de la Etapa 2, fusionada a `development` en `a2e79cb`): siembra idempotente de Casa Matriz/CM y Almacén principal/AP, helpers operativos que rechazan inactivos y su cadena, y API administrativa `/api/org/*` con auditoría durable. El dominio **Inventario (Etapa 5, core v8)** ya aplica este alcance por almacén en todos sus listados y mutaciones; los módulos legados (Gastos, Nómina, Impuestos, Contactos y el catálogo Productos) siguen operando por tenant completo: su integración por sede es una etapa explícita posterior.
 
 ## 6. Módulos: descubrimiento y ciclo de vida
 
@@ -124,6 +128,7 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 | **Impuestos (606)** | Compras DGII: reportes por periodo y facturas e-CF con datos 606 | `f606_reports`, `f606_invoices` | `require_admin` en ajustes, cambio de periodo, imports, export, bulk-edit y borrados/backup; captura ordinaria `require_auth` | v3 con migraciones formales (patrón a seguir) |
 | **Contactos** | Contactos compartidos y perfil fiscal de terceros (módulo principal) | `contacts`, `contact_roles`, `contact_addresses`, `contact_persons`, `contact_tax_profiles` (+ `company_fiscal_profile` de Cuenta) | Lectura miembro; edición de contactos miembro; desactivar y perfil fiscal solo admin | core v4/v5 (sin módulo propio de esquema) |
 | **Productos** | Catálogo central de productos/servicios (módulo principal) | `products`, `product_variants`, `product_categories`, `units_of_measure`, `price_lists`, `product_prices`, `product_images` (+ archivos en `uploads/<company_id>/products/`) | Lectura miembro; todas las mutaciones (incluidas imágenes) solo admin (auditadas) | core v7 (Etapa 4) |
+| **Inventario** | Existencias por almacén, movimientos, transferencias, reservas y conteos (módulo principal) | `stock_movements`, `stock_balances`, `stock_reservations`, `stock_transfers`, `stock_counts`, `stock_count_lines` | Lectura y operación según acceso operativo por almacén: admin/super todo; miembro solo sucursal+almacén asignados (membresía activa revalidada); mutaciones auditadas | core v8 (Etapa 5, rama `foundation/inventory-domain`) |
 
 - **Sin dependencias entre módulos**: ni FKs cruzados ni llamadas API entre sí. El pegamento es el núcleo: misma BD tenant, `settings`, sesión, logo, auditoría y registro en dashboard/buscador/IA.
 - **Copias conocidas a converger** (detalle en el modelo de dominio): proveedor como texto libre en Gastos (`vendor`) y como RNC emisor en Impuestos; empleado solo en Nómina; identidad fiscal de la empresa partida entre `companies`, `settings.company` y `f606_tax_id`.
@@ -133,13 +138,13 @@ Las tablas `branches`, `warehouses`, `warehouse_locations`, `user_branch_access`
 - **Tenant**: cada módulo declara `schema_version` y `migrations {n: fn}`; el núcleo aplica, por tenant y en orden, los pasos `v > versión registrada` en `schema_versions(scope=<módulo>)`, con commit por paso. `init_db` corresponde al paso 1. Si un paso falla: rollback del paso, error visible y el tenant no se marca listo (se reintenta en la siguiente petición). Implicación: **un cambio de esquema sin subir versión ni migración numerada nunca llega a tenants existentes**.
 - **Central**: sin versionado formal equivalente; `CREATE TABLE IF NOT EXISTS` + ALTERs de compatibilidad idempotentes al arrancar. Deuda a cerrar con una política explícita (ver auditoría A2).
 - **Reglas obligatorias** (detalle en `AGENT_DEVELOPMENT_RULES.md`): migraciones siempre numeradas e incrementales, transaccionales donde SQLite lo permita, idempotentes cuando aplique, con copia previa para migraciones sensibles y pruebas desde BD vacía y desde la versión anterior en CI.
-- **Dinero**: enteros en **unidades menores** (`*_cents INTEGER`) en todas las tablas; la conversión recibe decimal vía `Decimal` con redondeo half-up en la frontera (patrón Impuestos) y los floats quedan solo para presentación (`cents/100`) o magnitudes no monetarias (horas/días). `float` está prohibido como almacenamiento de importes.
+- **Dinero**: enteros en **unidades menores** (`*_cents INTEGER`) en todas las tablas; la conversión recibe decimal vía `Decimal` con redondeo half-up en la frontera (patrón Impuestos) y los floats quedan solo para presentación (`cents/100`) o magnitudes no monetarias (horas/días). `float` está prohibido como almacenamiento de importes. **Cantidades de inventario**: decimales exactos en `TEXT` canónico con signo, operados con `Decimal` (sin float de cálculo), en movimientos y saldos.
 
 ## 9. Seguridad y autorización (real hoy)
 
 - **Autenticación**: correo + contraseña (PBKDF2-HMAC-SHA256, 600k iteraciones, rehash al login si la iteración guardada es menor); mínimo 8 caracteres. Sin MFA ni recuperación por token todavía (propuestos, no implementados).
 - **CSRF**: toda mutación exige al menos una señal infalsificable sin redirección cross-site: `Origin` coincidente con `Host`, o `Sec-Fetch-Site: same-origin/none`, o header propio `X-ERP-Request: 1` (que envía el kit). Si el `Origin` no coincide (proxy TLS), la decisión cae a las otras dos señales, nunca a "permitir".
-- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Autorización fina por rol/acción**: aplicada en backend desde la Etapa 1 PR A (`require_admin` en las operaciones sensibles de Gastos, Nómina e Impuestos y gate central de tools IA; auditoría A1 corregida, ver `TECHNICAL_AUDIT.md`). La autorización por sucursal/almacén quedó implementada en la Etapa 2 (helpers operativos del núcleo, §5.1); pendiente solo su integración en cada módulo funcional. La auditoría de operaciones sensibles se aplicó en PR C con entrega durable vía outbox del tenant hacia la central (limitación residual: una caída entre el commit de negocio y `audit()` puede perder el evento; ver auditoría M6). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
+- **Autorización**: membresía activa por empresa (fuente autoritativa de rol) + `is_super` de plataforma. El plan limita usuarios por empresa; la suscripción bloquea en fail-closed con gracia readonly. **Autorización fina por rol/acción**: aplicada en backend desde la Etapa 1 PR A (`require_admin` en las operaciones sensibles de Gastos, Nómina e Impuestos y gate central de tools IA; auditoría A1 corregida, ver `TECHNICAL_AUDIT.md`). La autorización por sucursal/almacén quedó implementada en la Etapa 2 (helpers operativos del núcleo, §5.1) y ya se aplica en el dominio Inventario (Etapa 5, core v8) a listados, detalles y todas sus mutaciones; queda pendiente la integración de los módulos legados. La auditoría de operaciones sensibles se aplicó en PR C con entrega durable vía outbox del tenant hacia la central (limitación residual: una caída entre el commit de negocio y `audit()` puede perder el evento; ver auditoría M6). La autorización por sucursal/almacén del modelo objetivo (§5.1) se comprobará siempre en backend; ocultar UI no es autorización.
 - **Adjuntos**: fotos de Gastos con sniff por magic-bytes (JPEG/PNG/WebP/GIF/PDF, máx. 8MB, 6 por gasto), servidas solo si constan en la BD del tenant que las pide; logo de empresa en `uploads/<tenant>/`; imágenes de Productos (JPG/PNG/WebP decodificadas realmente con Pillow, máx. 12 000 px/lado y 40 MP, 4 MB, 10 por producto, sin SVG; borrado íntegro con rollback/restauración y limpieza de huérfanos por tenant) en `uploads/<tenant>/products/`, servidas por endpoint autenticado y aislado por tenant. Los exports se generan en memoria y no se persisten.
 - **Documentos fiscales**: el 606 exporta el TXT oficial byte-compatible con la app original (suite dorada en CI); la inmutabilidad de documentos fiscales emitidos y su corrección vía documentos autorizados son reglas del modelo de dominio a implementar con Facturación (§ siguiente fase documental).
 
@@ -149,13 +154,13 @@ Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesi�
 
 - Una sola entidad por concepto compartido (contacto ≠ tablas separadas de cliente/proveedor; empleado deja de ser privado de Nómina).
 - Los módulos existentes conservan sus tablas actuales dueñas (Gastos/Nómina/Impuestos no se reescriben); las integraciones futuras referencian las entidades centrales por FK al agregarlas, sin duplicarlas.
-- **Inventario como fuente de verdad por movimientos**: el historial (`StockMovement`) manda; los saldos son proyección; transferencias atómicas; reservas ≠ salidas físicas; ajustes con motivo/usuario/auditoría. (Diseño en el documento de dominio; **sin implementar tablas en esta fase**.)
+- **Inventario como fuente de verdad por movimientos**: el historial (`StockMovement`) manda; los saldos son proyección; transferencias atómicas; reservas ≠ salidas físicas; ajustes con motivo/usuario/auditoría. **Implementado en la Etapa 5 (core v8, `docs/INVENTORY.md`)**, con proyección reconstruible y control operativo por almacén.
 - Un pedido comercial no es una factura fiscal (§ facturación en el modelo de dominio), y la numeración fiscal respeta las reglas DGII aplicables (sin asumir secuencia independiente por sucursal).
 
 ## 11. Operación
 
 - **Despliegue**: un servicio Docker (`docker-compose.yml`), sin estado fuera del volumen montado (BDs + `uploads/`). El servidor no hace backups por sí solo: existe `scripts/backup.py` (copia consistente de central + tenants + uploads, manifiesto sha256, cifrado opcional con passphrase, rotación) que debe programarse externamente (cron); restaurar exige detener el servicio.
-- **Calidad**: CI en GitHub Actions con 4 suites (`smoke`, `impuestos606`, `tenant_isolation`, `vacation_fifo`) + sintaxis Python/JS. Las suites corren sobre copias temporales del árbol, nunca sobre las BDs vivas.
+- **Calidad**: CI en GitHub Actions con suites Python (`smoke`, `rbac_matrix`, `schema_migrations`, `core_contracts`, `backup_restore`, `organization`, `contacts`, `design_system`, `products`, `inventory`, `impuestos606`, `tenant_isolation`, `vacation_fifo`) + job de navegador (`ui_kit_browser`, `contacts_browser`, `products_browser`, `inventory_browser`) + sintaxis Python/JS. Las suites corren sobre copias temporales del árbol, nunca sobre las BDs vivas.
 - **Observabilidad actual**: health endpoint, auditoría central (best-effort) y eventos de landing sin retención — crecerán sin purga hasta que se defina una política (auditoría M8).
 
 ## 12. Decisiones cerradas y abiertas
@@ -166,10 +171,10 @@ Hoy los módulos **no se integran entre sí**: comparten tenant, settings, sesi�
 2. Monolito modular Python+JS vanilla; sin microservicios ni Redis sin necesidad demostrada.
 3. Company vive en el Core; el tenant no crea una segunda Company. Jerarquía `Company → Branch → Warehouse → WarehouseLocation` (§5.1) como modelo vigente e implementado (Etapa 2).
 4. Suscripción fail-closed con gracia readonly; instalación ≠ activación (toggle sin borrar datos).
-5. Dinero en enteros de unidades menores; historial de movimientos como fuente de verdad del inventario (cuando se implemente).
+5. Dinero en enteros de unidades menores; historial de movimientos como fuente de verdad del inventario, implementado en la Etapa 5 (core v8).
 6. Comercio electrónico como segunda etapa; **sin marketplace en esta fase**.
 7. **Identidad fiscal de la empresa con dueño único**: el `CompanyFiscalProfile` del tenant (separado de los contactos externos) absorbe el RNC y el nombre legal hoy repartidos entre `companies`, `settings.company` y `f606_tax_id` (modelo de dominio §2.1; adopción en la Etapa 3 del plan, sin reescribir históricos).
-8. **Adopción del dominio central por etapas** (fundación → contactos → catálogo → inventario → compras/ventas/finanzas) sin reescribir los módulos actuales; las referencias a usuarios del Core desde la BD del tenant se validan en aplicación (sin FKs entre archivos) y se comprueba acceso por sucursal/almacén siempre en backend.
+8. **Adopción del dominio central por etapas** (fundación → contactos → catálogo → inventario → compras/ventas/finanzas) sin reescribir los módulos actuales; las referencias a usuarios del Core desde la BD del tenant se validan en aplicación (sin FKs entre archivos) y se comprueba acceso por sucursal/almacén siempre en backend. Fundación, contactos, catálogo y (en rama) inventario ya implementados; compras/ventas/finanzas pendientes.
 
 **Abiertas** (decisiones o políticas aún no fijadas; su implementación va por etapas del plan)
 
