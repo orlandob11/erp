@@ -1,3 +1,6 @@
-# Dependencias de runtime fijadas (solo stdlib + cryptography para backups).
+# Dependencias de runtime fijadas.
 # cryptography: AES-256-GCM/PBKDF2 de scripts/backup.py (nunca cripto propio).
+# pillow: decodificacion/validacion real de imagenes JPG/PNG/WebP de Productos
+# (limites de dimensiones/pixeles y rechazo de archivos truncados/malformados).
 cryptography==45.0.7
+pillow==11.3.0

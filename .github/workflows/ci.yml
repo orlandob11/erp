@@ -11,7 +11,7 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
       - name: Sintaxis Python
-        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/impuestos/module.py modules/_template/module.py modules/contactos/module.py
+        run: python -m py_compile server.py import_existing.py modules/gastos/module.py modules/nomina/module.py modules/impuestos/module.py modules/_template/module.py modules/contactos/module.py modules/productos/module.py
       - name: Sintaxis JavaScript
         run: |
           node --check app/script.js
@@ -28,6 +28,7 @@ jobs:
           node --check modules/impuestos/app/script.js
           node --check modules/_template/app/script.js
           node --check modules/contactos/app/script.js
+          node --check modules/productos/app/script.js
       - name: Smoke test
         run: python tests/smoke.py
       - name: Matriz RBAC (Etapa 1 PR A)
@@ -44,6 +45,8 @@ jobs:
         run: python tests/contacts.py
       - name: Design System (etapa transversal)
         run: python tests/design_system.py
+      - name: Productos y servicios (Etapa 4)
+        run: python tests/products.py
       - name: Impuestos 606
         run: python tests/impuestos606.py
       - name: Aislamiento entre tenants
@@ -68,3 +71,5 @@ jobs:
         run: python tests/ui_kit_browser.py
       - name: Pruebas de navegador de Contactos (Chromium)
         run: python tests/contacts_browser.py
+      - name: Pruebas de navegador de Productos (Chromium)
+        run: python tests/products_browser.py

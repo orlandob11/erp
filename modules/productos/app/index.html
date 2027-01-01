@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Productos — ERP</title>
+<link rel="icon" href="/erp/modules/productos/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=2">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=14">
+<link rel="stylesheet" href="/erp/modules/productos/style.css?v=4">
+</head>
+<body>
+<div id="mainView">
+  <header class="topbar" data-erp-topbar data-title="Productos"></header>
+  <main class="wrap">
+    <section id="view-productos" aria-label="Productos">
+      <div class="seg" role="tablist" aria-label="Secciones de Productos">
+        <button type="button" role="tab" data-tab-seg="productos" class="active" aria-selected="true">Productos</button>
+        <button type="button" role="tab" data-tab-seg="categorias" aria-selected="false">Categorías</button>
+        <button type="button" role="tab" data-tab-seg="unidades" aria-selected="false">Unidades</button>
+        <button type="button" role="tab" data-tab-seg="listas" aria-selected="false">Listas</button>
+      </div>
+
+      <!-- Productos -->
+      <div data-tab-panel="productos" id="prodPanelProductos" role="tabpanel">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="prodSearch" type="search" placeholder="Buscar nombre, código o SKU…" autocomplete="off" aria-label="Buscar productos">
+          </div>
+          <button type="button" id="btnNewProduct" class="btn-primary btn-sm pr-admin hidden">＋ Nuevo producto</button>
+        </div>
+        <div class="pr-filters">
+          <select id="prodTypeFilter" aria-label="Filtrar por tipo">
+            <option value="">Todos los tipos</option>
+            <option value="product">Productos</option>
+            <option value="service">Servicios</option>
+          </select>
+          <select id="prodCategoryFilter" aria-label="Filtrar por categoría"><option value="">Todas las categorías</option></select>
+          <select id="prodActiveFilter" aria-label="Filtrar por estado">
+            <option value="">Todos</option>
+            <option value="true">Activos</option>
+            <option value="false">Inactivos</option>
+          </select>
+        </div>
+        <div id="prodBanner" class="banner error hidden" role="alert"></div>
+        <div id="prodList" class="pr-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="prodPager"></div>
+      </div>
+
+      <!-- Categorias -->
+      <div data-tab-panel="categorias" class="hidden" id="prodPanelCategorias" role="tabpanel">
+        <div class="section-head" style="margin-bottom:10px"><span class="spacer"></span>
+          <button type="button" id="btnNewCategory" class="btn-primary btn-sm pr-admin hidden">＋ Nueva categoría</button></div>
+        <div id="catBanner" class="banner error hidden" role="alert"></div>
+        <div id="catList" class="pr-list" aria-live="polite"></div>
+      </div>
+
+      <!-- Unidades -->
+      <div data-tab-panel="unidades" class="hidden" id="prodPanelUnidades" role="tabpanel">
+        <div class="card">
+          <h3>Conversor de unidades</h3>
+          <p class="hint">Solo convierte unidades de la misma dimensión (factor exacto decimal).</p>
+          <div class="pr-conv">
+            <label>Cantidad<input id="convQty" inputmode="decimal" value="1" aria-label="Cantidad a convertir"></label>
+            <label>De<select id="convFrom" aria-label="Unidad de origen"></select></label>
+            <label>A<select id="convTo" aria-label="Unidad de destino"></select></label>
+            <button type="button" id="btnConvert" class="btn-primary btn-sm">Convertir</button>
+          </div>
+          <p id="convResult" class="hint" role="status"></p>
+        </div>
+        <div class="section-head" style="margin-bottom:10px"><span class="spacer"></span>
+          <button type="button" id="btnNewUnit" class="btn-primary btn-sm pr-admin hidden">＋ Nueva unidad</button></div>
+        <div id="unitBanner" class="banner error hidden" role="alert"></div>
+        <div id="unitList" class="pr-list" aria-live="polite"></div>
+      </div>
+
+      <!-- Listas de precios -->
+      <div data-tab-panel="listas" class="hidden" id="prodPanelListas" role="tabpanel">
+        <div class="section-head" style="margin-bottom:10px"><span class="spacer"></span>
+          <button type="button" id="btnNewPriceList" class="btn-primary btn-sm pr-admin hidden">＋ Nueva lista</button></div>
+        <div id="plBanner" class="banner error hidden" role="alert"></div>
+        <div id="plList" class="pr-list" aria-live="polite"></div>
+      </div>
+
+      <p class="form-err hidden" id="prodErr" role="alert"></p>
+    </section>
+  </main>
+  <button type="button" id="btnFabProduct" class="fab pr-fab pr-admin hidden" aria-label="Nuevo producto" title="Nuevo producto">
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Productos"></nav>
+</div>
+
+<div id="prodFormSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="prodFormTitle">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="prodFormTitle">Nuevo producto</h3>
+    <form id="prProdForm">
+      <label>Nombre<input id="prProdName" name="name" required maxlength="160" autocomplete="off"></label>
+      <label>Descripción<textarea id="prProdDescription" name="description" rows="2" maxlength="600"></textarea></label>
+      <div class="row-2">
+        <label>Código interno<input id="prProdCode" name="code" maxlength="60"></label>
+        <label>Tipo<select id="prProdType" name="type">
+          <option value="product">Producto</option>
+          <option value="service">Servicio</option>
+        </select></label>
+      </div>
+      <div class="row-2">
+        <label>Categoría<select id="prProdCategory" name="category_id"></select></label>
+        <label>Unidad base<select id="prProdUnit" name="unit_id" required></select></label>
+      </div>
+      <label class="check-row hidden" id="prProdActiveRow"><input type="checkbox" id="prProdActive" name="active" checked><span>Activo</span></label>
+      <div class="pr-form-images" id="prProdImagesBox">
+        <div class="pr-form-images-head">
+          <span class="pr-form-images-title">Imagen principal y galería</span>
+          <span class="hint" id="prProdImageHint">Sin imágenes</span>
+        </div>
+        <div id="prProdImagePreviews" class="pr-image-preview-grid"></div>
+        <input type="file" id="prProdImageInput" accept="image/jpeg,image/png,image/webp" multiple class="hidden">
+        <button type="button" class="btn-ghost btn-sm" id="btnProdImagePick">＋ Agregar imágenes</button>
+        <p class="pr-upload-note">JPG, PNG o WebP · máx. 4 MB por imagen · hasta 10 imágenes. La primera será la principal; puedes cambiarla.</p>
+        <p class="form-err hidden" id="prProdImageErr" role="alert"></p>
+      </div>
+      <p class="form-err hidden" id="prProdFormErr" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost btn-sm" id="btnCancelProdSheet">Cancelar</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn-primary btn-sm" id="btnSaveProdSheet" data-form-save>Crear producto</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="prodDetailSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="prodDetailTitle">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="prodDetailTitle">Detalle del producto</h3>
+    <div id="prodDetailBody"><p class="hint">Cargando…</p></div>
+  </div>
+</div>
+
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=7"></script>
+<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit-ds.js?v=2"></script>
+<script src="/erp/app/spa.js?v=16"></script>
+<script src="/erp/modules/productos/script.js?v=4"></script>
+</body>
+</html>

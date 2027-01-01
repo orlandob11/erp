@@ -172,7 +172,7 @@ def main():
     conn = open_db(srv, "co_fresh")
     srv._init_tenant(conn, "co_fresh")
     vs = versions(conn)
-    check("fresco: versiones registradas", vs.get("core") == 5 and vs.get("gastos") == 4
+    check("fresco: versiones registradas", vs.get("core") == 7 and vs.get("gastos") == 4
           and vs.get("nomina") == 2 and vs.get("impuestos") == 3, vs)
     check("fresco: pay_periods con tipo/titulo/fecha",
           {"tipo", "titulo", "fecha"} <= cols(conn, "pay_periods"), cols(conn, "pay_periods"))

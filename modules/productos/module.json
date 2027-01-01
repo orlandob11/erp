@@ -1,0 +1,16 @@
+{
+  "id": "productos",
+  "name": "Productos",
+  "version": "1.0.0",
+  "description": "Catálogo central de productos y servicios con imagen principal y galería: categorías jerárquicas, variantes con atributos, unidades de medida con conversiones exactas, listas de precios y precios por variante con vigencia.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 20,
+  "shortcuts": [
+    {"id": "nuevo-producto", "label": "Nuevo producto", "icon": "file", "url": "/erp/modules/productos/?accion=nuevo"},
+    {"id": "categorias", "label": "Categorías", "icon": "list", "url": "/erp/modules/productos/?accion=categorias"},
+    {"id": "unidades", "label": "Unidades", "icon": "ruler", "url": "/erp/modules/productos/?accion=unidades"},
+    {"id": "listas", "label": "Listas de precios", "icon": "receipt", "url": "/erp/modules/productos/?accion=listas"}
+  ]
+}

@@ -120,7 +120,7 @@ def main():
           and "playwright install --with-deps chromium" in ci_yml and "tests/ui_kit_browser.py" in ci_yml)
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
                 "modules/impuestos/app/index.html", "modules/_template/app/index.html",
-                "modules/contactos/app/index.html"):
+                "modules/contactos/app/index.html", "modules/productos/app/index.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("kit-ds.js cargado tras kit.js en %s" % rel,
               "kit-ds.js?v=2" in html and html.index("kit.js?v=20") < html.index("kit-ds.js?v=2"))

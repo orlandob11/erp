@@ -18,6 +18,20 @@ spec = importlib.util.spec_from_file_location("nommod", os.path.join(ROOT, "modu
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
+# Fecha de referencia fija: los fixtures usan 2026 y el devengo depende de
+# date.today(); congelarla evita fallos deterministas por el cambio de ano
+# calendario en runners UTC (p. ej. 1-ene-2027 agrega un ano adicional).
+from datetime import date as _RealDate
+
+
+class _FixedDate(_RealDate):
+    @classmethod
+    def today(cls):
+        return cls(2026, 12, 31)
+
+
+mod._date = _FixedDate
+
 fails = []
 
 
