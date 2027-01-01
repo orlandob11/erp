@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=14">
-<link rel="stylesheet" href="/erp/modules/productos/style.css?v=1">
+<link rel="stylesheet" href="/erp/modules/productos/style.css?v=2">
 </head>
 <body>
 <div id="mainView">
@@ -88,7 +88,40 @@
       <p class="form-err hidden" id="prodErr" role="alert"></p>
     </section>
   </main>
+  <button type="button" id="btnFabProduct" class="fab pr-fab pr-admin hidden" aria-label="Nuevo producto" title="Nuevo producto">
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
   <nav class="module-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Productos"></nav>
+</div>
+
+<div id="prodFormSheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="prodFormTitle">
+    <div class="sheet-grip"></div>
+    <button type="button" class="sheet-close" data-sheet-close aria-label="Cerrar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <h3 id="prodFormTitle">Nuevo producto</h3>
+    <form id="prProdForm">
+      <label>Nombre<input id="prProdName" name="name" required maxlength="160" autocomplete="off"></label>
+      <label>Descripción<textarea id="prProdDescription" name="description" rows="2" maxlength="600"></textarea></label>
+      <div class="row-2">
+        <label>Código interno<input id="prProdCode" name="code" maxlength="60"></label>
+        <label>Tipo<select id="prProdType" name="type">
+          <option value="product">Producto</option>
+          <option value="service">Servicio</option>
+        </select></label>
+      </div>
+      <div class="row-2">
+        <label>Categoría<select id="prProdCategory" name="category_id"></select></label>
+        <label>Unidad base<select id="prProdUnit" name="unit_id" required></select></label>
+      </div>
+      <label class="check-row hidden" id="prProdActiveRow"><input type="checkbox" id="prProdActive" name="active" checked><span>Activo</span></label>
+      <p class="form-err hidden" id="prProdFormErr" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost btn-sm" id="btnCancelProdSheet">Cancelar</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn-primary btn-sm" id="btnSaveProdSheet" data-form-save>Crear producto</button>
+      </div>
+    </form>
+  </div>
 </div>
 
 <div id="prodDetailSheet" class="sheet-backdrop hidden">
@@ -105,6 +138,6 @@
 <script src="/erp/app/kit.js?v=20"></script>
 <script src="/erp/app/kit-ds.js?v=2"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/modules/productos/script.js?v=1"></script>
+<script src="/erp/modules/productos/script.js?v=2"></script>
 </body>
 </html>

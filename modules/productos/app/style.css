@@ -37,3 +37,12 @@
   .pr-item{padding:16px}
   .pr-item .item-title{font-size:1.06rem}
 }
+/* Boton flotante movil para alta rapida de producto (solo admin, pestana Productos) */
+.pr-fab{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 15px)}
+.pr-fab .ico{width:26px;height:26px}
+@media (max-width:899px){
+  .search-row #btnNewProduct{display:none}
+}
+@media (min-width:900px){
+  .pr-fab{display:none}
+}

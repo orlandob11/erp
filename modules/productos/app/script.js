@@ -17,6 +17,7 @@ let lookupsLoaded = false;
 let currentTab = "productos";
 let tabReady = false;
 let prodOpenOnce = false;
+let editingProduct = null;
 
 function fmtMoney(cents) {
   return currency + " " + (Number(cents || 0) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -173,65 +174,33 @@ async function toggleProductActive(p) {
 
 async function openProductModal(p) {
   await ensureLookups(true);
+  editingProduct = p || null;
   const isEdit = !!p;
-  const catOpts = '<option value="">Sin categoría</option>' + categoriesCache.filter((c) => c.active || (p && p.category_id === c.id))
-    .map((c) => '<option value="' + esc(c.id) + '"' + (p && p.category_id === c.id ? " selected" : "") + ">" + esc(c.name) + (c.active ? "" : " (inactiva)") + "</option>").join("");
+  const catSel = $("#prProdCategory"), unitSel = $("#prProdUnit");
+  if (!catSel || !unitSel) return;
+  catSel.innerHTML = '<option value="">Sin categoría</option>' + categoriesCache
+    .filter((c) => c.active || (p && p.category_id === c.id))
+    .map((c) => '<option value="' + esc(c.id) + '">' + esc(c.name) + (c.active ? "" : " (inactiva)") + "</option>").join("");
   const unitOpts = unitsCache.filter((u) => u.active || (p && p.unit_id === u.id))
-    .map((u) => '<option value="' + esc(u.id) + '"' + (p && p.unit_id === u.id ? " selected" : "") + ">" + esc(u.name) + " (" + esc(u.code) + ")" + (u.active ? "" : " (inactiva)") + "</option>").join("");
+    .map((u) => '<option value="' + esc(u.id) + '">' + esc(u.name) + " (" + esc(u.code) + ")" + (u.active ? "" : " (inactiva)") + "</option>").join("");
   if (!unitOpts) { toast("No hay unidades de medida activas. Crea una en Unidades.", true); return; }
-  const bodyHTML = '<form id="prProdForm">'
-    + '<label>Nombre<input name="name" required maxlength="160" value="' + esc(p ? p.name : "") + '" autocomplete="off" autofocus></label>'
-    + '<label>Descripción<textarea name="description" rows="2" maxlength="600">' + esc(p ? p.description : "") + "</textarea></label>"
-    + '<div class="row-2"><label>Código interno<input name="code" maxlength="60" value="' + esc(p ? p.code : "") + '"></label>'
-    + '<label>Tipo<select name="type"><option value="product"' + (!p || p.type === "product" ? " selected" : "") + '>Producto</option><option value="service"' + (p && p.type === "service" ? " selected" : "") + ">Servicio</option></select></label></div>"
-    + '<div class="row-2"><label>Categoría<select name="category_id">' + catOpts + "</select></label>"
-    + '<label>Unidad base<select name="unit_id" required>' + unitOpts + "</select></label></div>"
-    + (isEdit ? '<label class="check-row"><input type="checkbox" name="active"' + (p.active ? " checked" : "") + '><span>Activo</span></label>' : "")
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-primary btn-sm" data-form-save>' + (isEdit ? "Guardar" : "Crear producto") + "</button></div></form>";
-  ERP.modal({
-    title: isEdit ? "Editar producto" : "Nuevo producto",
-    bodyHTML: bodyHTML,
-    size: "sm",
-    onMount: (panel, close) => {
-      const form = panel.querySelector("#prProdForm");
-      const errP = panel.querySelector("[data-form-err]");
-      const saveBtn = panel.querySelector("[data-form-save]");
-      panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        errP.classList.add("hidden");
-        const fd = new FormData(form);
-        const name = String(fd.get("name") || "").trim();
-        if (!name) { errP.textContent = "El nombre es requerido."; errP.classList.remove("hidden"); return; }
-        const body = {
-          name: name, description: String(fd.get("description") || "").trim(),
-          code: String(fd.get("code") || "").trim(), type: String(fd.get("type") || "product"),
-          category_id: String(fd.get("category_id") || ""), unit_id: String(fd.get("unit_id") || ""),
-        };
-        if (isEdit) { body.active = form.querySelector('[name="active"]').checked; body.base_updated_at = p.updated_at; }
-        ERP.setBtnLoading(saveBtn, true, "Guardando…");
-        try {
-          const res = await api(isEdit ? "/erp/api/products/" + p.id : "/erp/api/products", {method: isEdit ? "PATCH" : "POST", body: body});
-          ERP.setBtnLoading(saveBtn, false);
-          close(true);
-          toast(isEdit ? "Producto actualizado." : "Producto creado.");
-          lookupsLoaded = false;
-          await loadProducts();
-          const pid = isEdit ? p.id : (res.product || {}).id;
-          if (pid && (isEdit ? !$("#prodDetailSheet").classList.contains("hidden") : true)) {
-            if (!isEdit) { openProductDetail(pid).catch(() => {}); }
-            else { await openProductDetail(pid); }
-          }
-        } catch (err) {
-          ERP.setBtnLoading(saveBtn, false);
-          errP.textContent = err && err.message ? err.message : String(err);
-          errP.classList.remove("hidden");
-        }
-      });
-    },
-  });
+  unitSel.innerHTML = unitOpts;
+  $("#prodFormTitle").textContent = isEdit ? "Editar producto" : "Nuevo producto";
+  $("#prProdName").value = p ? (p.name || "") : "";
+  $("#prProdDescription").value = p ? (p.description || "") : "";
+  $("#prProdCode").value = p ? (p.code || "") : "";
+  $("#prProdType").value = p && p.type === "service" ? "service" : "product";
+  catSel.value = p && p.category_id ? p.category_id : "";
+  unitSel.value = p && p.unit_id ? p.unit_id : ((unitsCache.find((u) => u.active) || {}).id || "");
+  if (!unitSel.value) unitSel.selectedIndex = 0;
+  $("#prProdActiveRow").classList.toggle("hidden", !isEdit);
+  $("#prProdActive").checked = isEdit ? !!p.active : true;
+  const errP = $("#prProdFormErr");
+  errP.classList.add("hidden"); errP.textContent = "";
+  const saveBtn = $("#btnSaveProdSheet");
+  ERP.setBtnLoading(saveBtn, false);
+  saveBtn.textContent = isEdit ? "Guardar" : "Crear producto";
+  openSheet("prodFormSheet");
 }
 
 async function openProductDetail(id) {
@@ -784,6 +753,12 @@ async function deletePriceList(l) {
 }
 
 /* ================= INIT / TABS ================= */
+function syncProductFab() {
+  const fab = $("#btnFabProduct");
+  if (!fab) return;
+  fab.classList.toggle("hidden", !isAdmin || currentTab !== "productos");
+}
+
 function loadTab(id) {
   if (id === "categorias") return loadCategories();
   if (id === "unidades") return loadUnits();
@@ -796,6 +771,45 @@ $("#prodSearch").addEventListener("input", () => { prodPage = 1; loadProducts().
   if (el) el.addEventListener("change", () => { prodPage = 1; loadProducts().catch(prErr); });
 });
 $("#btnNewProduct").addEventListener("click", () => openProductModal(null).catch(prErr));
+$("#btnFabProduct").addEventListener("click", () => openProductModal(null).catch(prErr));
+$("#btnCancelProdSheet").addEventListener("click", () => closeSheet("prodFormSheet"));
+$("#prProdForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const p = editingProduct;
+  const isEdit = !!p;
+  const errP = $("#prProdFormErr");
+  errP.classList.add("hidden"); errP.textContent = "";
+  const fd = new FormData(e.currentTarget);
+  const name = String(fd.get("name") || "").trim();
+  if (!name) { errP.textContent = "El nombre es requerido."; errP.classList.remove("hidden"); return; }
+  const body = {
+    name: name, description: String(fd.get("description") || "").trim(),
+    code: String(fd.get("code") || "").trim(), type: String(fd.get("type") || "product"),
+    category_id: String(fd.get("category_id") || ""), unit_id: String(fd.get("unit_id") || ""),
+  };
+  if (isEdit) { body.active = $("#prProdActive").checked; body.base_updated_at = p.updated_at; }
+  const saveBtn = $("#btnSaveProdSheet");
+  const detailWasOpen = !$("#prodDetailSheet").classList.contains("hidden");
+  ERP.setBtnLoading(saveBtn, true, "Guardando…");
+  try {
+    const res = await api(isEdit ? "/erp/api/products/" + p.id : "/erp/api/products",
+                          {method: isEdit ? "PATCH" : "POST", body: body});
+    ERP.setBtnLoading(saveBtn, false);
+    closeSheet("prodFormSheet");
+    toast(isEdit ? "Producto actualizado." : "Producto creado.");
+    lookupsLoaded = false;
+    await loadProducts();
+    const pid = isEdit ? p.id : (res.product || {}).id;
+    if (pid && (!isEdit || detailWasOpen)) {
+      if (!isEdit) { openProductDetail(pid).catch(() => {}); }
+      else { await openProductDetail(pid); }
+    }
+  } catch (err) {
+    ERP.setBtnLoading(saveBtn, false);
+    errP.textContent = err && err.message ? err.message : String(err);
+    errP.classList.remove("hidden");
+  }
+});
 $("#btnNewCategory").addEventListener("click", () => openCategoryModal(null).catch(prErr));
 $("#btnNewUnit").addEventListener("click", () => openUnitModal(null).catch(prErr));
 $("#btnNewPriceList").addEventListener("click", () => openPriceListModal(null).catch(prErr));
@@ -819,17 +833,21 @@ $("#btnConvert").addEventListener("click", () => { runConversion(); });
   }
   ERP.initModuleTabs({
     tabs: [
-      {id: "productos", label: "Productos", icon: "file", go: () => loadTab("productos")},
-      {id: "categorias", label: "Categorías", icon: "list", go: () => loadTab("categorias")},
-      {id: "unidades", label: "Unidades", icon: "ruler", go: () => loadTab("unidades")},
-      {id: "listas", label: "Listas", icon: "receipt", go: () => loadTab("listas")},
+      {id: "productos", label: "Productos", icon: "file"},
+      {id: "categorias", label: "Categorías", icon: "list"},
+      {id: "unidades", label: "Unidades", icon: "ruler"},
+      {id: "listas", label: "Listas", icon: "receipt"},
     ],
     onTab: (id) => {
-      if (!tabReady || currentTab !== id) { tabReady = true; currentTab = id; loadTab(id).catch(prErr); }
+      if (!tabReady || currentTab !== id) { tabReady = true; currentTab = id; syncProductFab(); loadTab(id).catch(prErr); }
+      else syncProductFab();
     },
   });
   const accion = new URLSearchParams(location.search).get("accion") || "";
-  if (accion === "nuevo") setTimeout(() => $("#btnNewProduct").click(), 350);
+  if (accion === "nuevo") setTimeout(() => {
+    const trigger = ($("#btnNewProduct") && $("#btnNewProduct").getClientRects().length) ? $("#btnNewProduct") : $("#btnFabProduct");
+    if (trigger && trigger.getClientRects().length) trigger.click(); else openProductModal(null).catch(prErr);
+  }, 350);
   else if (accion === "categorias") setTimeout(() => ERP.setActiveTab && ERP.setActiveTab("categorias"), 150);
   else if (accion === "unidades") setTimeout(() => ERP.setActiveTab && ERP.setActiveTab("unidades"), 150);
   else if (accion === "listas") setTimeout(() => ERP.setActiveTab && ERP.setActiveTab("listas"), 150);

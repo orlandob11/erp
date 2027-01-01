@@ -53,13 +53,13 @@ No existen endpoints de stock, movimientos, reservas ni transferencias.
 
 ## 4. Módulo e interfaz (`modules/productos/`)
 
-- **Navegación:** módulo principal independiente en el Home (orden 20, icono propio `icon-512.png` caja/etiqueta), no dentro de Cuenta. Pestañas (`.seg` escritorio + `moduleTabbar` móvil): **Productos · Categorías · Unidades · Listas**.
-- **Design System:** orden normativo de assets (`design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=14`, `style.css` propio mínimo; `kit.js?v=20`, `kit-ds.js?v=2`, `spa.js?v=16`, script del módulo) y componentes compartidos: `.wrap`, `.seg`+`ERP.initModuleTabs`, `.item`, `.card`, `.sheet`, `ERP.modal`, `ERP.menu`, `ERP.paginator`, `ERP.setBtnLoading`, `.empty`, `.skel`, `.banner`, `confirmDialog`, `toast`.
-- **Productos:** buscador + filtros (tipo, categoría, activo), listado paginado, detalle en sheet con variantes/atributos/precios/vigencias, alta/edición en `ERP.modal`, menú de acciones, desactivar/activar con confirmación.
+- **Navegación:** módulo principal independiente en el Home (orden 20, icono propio `icon-512.png`: caja isométrica blanca con insignia ámbar de etiqueta de precio), no dentro de Cuenta. Pestañas (`.seg` escritorio + `moduleTabbar` móvil): **Productos · Categorías · Unidades · Listas**; ambas navegaciones cambian el panel activo y el FAB contextual.
+- **Design System:** orden normativo de assets (`design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=14`, `style.css` propio mínimo; `kit.js?v=20`, `kit-ds.js?v=2`, `spa.js?v=16`, script del módulo) y componentes compartidos: `.wrap`, `.seg`+`ERP.initModuleTabs`, `.item`, `.card`, `.sheet`/`openSheet`, `.fab`, `ERP.modal`, `ERP.menu`, `ERP.paginator`, `ERP.setBtnLoading`, `.empty`, `.skel`, `.banner`, `confirmDialog`, `toast`.
+- **Productos:** buscador + filtros (tipo, categoría, activo), listado paginado, detalle en sheet con variantes/atributos/precios/vigencias, **alta/edición en bottom sheet del kit** (`#prodFormSheet`, reutilizado para crear y editar; en móvil se ancla al borde inferior y en escritorio se centra como `.sheet`), menú de acciones, desactivar/activar con confirmación. En móvil (<900 px) el alta rápida se ofrece mediante **FAB** (`#btnFabProduct`) solo para administradores en la pestaña Productos, ocultando el botón de cabecera duplicado; en escritorio se usa el botón de cabecera. Variantes, precios, categorías, unidades y listas conservan `ERP.modal`.
 - **Categorías:** árbol con sangría, alta/edición con padre, borrado protegido con aviso.
 - **Unidades:** listado con dimensión/factor, alta/edición (factor/dimensión bloqueados al editar), borrado protegido y **conversor** funcional.
 - **Listas de precios:** CRUD con predeterminada única.
-- **Estados:** skeletons en la carga inicial, `.empty` en vacío/sin resultados, banner de error con «Reintentar», errores de validación dentro del modal.
+- **Estados:** skeletons en la carga inicial, `.empty` en vacío/sin resultados, banner de error con «Reintentar», errores de validación dentro del sheet/modal.
 - **Permisos:** un miembro ve catálogo y detalle en solo lectura (sin botones ni menús de administración); el backend rechaza mutaciones con 403 y el intento queda auditado.
 
 ## 5. Decisiones tomadas no explícitas en el contrato
@@ -77,7 +77,7 @@ No existen endpoints de stock, movimientos, reservas ni transferencias.
 ## 6. Pruebas
 
 - **Dominio (`tests/products.py`, en CI job smoke):** migración v6 (fresco/v5→v6/idempotente/interrumpida/rollback/fk), servicios vs productos, variante predeterminada, múltiples variantes con atributos/SKU/barcode únicos y edición, categorías jerárquicas sin ciclos y borrado protegido, unidades compatibles/incompatibles y conversiones exactas Decimal, inmutabilidad de factor, listas con predeterminada única, precios en centavos con vigencias/solapamientos y concurrencia real, paginación/búsqueda/filtros, permisos admin/miembro, aislamiento entre tenants, auditoría durable y ausencia de inventario.
-- **Navegador (`tests/products_browser.py`, Playwright/Chromium, en CI job `ui-kit-browser`):** acceso y carga sin errores JS, listado/búsqueda/filtros, alta/edición en modal, variantes con atributos, precios con formato y error de solapamiento, menú contextual, categorías, unidades + conversor, listas de precios, estados vacío/error/reintento, responsive 320/390/768/1280 sin desbordamiento, teclado/foco/Escape y permisos admin/miembro.
+- **Navegador (`tests/products_browser.py`, Playwright/Chromium, en CI job `ui-kit-browser`):** acceso y carga sin errores JS, icono propio PNG, listado/búsqueda/filtros, alta/edición en bottom sheet (incluido anclaje inferior móvil y foco inicial), FAB móvil solo admin en pestaña Productos y oculto en escritorio/otras pestañas, cambio de pestañas en `moduleTabbar`, variantes con atributos, precios con formato y error de solapamiento, menú contextual, categorías, unidades + conversor, listas de precios, estados vacío/error/reintento, responsive 320/390/768/1280 sin desbordamiento, teclado/foco/Escape y permisos admin/miembro.
 
 ## 7. Fuera de alcance (etapas posteriores)
 

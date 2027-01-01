@@ -3,11 +3,12 @@
 
 Sobre una copia aislada del ERP (datos ficticios):
 acceso al modulo sin errores JS, listado/busqueda/filtros, alta/edicion de
-productos, variantes con atributos, precios por lista con vigencia y error
-de solapamiento, categorias (crear/editar/borrado protegido), unidades con
-conversor, listas de precios, estados vacios/error/reintento, responsive
-320/390/768/1280 sin desbordamiento horizontal, navegacion movil/escritorio,
-teclado/foco/Escape y permisos admin vs miembro.
+productos (bottom sheet), FAB movil, variantes con atributos, precios por lista
+con vigencia y error de solapamiento, categorias (crear/editar/borrado
+protegido), unidades con conversor, listas de precios, estados
+vacios/error/reintento, icono propio, responsive 320/390/768/1280 sin
+desbordamiento horizontal, navegacion movil/escritorio, teclado/foco/Escape y
+permisos admin vs miembro.
 
 Uso:  python3 tests/products_browser.py
 Si Playwright/Chromium no estan instalados, se omite (codigo 0).
@@ -126,6 +127,12 @@ def main():
             check("producto simple muestra variante interna y metadatos",
                   "1 variante(s)" in page.locator("#prodList .item", has_text="Teclado Mecánico").first.inner_text(),
                   page.locator("#prodList .item", has_text="Teclado Mecánico").first.inner_text())
+            _ico = ctx.request.get(B + "/modules/productos/icon-512.png")
+            check("imagen/icono propio de Productos carga como PNG",
+                  _ico.ok and "image/png" in (_ico.headers.get("content-type") or "") and len(_ico.body()) > 1500,
+                  (_ico.status, _ico.headers.get("content-type")))
+            check("FAB oculto en escritorio; alta usa boton de cabecera",
+                  page.locator("#btnNewProduct").is_visible() and not page.locator("#btnFabProduct").is_visible())
 
             # --- busqueda y filtros ---
             page.fill("#prodSearch", "Monitor")
@@ -151,19 +158,21 @@ def main():
             page.select_option("#prodCategoryFilter", "")
             page.wait_for_timeout(450)
 
-            # --- alta de producto en modal ---
+            # --- alta de producto en bottom sheet ---
             page.click("#btnNewProduct")
             page.wait_for_timeout(250)
-            prod_dlg = page.locator('.dialog[role="dialog"]', has=page.locator("#prProdForm"))
-            check("alta abre ERP.modal con foco en el primer campo",
+            prod_dlg = page.locator('#prodFormSheet .sheet[role="dialog"]')
+            check("alta abre sheet (no dialogo clasico) con foco en el primer campo",
                   prod_dlg.count() == 1 and prod_dlg.is_visible()
+                  and page.locator('#prProdForm').is_visible()
+                  and page.locator('.dialog-backdrop .dialog[role="dialog"]', has=page.locator("#prProdForm")).count() == 0
                   and page.evaluate("document.activeElement && document.activeElement.getAttribute('name')") == "name",
                   page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0,100)"))
             page.fill('#prProdForm [name="name"]', "Mouse Inalámbrico")
             page.fill('#prProdForm [name="code"]', "MOU-01")
             page.select_option('#prProdForm [name="category_id"]', cat_id)
             page.select_option('#prProdForm [name="unit_id"]', "uom_und")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(700)
             check("alta crea producto y abre su detalle",
                   page.locator("#prodDetailSheet").is_visible()
@@ -177,7 +186,7 @@ def main():
             page.fill('#prVarForm [name="sku"]', "MOU-BK")
             page.fill(".pr-attr-k", "color")
             page.fill(".pr-attr-v", "Negro")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(700)
             vtxt = page.locator("#prodDetailBody .pr-variant").all_inner_texts()
             check("variante creada con atributo visible en detalle",
@@ -188,7 +197,7 @@ def main():
             page.fill('#prVarForm [name="name"]', "Dup")
             page.fill(".pr-attr-k", "color")
             page.fill(".pr-attr-v", "Negro")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(500)
             check("variante duplicada muestra error en el modal y no cierra",
                   page.locator("#prVarForm").count() == 1 and page.locator("#prVarForm [data-form-err]").is_visible(),
@@ -205,7 +214,7 @@ def main():
                   and page.locator('#prPriceForm [name="price_list_id"] option').count() >= 1)
             page.fill('#prPriceForm [name="price"]', "1500.50")
             page.fill('#prPriceForm [name="valid_from"]', "2026-01-01")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(700)
             check("precio creado visible formateado en el detalle",
                   "1,500.50" in page.locator("#prodDetailBody .pr-price-row").first.inner_text()
@@ -214,7 +223,7 @@ def main():
             page.click("[data-pd-addprice]")
             page.wait_for_timeout(200)
             page.fill('#prPriceForm [name="price"]', "1600.00")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(500)
             check("precio solapado muestra error en modal y no cierra",
                   page.locator("#prPriceForm").count() == 1 and page.locator("#prPriceForm [data-form-err]").is_visible(),
@@ -226,7 +235,7 @@ def main():
             page.locator("[data-var-edit]").last.click()
             page.wait_for_timeout(250)
             page.fill('#prVarForm [name="name"]', "Negro Mate")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(700)
             check("editar variante actualiza detalle",
                   "Negro Mate" in page.locator("#prodDetailBody").inner_text())
@@ -243,9 +252,13 @@ def main():
                   page.locator(".popover[role=menu]").count() == 1
                   and all(any(x in i for i in mitems) for x in ("Editar", "Ver detalle", "Desactivar")), mitems)
             page.locator(".popover .menu-item", has_text="Editar").click()
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(300)
+            check("editar producto reutiliza el bottom sheet con datos cargados",
+                  page.locator('#prodFormSheet .sheet').is_visible()
+                  and page.locator("#prodFormTitle").inner_text() == "Editar producto"
+                  and page.locator('#prProdForm [name="name"]').input_value() == "Mouse Inalámbrico")
             page.fill('#prProdForm [name="name"]', "Mouse Inalámbrico Pro")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(700)
             check("editar producto desde menu actualiza lista",
                   "Mouse Inalámbrico Pro" in page.locator("#prodList .item-title").first.inner_text()
@@ -259,7 +272,7 @@ def main():
             page.click("#btnNewCategory")
             page.wait_for_timeout(250)
             page.fill('#prCatForm [name="name"]', "Periféricos")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(600)
             check("crear categoria aparece en lista", any(t.strip() == "Periféricos" for t in page.locator("#catList .item-title").all_inner_texts()))
             # eliminar categoria en uso -> error
@@ -302,7 +315,7 @@ def main():
             page.fill('#prUnitForm [name="name"]', "Docena")
             page.fill('#prUnitForm [name="dimension"]', "cantidad")
             page.fill('#prUnitForm [name="factor_to_base"]', "12")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(600)
             check("crear unidad DOC visible", "Docena" in page.locator("#unitList").inner_text())
             page.locator("#unitList .item", has_text="Docena").first.locator("[data-unit-edit]").click()
@@ -311,7 +324,7 @@ def main():
                   page.locator('#prUnitForm [name="factor_to_base"]').is_disabled()
                   and page.locator('#prUnitForm [name="dimension"]').is_disabled())
             page.fill('#prUnitForm [name="name"]', "Docena (12 u.)")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(600)
             check("editar unidad actualiza nombre", "Docena (12 u.)" in page.locator("#unitList").inner_text())
             page.locator("#unitList .item", has_text="Docena (12 u.)").first.locator("[data-unit-del]").click()
@@ -328,7 +341,7 @@ def main():
             page.click("#btnNewPriceList")
             page.wait_for_timeout(250)
             page.fill('#prPlForm [name="name"]', "Mayorista")
-            page.click('[data-form-save]')
+            page.click('[data-form-save]:visible')
             page.wait_for_timeout(600)
             check("crear lista Mayorista", "Mayorista" in page.locator("#plList").inner_text())
             page.locator("#plList .item", has_text="Mayorista").first.locator("[data-pl-del]").click()
@@ -365,10 +378,40 @@ def main():
                 wrap_ok = page.evaluate("(() => { const r = document.querySelector('.wrap').getBoundingClientRect(); return r.width <= window.innerWidth + 1 && r.left >= -1; })()")
                 if w >= 900:
                     nav_ok = page.locator('.seg [data-tab-seg="productos"]').is_visible()
+                    add_ok = page.locator("#btnNewProduct").is_visible() and not page.locator("#btnFabProduct").is_visible()
                 else:
                     nav_ok = page.locator("#moduleTabbar").is_visible() and page.locator("#moduleTabbar button, #moduleTabbar .tab-item").count() >= 4
-                controls = page.locator("#prodSearch").is_visible() and page.locator("#btnNewProduct").is_visible() and nav_ok
+                    add_ok = page.locator("#btnFabProduct").is_visible() and not page.locator("#btnNewProduct").is_visible()
+                controls = page.locator("#prodSearch").is_visible() and add_ok and nav_ok
                 check("responsive %dpx sin desbordamiento horizontal" % w, over <= 0 and wrap_ok and controls, (over, wrap_ok, controls))
+            # --- movil: FAB abre bottom sheet anclado abajo ---
+            page.set_viewport_size({"width": 390, "height": 780})
+            goto_products()
+            page.click("#btnFabProduct")
+            page.wait_for_timeout(350)
+            m = page.evaluate("""() => {
+                const bd = document.querySelector('#prodFormSheet');
+                const s = bd && bd.querySelector('.sheet');
+                if (!s) return null;
+                const r = s.getBoundingClientRect();
+                const cs = getComputedStyle(s);
+                return {visible: !bd.classList.contains('hidden'), top: r.top, bottom: r.bottom,
+                        left: r.left, width: r.width, vh: innerHeight, vw: innerWidth,
+                        radiusBottom: cs.borderBottomLeftRadius, radiusTop: cs.borderTopLeftRadius,
+                        active: document.activeElement && document.activeElement.id};
+            }""")
+            check("movil: FAB abre bottom sheet anclado al borde inferior",
+                  m and m["visible"] and abs(m["bottom"] - m["vh"]) <= 2
+                  and m["width"] >= m["vw"] - 2 and m["left"] <= 1
+                  and m["radiusBottom"] == "0px" and m["radiusTop"] != "0px"
+                  and m["active"] == "prProdName", m)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            check("Escape cierra el bottom sheet movil", not page.locator("#prodFormSheet").is_visible())
+            # en otra pestana el FAB de producto no estorba
+            page.locator("#moduleTabbar button, #moduleTabbar .tab-item", has_text="Categorías").first.click()
+            page.wait_for_timeout(300)
+            check("FAB solo aparece en la pestana Productos del movil", not page.locator("#btnFabProduct").is_visible())
             page.set_viewport_size({"width": 1280, "height": 900})
             goto_products()
             check("sin errores JS durante los flujos de admin", not pageerrors, pageerrors[:3])
@@ -376,14 +419,14 @@ def main():
             # --- teclado/foco/Escape ---
             page.focus("#btnNewProduct")
             page.keyboard.press("Enter")
-            page.wait_for_timeout(250)
-            check("teclado abre modal de producto con foco en nombre",
-                  page.locator("#prProdForm").count() == 1
+            page.wait_for_timeout(300)
+            check("teclado abre el sheet de producto con foco en nombre",
+                  page.locator('#prodFormSheet .sheet').is_visible()
                   and page.evaluate("document.activeElement && document.activeElement.getAttribute('name')") == "name")
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
-            check("Escape cierra modal y devuelve foco al boton",
-                  page.locator("#prProdForm").count() == 0
+            check("Escape cierra el sheet y devuelve foco al boton",
+                  not page.locator("#prodFormSheet").is_visible()
                   and page.evaluate("document.activeElement && document.activeElement.id") == "btnNewProduct",
                   page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0,100)"))
             row = page.locator("#prodList .item").first
@@ -410,6 +453,7 @@ def main():
             check("miembro ve el catalogo pero sin botones de administracion",
                   page2.locator("#prodList .item").count() >= 3
                   and not page2.locator("#btnNewProduct").is_visible()
+                  and page2.locator("#btnFabProduct").evaluate("el => el.classList.contains('hidden')")
                   and page2.locator("#prodList [data-prod-menu]").count() == 0
                   and not page2.locator("#btnNewCategory").is_visible()
                   and not page2.locator("#btnNewUnit").is_visible()
