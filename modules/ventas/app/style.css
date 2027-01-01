@@ -1,0 +1,87 @@
+/* Ventas: solo estilos propios del modulo. Tokens, kit, tarjetas, modales,
+   paginador y foco vienen del Design System del nucleo (/erp/app/kit.css). */
+.ven-seg{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;padding-bottom:4px;scrollbar-width:thin}
+.ven-seg [data-tab-seg]{flex:0 0 auto;white-space:nowrap;font-size:.82rem;padding:.5rem .7rem}
+.ven-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 12px}
+.ven-card{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:12px;min-width:0}
+.ven-card .ven-card-label{display:block;color:var(--ink-soft);font-size:.78rem;font-weight:700;margin-bottom:4px}
+.ven-card .ven-card-value{display:block;font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ven-card .ven-card-sub{display:block;color:var(--ink-soft);font-size:.76rem;margin-top:3px;overflow-wrap:anywhere}
+.ven-quick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.ven-section-title{margin:16px 0 8px;font-size:.95rem}
+.ven-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.ven-filters select{min-height:var(--control-h-sm);border:1.5px solid var(--line);border-radius:10px;
+  background:var(--card);color:var(--ink);padding:.35rem .55rem;font-weight:600;max-width:100%}
+.ven-check{margin:0;font-size:var(--fs-small)}
+.ven-list{display:block}
+.ven-item{flex-wrap:nowrap;align-items:center;gap:10px;padding:7px 10px;margin-bottom:6px}
+.ven-open{display:flex;flex:1;align-items:center;gap:10px;min-width:0;padding:2px 0;border:0;
+  background:none;color:inherit;font:inherit;text-align:left;border-radius:10px}
+.ven-open .item-main{display:block;flex:1;min-width:0}
+.ven-open .item-title{display:block;white-space:normal;overflow-wrap:anywhere;font-size:.98rem;line-height:1.25}
+.ven-open:hover .item-title{color:var(--brand-dark)}
+.ven-item .item-meta{display:flex;flex-wrap:wrap;gap:1px 6px;align-items:center;font-size:.78rem}
+.ven-submeta{display:block;color:var(--ink-soft);font-size:.78rem;margin-top:2px;overflow-wrap:anywhere}
+.ven-item .item-side{flex-direction:column;align-items:flex-end;justify-content:flex-start;gap:2px;
+  flex-wrap:nowrap;max-width:none}
+.ven-item .ven-avatar{width:34px;height:34px;font-size:.75rem;overflow:hidden;border:1px solid var(--line);
+  background:var(--brand-soft);color:var(--brand-dark);border-radius:50%;display:inline-flex;
+  align-items:center;justify-content:center;flex:none}
+.ven-item .ven-avatar .ico{width:18px;height:18px}
+.ven-amount{font-weight:800;font-variant-numeric:tabular-nums;font-size:.94rem;white-space:nowrap}
+.ven-item .ven-more{flex:none;color:var(--brand-dark);min-width:36px;min-height:36px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center}
+.ven-item .ven-more .ico{width:21px;height:21px}
+.ven-kv{display:grid;grid-template-columns:minmax(96px,auto) minmax(0,1fr);gap:4px 10px;
+  font-size:var(--fs-small);margin:8px 0}
+.ven-kv dt{color:var(--ink-soft);font-weight:600}
+.ven-kv dd{margin:0;overflow-wrap:anywhere}
+.ven-mono{font-variant-numeric:tabular-nums}
+.ven-detail-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.ven-lines{border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--surface);margin:8px 0 12px}
+.ven-doc-line{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px dashed var(--line);font-size:var(--fs-small)}
+.ven-doc-line:first-child{border-top:0}
+.ven-doc-line .ven-doc-desc{min-width:0;overflow-wrap:anywhere}
+.ven-doc-line .ven-doc-amt{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700}
+.ven-totals{display:grid;grid-template-columns:1fr auto;gap:3px 12px;font-size:var(--fs-small);margin:8px 0}
+.ven-totals dt{color:var(--ink-soft)}
+.ven-totals dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.ven-totals .ven-grand{font-weight:800;font-size:.98rem;color:var(--ink)}
+.ven-form-lines{border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--surface);margin:8px 0 10px}
+.ven-line-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(68px,.6fr) minmax(84px,.8fr) minmax(70px,.7fr) minmax(66px,.6fr) auto;
+  gap:6px;align-items:end;margin:0 0 8px}
+.ven-line-row label{margin:0;font-size:.74rem}
+.ven-line-row input,.ven-line-row select{margin-top:.2rem;min-height:var(--control-h-sm);padding:.35rem .45rem;font-size:.86rem}
+.ven-line-row .btn-mini{min-height:var(--control-h-sm)}
+.ven-print-head{border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--surface);margin-bottom:10px;font-size:var(--fs-small)}
+.ven-print-head h4{margin:0 0 4px;font-size:1rem}
+.ven-print-head p{margin:2px 0;overflow-wrap:anywhere}
+.ven-badge-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ven-locked{font-size:var(--fs-small);color:var(--ink-soft);margin:0 0 8px}
+.ven-seq-meta{display:block;color:var(--ink-soft);font-size:.78rem;margin-top:2px;overflow-wrap:anywhere}
+.ven-inline-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.ven-inline-actions .btn-mini{min-height:var(--control-h-sm)}
+@media (max-width:700px){
+  .ven-summary{grid-template-columns:1fr}
+  .ven-line-row{grid-template-columns:minmax(0,1fr) minmax(74px,.6fr) minmax(78px,.7fr) auto}
+  .ven-line-row label:nth-child(4),.ven-line-row label:nth-child(5){grid-column:span 1}
+}
+@media (max-width:560px){
+  .ven-item .item-side{flex-basis:auto;max-width:none;padding-top:0}
+  .ven-filters select{flex:1 1 140px}
+  .ven-line-row{grid-template-columns:minmax(0,1fr) minmax(70px,.7fr) auto}
+  .search-row{flex-direction:column;align-items:stretch}
+  .search-row .btn-primary{width:100%}
+}
+@media (min-width:900px){
+  .ven-item{padding:8px 12px}
+  .ven-open .item-title{font-size:1rem}
+}
+/* Impresión de documentos historicos: oculta el shell y deja visible el modal. */
+@media print{
+  body.ven-printing #mainView > .topbar,
+  body.ven-printing #mainView > .wrap{display:none!important}
+  body.ven-printing .dialog-backdrop{position:static!important;background:#fff!important;padding:0!important;display:block!important}
+  body.ven-printing .dialog{box-shadow:none!important;border:0!important;max-width:none!important;width:100%!important;max-height:none!important}
+  body.ven-printing .dialog-actions,body.ven-printing .modal-x{display:none!important}
+}

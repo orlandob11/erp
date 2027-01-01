@@ -121,7 +121,7 @@ def main():
     for rel in ("app/index.html", "modules/gastos/app/index.html", "modules/nomina/app/index.html",
                 "modules/impuestos/app/index.html", "modules/_template/app/index.html",
                 "modules/contactos/app/index.html", "modules/productos/app/index.html",
-                "modules/inventario/app/index.html"):
+                "modules/inventario/app/index.html", "modules/ventas/app/index.html"):
         html = open(os.path.join(ROOT, rel), encoding="utf-8").read()
         check("kit-ds.js cargado tras kit.js en %s" % rel,
               "kit-ds.js?v=2" in html and html.index("kit.js?v=20") < html.index("kit-ds.js?v=2"))
@@ -129,7 +129,7 @@ def main():
         check("tokens v2 y kit v14 en %s" % rel,
               "design-tokens.css?v=2" in html and "kit.css?v=14" in html
               and html.index("design-tokens.css?v=2") < html.index("kit.css?v=14"))
-    for mod in ("gastos", "nomina", "impuestos", "_template", "contactos", "productos", "inventario"):
+    for mod in ("gastos", "nomina", "impuestos", "_template", "contactos", "productos", "inventario", "ventas"):
         css = open(os.path.join(ROOT, "modules", mod, "app", "style.css"), encoding="utf-8").read()
         check("sin .wrap base propio en %s (overrides de escritorio permitidos)" % mod,
               ".wrap{width:100%" not in css)

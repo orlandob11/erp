@@ -847,8 +847,8 @@ def main():
         conn = sqlite3.connect(srv.tenant_path("co_fresh")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_fresh")
         _tabs = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        check("migracion fresco: core 9 + 7 tablas de catalogo + inventario separado + semillas",
-              tversions(conn).get("core") == 9
+        check("migracion fresco: core 10 + 7 tablas de catalogo + inventario separado + semillas",
+              tversions(conn).get("core") == 10
               and {"products", "product_variants", "product_categories", "units_of_measure",
                    "price_lists", "product_prices", "product_images"} <= _tabs
               and {"stock_movements", "stock_balances", "stock_reservations", "stock_transfers",
@@ -873,7 +873,7 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_up")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_up")
         check("migracion existente v5->v8: crea catalogo, imagenes e inventario sin tocar datos",
-              tversions(c).get("core") == 9
+              tversions(c).get("core") == 10
               and c.execute("SELECT COUNT(*) FROM contacts WHERE id='ct_keep'").fetchone()[0] == 1
               and c.execute("SELECT COUNT(*) FROM branches WHERE id='br_keep'").fetchone()[0] == 1
               and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
@@ -886,7 +886,7 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_up")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_up")
         check("migracion doble: semillas sin duplicar y v8 estable",
-              tversions(c).get("core") == 9
+              tversions(c).get("core") == 10
               and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
               and c.execute("SELECT COUNT(*) FROM price_lists").fetchone()[0] == 1)
         c.close()
@@ -903,7 +903,7 @@ def main():
         srv._init_tenant(c, "co_v6")
         _tabv6 = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         check("migracion v6->v8: agrega product_images e inventario conservando productos",
-              tversions(c).get("core") == 9 and "product_images" in _tabv6
+              tversions(c).get("core") == 10 and "product_images" in _tabv6
               and c.execute("SELECT COUNT(*) FROM products WHERE id='prd_v6'").fetchone()[0] == 1, (dict(tversions(c)), sorted(_tabv6)))
         c.close()
         check("migracion v6->v8: foreign_key_check limpio", fk_ok(srv.tenant_path("co_v6")))
@@ -920,7 +920,7 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_mid")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_mid")
         check("migracion interrumpida: completa sin duplicar",
-              tversions(c).get("core") == 9
+              tversions(c).get("core") == 10
               and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
               and c.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0
               and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
@@ -948,7 +948,7 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_bad")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_bad")
         check("migracion tras retirar obstaculo: completa a v8",
-              tversions(c).get("core") == 9 and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
+              tversions(c).get("core") == 10 and c.execute("SELECT COUNT(*) FROM units_of_measure").fetchone()[0] == 9
               and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
         c.close()
         check("migracion rollback: foreign_key_check limpio al final", fk_ok(srv.tenant_path("co_bad")))
@@ -974,7 +974,7 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_bad7")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_bad7")
         check("migracion v7 tras retirar obstaculo: completa a v8",
-              tversions(c).get("core") == 9
+              tversions(c).get("core") == 10
               and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='product_images'").fetchone()[0] == 1)
         c.close()
         check("migracion v7 rollback: foreign_key_check limpio al final", fk_ok(srv.tenant_path("co_bad7")))
