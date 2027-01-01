@@ -271,8 +271,7 @@ usuario que ejecutó la acción.
 ## Backups, restauración y retención
 
 Un respaldo solo vale si se verifica y se restaura. Todo lo opera
-`scripts/backup.py` (dependencia fijada: `cryptography==45.0.7` en
-`requirements.txt` y en el Dockerfile):
+`scripts/backup.py` (dependencias fijadas en `requirements.txt` y en el Dockerfile: `cryptography==45.0.7` y `pillow==11.3.0`, esta última para validar/decodificar imágenes JPG/PNG/WebP de Productos):
 
 - **Formato v2 (actual):** AES-256-GCM (clave 256 bits, nonce aleatorio de
   96 bits por respaldo, tag de 128 bits) con PBKDF2-HMAC-SHA256 (600 000

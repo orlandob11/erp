@@ -91,6 +91,9 @@ def seed():
         s, j = req(admin, "POST", "/erp/api/products", {
             "name": name, "code": code, "type": ptype, "category_id": cid, "unit_id": "uom_und"})
         assert s == 201, (name, s, j)
+    s, j = req(admin, "POST", "/erp/api/products/units", {
+        "code": "TER", "name": "Tercio", "dimension": "cantidad", "factor_to_base": "3"})
+    assert s == 201, (s, j)
     return admin, cat_id
 
 
@@ -369,6 +372,13 @@ def main():
             page.click("#btnConvert")
             page.wait_for_timeout(400)
             check("conversor compatible exacto (1 KG = 1000 G)", "1000" in page.locator("#convResult").inner_text() and "G" in page.locator("#convResult").inner_text(),
+                  page.locator("#convResult").inner_text())
+            page.select_option("#convFrom", label="Unidad (UND · cantidad)")
+            page.select_option("#convTo", label="Tercio (TER · cantidad)")
+            page.click("#btnConvert")
+            page.wait_for_timeout(400)
+            check("conversor periodico exacto (1 UND = 1/3 TER)",
+                  "1/3" in page.locator("#convResult").inner_text() and "TER" in page.locator("#convResult").inner_text(),
                   page.locator("#convResult").inner_text())
             page.select_option("#convFrom", label="Caja (CJ · empaque)")
             page.select_option("#convTo", label="Unidad (UND · cantidad)")

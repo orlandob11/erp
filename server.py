@@ -27,13 +27,18 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 import traceback
+import warnings
 from datetime import date as _date, datetime as _datetime, timezone as _timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from urllib.parse import urlparse, parse_qs
+from PIL import Image as _PILImage, UnidentifiedImageError as _PILUnidentifiedImageError
 
 PORT = int(os.environ.get("PORT", "80"))
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -335,6 +340,14 @@ def _init_tenant(conn, cid):
             _record_schema_version(conn, m["id"], v)
             conn.commit()
             cur = v
+    # Recuperacion de archivos huerfanos de imagenes de producto al inicializar
+    # el tenant (p. ej. tras un reinicio): solo borra archivos no referenciados
+    # en product_images dentro de uploads/<cid>/products/ y nunca cruza tenants.
+    try:
+        if _cat_products_dir(cid) and os.path.isdir(_cat_products_dir(cid)):
+            _cat_cleanup_orphan_images(conn, cid)
+    except Exception as e:
+        print("ERP: limpieza de imagenes huerfanas fallo en tenant %s: %s" % (cid, e), flush=True)
     # Entrega de auditoria pendiente (outbox): reintenta lo que no llego a la
     # central; si la central sigue fallando queda registrado, nunca perdido.
     try:
@@ -1028,8 +1041,14 @@ def _migrate_core_v7(conn):
 PRODUCT_IMAGE_MAX_BYTES = 4 * 1024 * 1024
 PRODUCT_IMAGE_MAX_COUNT = 10
 PRODUCT_IMAGE_BODY_MAX = 6 * 1024 * 1024
+PRODUCT_IMAGE_MAX_SIDE = 12000
+PRODUCT_IMAGE_MAX_PIXELS = 40_000_000  # 40 MP (p. ej. 8000x5000)
 PRODUCT_IMAGE_FILE_RE = re.compile(r"^pimg_[a-f0-9]+\.(jpg|png|webp)$")
+PRODUCT_IMAGE_TMP_RE = re.compile(r"^pimg_[a-f0-9]+\.(jpg|png|webp)\.tmp$")
 PRODUCT_IMAGE_MIMES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+PRODUCT_IMAGE_FORMATS = {"JPEG": (".jpg", "image/jpeg"),
+                         "PNG": (".png", "image/png"),
+                         "WEBP": (".webp", "image/webp")}
 
 
 def _cat_now():
@@ -1063,6 +1082,41 @@ def _cat_decimal_str(d):
     if "." in s:
         s = s.rstrip("0").rstrip(".")
     return s or "0"
+
+
+def _cat_fraction_decimal_str(q):
+    """Decimal exacto terminante de un Fraction >= 0, o None si es periodico.
+
+    No redondea: si el denominador reducido solo tiene factores 2 y 5,
+    construye todos sus digitos decimales exactos; en cualquier otro caso
+    devuelve None para que el llamador use la representacion racional."""
+    if q == 0:
+        return "0"
+    num, den = q.numerator, q.denominator
+    if num < 0:
+        return None
+    x = den
+    twos = fives = 0
+    while x % 2 == 0:
+        x //= 2
+        twos += 1
+    while x % 5 == 0:
+        x //= 5
+        fives += 1
+    if x != 1:
+        return None
+    scale = max(twos, fives)
+    scaled = num * (10 ** scale) // den
+    out = str(scaled)
+    if scale:
+        out = out.rjust(scale + 1, "0")
+        out = out[:-scale] + "." + out[-scale:]
+        out = out.rstrip("0").rstrip(".")
+    return out or "0"
+
+
+def _cat_fraction_rational_str(q):
+    return "%d/%d" % (q.numerator, q.denominator)
 
 
 def _cat_date(value):
@@ -1188,7 +1242,12 @@ def _cat_product_images(conn, pid):
 
 
 def _cat_decode_image(data_url):
-    """Valida data URL base64 de imagen (JPG/PNG/WebP), tamano y firma real.
+    """Valida data URL base64 y decodifica realmente la imagen (JPG/PNG/WebP).
+
+    No confia en el MIME ni en el nombre enviados por el navegador: el formato
+    almacenado se determina con Pillow (firma + decodificacion completa). El
+    MIME declarado en la data URL solo se contrasta con el formato detectado.
+    Rechaza truncados/malformados, dimensiones/pixeles excesivos y tamano >4MB.
     Devuelve (raw, extension, error); error None si es valida."""
     if not isinstance(data_url, str):
         return None, None, "imagen invalida (usa JPG, PNG o WebP en data URL base64)"
@@ -1204,17 +1263,41 @@ def _cat_decode_image(data_url):
         return None, None, "imagen invalida (archivo vacio)"
     if len(raw) > PRODUCT_IMAGE_MAX_BYTES:
         return None, None, "la imagen supera el maximo de 4 MB"
-    ext = None
-    if raw[:3] == b"\xff\xd8\xff":
-        ext = ".jpg"
-    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
-        ext = ".png"
-    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-        ext = ".webp"
-    if not ext:
-        return None, None, "formato de imagen no soportado (usa JPG, PNG o WebP)"
-    if m.group(1).lower() != PRODUCT_IMAGE_MIMES[ext]:
-        return None, None, "el tipo declarado no coincide con el contenido de la imagen"
+    declared_mime = m.group(1).lower()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", _PILImage.DecompressionBombWarning)
+            with _PILImage.open(BytesIO(raw)) as im:
+                fmt = (im.format or "").upper()
+                if fmt not in PRODUCT_IMAGE_FORMATS:
+                    return None, None, "formato de imagen no soportado (usa JPG, PNG o WebP)"
+                ext, mime = PRODUCT_IMAGE_FORMATS[fmt]
+                if declared_mime != mime:
+                    return None, None, "el tipo declarado no coincide con el contenido de la imagen"
+                w, h = im.size
+                if (w <= 0 or h <= 0 or w > PRODUCT_IMAGE_MAX_SIDE or h > PRODUCT_IMAGE_MAX_SIDE
+                        or w * h > PRODUCT_IMAGE_MAX_PIXELS):
+                    return None, None, ("dimensiones de imagen no permitidas (max. %d px por lado y %d megapixeles)"
+                                        % (PRODUCT_IMAGE_MAX_SIDE, PRODUCT_IMAGE_MAX_PIXELS // 1_000_000))
+                im.verify()
+            # verify() consume el parser: reabrir y decodificar todos los pixeles.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", _PILImage.DecompressionBombWarning)
+                with _PILImage.open(BytesIO(raw)) as im2:
+                    fmt2 = (im2.format or "").upper()
+                    if fmt2 != fmt:
+                        return None, None, "imagen invalida o danada (no se pudo decodificar completa)"
+                    w2, h2 = im2.size
+                    if (w2 != w or h2 != h or w2 <= 0 or h2 <= 0
+                            or w2 > PRODUCT_IMAGE_MAX_SIDE or h2 > PRODUCT_IMAGE_MAX_SIDE
+                            or w2 * h2 > PRODUCT_IMAGE_MAX_PIXELS):
+                        return None, None, "imagen invalida o danada (no se pudo decodificar completa)"
+                    im2.load()
+    except (_PILUnidentifiedImageError, _PILImage.DecompressionBombError,
+            _PILImage.DecompressionBombWarning, OSError, ValueError, SyntaxError):
+        return None, None, "imagen invalida o danada (no se pudo decodificar completa)"
+    except Exception:
+        return None, None, "imagen invalida o danada (no se pudo decodificar completa)"
     return raw, ext, None
 
 
@@ -1224,12 +1307,17 @@ def _cat_image_name(value, ext):
     return clean_str(s, 160) or ("imagen" + ext)
 
 
-def _cat_image_path(cid, filename):
+def _cat_products_dir(cid):
     if not cid or not re.match(r"^[A-Za-z0-9_-]+$", str(cid)):
         return None
-    if not PRODUCT_IMAGE_FILE_RE.match(str(filename or "")):
+    return os.path.join(BASE, "uploads", str(cid), "products")
+
+
+def _cat_image_path(cid, filename):
+    d = _cat_products_dir(cid)
+    if not d or not PRODUCT_IMAGE_FILE_RE.match(str(filename or "")):
         return None
-    return os.path.join(BASE, "uploads", cid, "products", filename)
+    return os.path.join(d, filename)
 
 
 def _cat_save_image_file(path, raw):
@@ -1245,6 +1333,129 @@ def _cat_save_image_file(path, raw):
         except OSError:
             pass
         raise
+
+
+def _cat_cleanup_orphan_images(conn, cid):
+    """Detecta y recupera (elimina) archivos huerfanos del tenant.
+
+    Solo considera archivos regulares con nombre de imagen/temporal dentro de
+    uploads/<cid>/products/; NUNCA borra un archivo cuyo filename siga en
+    product_images ni sale del directorio del tenant. Se invoca dentro de la
+    transaccion de mutaciones de imagen o en la inicializacion del tenant para
+    evitar carreras con subidas en curso. Devuelve {removed, failed}."""
+    d = _cat_products_dir(cid)
+    if not d or not os.path.isdir(d):
+        return {"removed": [], "failed": []}
+    try:
+        known = {r["filename"] for r in conn.execute("SELECT filename FROM product_images").fetchall()}
+    except sqlite3.Error:
+        return {"removed": [], "failed": []}
+    removed, failed = [], []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return {"removed": [], "failed": []}
+    for name in names:
+        if name in known:
+            continue
+        if not (PRODUCT_IMAGE_FILE_RE.match(name) or PRODUCT_IMAGE_TMP_RE.match(name)):
+            continue
+        fpath = os.path.join(d, name)
+        try:
+            st = os.lstat(fpath)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        try:
+            os.unlink(fpath)
+            removed.append(name)
+        except OSError:
+            failed.append(name)
+    return {"removed": removed, "failed": failed}
+
+
+def _cat_delete_image(conn, cid, pid, iid):
+    """Elimina una imagen (archivo + fila) manteniendo integridad.
+
+    Primero valida y elimina el archivo fisico (sin tocar otras rutas/tenants)
+    dentro de la transaccion; si el unlink falla se revierte y no se borra el
+    registro. Si el DELETE/commit en SQLite falla despues, restaura el archivo
+    desde una copia en memoria (<=4MB) antes de devolver error. Devuelve
+    (resultado, error) donde error es None o {status, error}."""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return None, {"status": 500, "error": "no se pudo iniciar la transaccion; la imagen no fue eliminada"}
+    row = conn.execute("SELECT * FROM product_images WHERE id=? AND product_id=?", (iid, pid)).fetchone()
+    if not row:
+        conn.rollback()
+        return None, {"status": 404, "error": "imagen no encontrada"}
+    fpath = _cat_image_path(cid, row["filename"])
+    if not fpath:
+        conn.rollback()
+        return None, {"status": 500, "error": "ruta de imagen invalida; la imagen no fue eliminada"}
+    try:
+        st = os.lstat(fpath)
+    except FileNotFoundError:
+        st = None
+    except OSError:
+        conn.rollback()
+        return None, {"status": 500, "error": "no se pudo acceder al archivo de imagen; la imagen no fue eliminada"}
+    file_existed = False
+    raw_backup = None
+    if st is not None:
+        if not stat.S_ISREG(st.st_mode):
+            conn.rollback()
+            return None, {"status": 500, "error": "el archivo de imagen no es regular; la imagen no fue eliminada"}
+        try:
+            with open(fpath, "rb") as fh:
+                raw_backup = fh.read(PRODUCT_IMAGE_MAX_BYTES + 1)
+            if len(raw_backup) > PRODUCT_IMAGE_MAX_BYTES:
+                raise OSError("archivo de imagen alterado (excede el limite)")
+        except OSError:
+            conn.rollback()
+            return None, {"status": 500, "error": "no se pudo leer el archivo de imagen; la imagen no fue eliminada"}
+        try:
+            os.unlink(fpath)
+            file_existed = True
+        except OSError:
+            conn.rollback()
+            return None, {"status": 500, "error": "no se pudo eliminar el archivo de imagen; la imagen no fue eliminada"}
+    try:
+        was_primary = bool(row["is_primary"])
+        ts = _cat_now()
+        conn.execute("DELETE FROM product_images WHERE id=?", (iid,))
+        promoted_id = ""
+        if was_primary:
+            nxt = conn.execute(
+                "SELECT id FROM product_images WHERE product_id=? "
+                "ORDER BY sort_order ASC, created_at ASC, id ASC LIMIT 1", (pid,)).fetchone()
+            if nxt:
+                conn.execute("UPDATE product_images SET is_primary=1, updated_at=? WHERE id=?",
+                             (ts, nxt["id"]))
+                promoted_id = nxt["id"]
+        conn.execute("UPDATE products SET updated_at=? WHERE id=?", (ts, pid))
+        try:
+            _cat_cleanup_orphan_images(conn, cid)
+        except Exception:
+            pass
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        if file_existed and raw_backup is not None:
+            try:
+                _cat_save_image_file(fpath, raw_backup)
+            except Exception as e:
+                print("ERP: no se pudo restaurar archivo de imagen %s tras fallo de BD: %s"
+                      % (fpath, e), flush=True)
+                return None, {"status": 500, "error": "no se pudo completar la eliminacion ni restaurar el archivo; revise uploads"}
+        return None, {"status": 500, "error": "no se pudo completar la eliminacion; la imagen no fue eliminada"}
+    return {"row": row, "was_primary": was_primary, "promoted": promoted_id, "path": fpath}, None
 
 
 def _cat_product_detail(conn, pid):
@@ -3896,13 +4107,27 @@ class Handler(BaseHTTPRequestHandler):
                     if fu["dimension"] != tu["dimension"]:
                         self.json({"error": "unidades incompatibles: distinta dimension (%s vs %s)" % (fu["dimension"], tu["dimension"])}, 400)
                         return True
-                    with localcontext() as ctx:
-                        ctx.prec = 28
-                        val = qty * Decimal(fu["factor_to_base"]) / Decimal(tu["factor_to_base"])
-                    if val != val.to_integral_value() and -val.as_tuple().exponent > 12:
-                        val = val.quantize(Decimal("0.000000000001"), rounding=ROUND_HALF_UP)
+                    try:
+                        factor_from = Fraction(Decimal(fu["factor_to_base"]))
+                        factor_to = Fraction(Decimal(tu["factor_to_base"]))
+                    except (InvalidOperation, ValueError, ZeroDivisionError):
+                        self.json({"error": "factor de unidad invalido en el catalogo"}, 500)
+                        return True
+                    if factor_from <= 0 or factor_to <= 0:
+                        self.json({"error": "factor de unidad invalido en el catalogo"}, 500)
+                        return True
+                    # Aritmetica racional exacta (sin float ni redondeo silencioso).
+                    exact = Fraction(qty) * factor_from / factor_to
+                    decimal_result = _cat_fraction_decimal_str(exact)
+                    rational_result = _cat_fraction_rational_str(exact)
+                    if decimal_result is not None:
+                        result, result_type = decimal_result, "decimal"
+                    else:
+                        result, result_type = rational_result, "rational"
                     self.json({"from": fu["code"], "to": tu["code"], "dimension": fu["dimension"],
-                               "quantity": _cat_decimal_str(qty), "result": _cat_decimal_str(val)})
+                               "quantity": _cat_decimal_str(qty), "result": result,
+                               "result_type": result_type, "rational": rational_result,
+                               "exact": True})
                 finally:
                     conn.close()
                 return True
@@ -4704,6 +4929,10 @@ class Handler(BaseHTTPRequestHandler):
                             (iid, pid, iid + ext, mime, len(raw), original_name, sort_order, is_primary,
                              user["id"], ts, ts))
                         conn.execute("UPDATE products SET updated_at=? WHERE id=?", (ts, pid))
+                        try:
+                            _cat_cleanup_orphan_images(conn, user.get("company_id") or "")
+                        except Exception:
+                            pass
                         conn.commit()
                     except Exception:
                         conn.rollback()
@@ -4777,38 +5006,13 @@ class Handler(BaseHTTPRequestHandler):
                     return True
                 conn = self.db()
                 try:
-                    try:
-                        conn.execute("BEGIN IMMEDIATE")
-                    except sqlite3.OperationalError:
-                        pass
-                    row = conn.execute("SELECT * FROM product_images WHERE id=? AND product_id=?",
-                                       (iid, pid)).fetchone()
-                    if not row:
-                        conn.rollback()
-                        self.json({"error": "imagen no encontrada"}, 404)
+                    res, err = _cat_delete_image(conn, user.get("company_id") or "", pid, iid)
+                    if err:
+                        self.json({"error": err["error"]}, err["status"])
                         return True
-                    was_primary = bool(row["is_primary"])
-                    ts = _cat_now()
-                    conn.execute("DELETE FROM product_images WHERE id=?", (iid,))
-                    promoted_id = ""
-                    if was_primary:
-                        nxt = conn.execute(
-                            "SELECT id FROM product_images WHERE product_id=? "
-                            "ORDER BY sort_order ASC, created_at ASC, id ASC LIMIT 1", (pid,)).fetchone()
-                        if nxt:
-                            conn.execute("UPDATE product_images SET is_primary=1, updated_at=? WHERE id=?",
-                                         (ts, nxt["id"]))
-                            promoted_id = nxt["id"]
-                    conn.execute("UPDATE products SET updated_at=? WHERE id=?", (ts, pid))
-                    conn.commit()
-                    fpath = _cat_image_path(user.get("company_id") or "", row["filename"])
-                    if fpath:
-                        try:
-                            os.unlink(fpath)
-                        except OSError:
-                            pass
                     self.audit("products.image_delete", iid,
-                               {"product_id": pid, "was_primary": was_primary, "promoted": promoted_id})
+                               {"product_id": pid, "was_primary": res["was_primary"],
+                                "promoted": res["promoted"]})
                     self.json({"ok": True, "product": _cat_product_detail(conn, pid)})
                 finally:
                     conn.close()

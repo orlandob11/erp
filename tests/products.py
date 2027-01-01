@@ -10,14 +10,17 @@ Sobre una copia temporal del arbol:
   unico, filtros/paginacion/busqueda, edicion con updated_at optimista.
 - Categorias jerarquicas con prevencion de ciclos y borrado protegido.
 - Unidades de medida: dimensiones, factor exacto Decimal, inmutabilidad de
-  factor/dimension, conversiones compatibles/incompatibles y borrado protegido.
+  factor/dimension, conversiones exactas con aritmetica racional (decimales
+  finitos y fracciones para periodicos), incompatibles, cero y negativas.
 - Listas de precios: predeterminada unica, activacion, borrado protegido.
 - Precios por variante/lista en centavos enteros, vigencias semiabiertas,
   solapamientos, concurrencia real (BEGIN IMMEDIATE) y desactivacion.
 - Imagen principal y galeria por producto: data URL base64 con validacion de
-  firma/tamano, archivo aislado por tenant en uploads/<cid>/products/, una sola
-  principal (indice parcial), promocion al eliminar, limite de 10, contenido
-  autenticado y borrado de metadatos + archivo.
+  firma/MIME/tamano y decodificacion real con Pillow (truncados/malformados,
+  dimensiones/pixeles), archivos JPG/PNG/WebP, aislamiento por tenant en
+  uploads/<cid>/products/, una sola principal (indice parcial), promocion al
+  eliminar, limite de 10, contenido autenticado, borrado integro con rollback
+  ante fallos fisicos/BD y recuperacion de archivos huerfanos.
 - Autorizacion (member lectura / escritura 403), aislamiento entre tenants,
   auditoria durable y ausencia de inventario/stock.
 
@@ -100,6 +103,39 @@ def _png_data_url(rgb=(15, 118, 110), w=2, h=2):
            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def _image_bytes(fmt="PNG", size=(8, 8), color=(15, 118, 110)):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def _raw_image_data_url(raw, mime):
+    import base64
+    return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii"))
+
+
+def _image_data_url(fmt="PNG", size=(8, 8), color=(15, 118, 110)):
+    mime = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}[fmt]
+    return _raw_image_data_url(_image_bytes(fmt, size, color), mime)
+
+
+def _png_header_data_url(w, h):
+    """PNG con firma/IHDR validos y dimensiones indicadas (para limites)."""
+    import base64
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"\x00")) + chunk(b"IEND", b""))
+    return _raw_image_data_url(png, "image/png")
 
 
 def _id(j, *keys):
@@ -202,6 +238,32 @@ def main():
         check("unidad: factor 0 -> 400", s == 400, (s, j))
         s, j = req(member, "POST", "/api/products/units/convert", {"from": "DOC", "to": "UND", "quantity": 2})
         check("conversion DOC -> UND = 24 exacta", s == 200 and j.get("result") == "24", (s, j))
+        # --- conversion exacta: cero, negativas, escalas, periodicos ---
+        s, j = req(member, "POST", "/api/products/units/convert", {"from": "KG", "to": "G", "quantity": 0})
+        check("conversion cantidad cero = 0 exacta",
+              s == 200 and j.get("result") == "0" and j.get("result_type") == "decimal"
+              and j.get("rational") == "0/1" and j.get("exact") is True, (s, j))
+        s, j = req(member, "POST", "/api/products/units/convert", {"from": "KG", "to": "G", "quantity": "-0.5"})
+        check("conversion cantidad negativa -> 400", s == 400 and "negativo" in str(j.get("error", "")), (s, j))
+        s, j = req(admin, "POST", "/api/products/units", {"code": "TER", "name": "Tercio", "dimension": "cantidad", "factor_to_base": "3"})
+        ter_u = _id(j, "unit")
+        check("unidad: crea TER factor 3 para conversion periodica", s == 201 and ter_u, (s, j))
+        s, j = req(member, "POST", "/api/products/units/convert", {"from": "UND", "to": "TER", "quantity": 1})
+        check("conversion periodica exacta UND -> TER = 1/3 racional",
+              s == 200 and j.get("result") == "1/3" and j.get("result_type") == "rational"
+              and j.get("rational") == "1/3" and j.get("exact") is True, (s, j))
+        s, j = req(member, "POST", "/api/products/units/convert", {"from": "UND", "to": "TER", "quantity": "2"})
+        check("conversion periodica exacta UND -> TER = 2/3 racional",
+              s == 200 and j.get("result") == "2/3" and j.get("rational") == "2/3", (s, j))
+        s, j = req(admin, "POST", "/api/products/units", {"code": "CM", "name": "Centimetro", "dimension": "longitud", "factor_to_base": "0.01"})
+        cm_u = _id(j, "unit")
+        s, j = req(admin, "POST", "/api/products/units", {"code": "MM", "name": "Milimetro", "dimension": "longitud", "factor_to_base": "0.001"})
+        mm_u = _id(j, "unit")
+        check("unidad: crea CM/MM con distinta escala decimal", bool(cm_u and mm_u), (s, j))
+        s, j = req(member, "POST", "/api/products/units/convert", {"from": "MM", "to": "CM", "quantity": "2.5"})
+        check("conversion decimal finita con escalas distintas = 0.25 exacta",
+              s == 200 and j.get("result") == "0.25" and j.get("result_type") == "decimal"
+              and j.get("rational") == "1/4" and j.get("exact") is True, (s, j))
         s, j = req(admin, "PATCH", "/api/products/units/%s" % doc_u, {"factor_to_base": "10"})
         check("unidad: factor inmutable -> 400", s == 400, (s, j))
         s, j = req(admin, "PATCH", "/api/products/units/%s" % doc_u, {"dimension": "masa"})
@@ -377,6 +439,46 @@ def main():
         s, j = req(admin, "POST", "/api/products/%s/images" % prod1,
                    {"data": "data:image/png;base64,!!!", "filename": "mala.png"})
         check("imagenes: base64 invalido -> 400", s == 400, (s, j))
+        # --- validacion real de contenido: firma correcta no basta ---
+        _raw_png = _image_bytes("PNG")
+        _raw_jpg = _image_bytes("JPEG")
+        _raw_webp = _image_bytes("WEBP")
+        for _fmt, _raw, _mime in (("PNG", _raw_png, "image/png"),
+                                  ("JPEG", _raw_jpg, "image/jpeg"),
+                                  ("WebP", _raw_webp, "image/webp")):
+            st, jj = req(admin, "POST", "/api/products/%s/images" % prod1,
+                         {"data": _raw_image_data_url(_raw[:-10], _mime), "filename": "trunc." + _fmt})
+            check("imagenes: %s truncado con firma correcta -> 400" % _fmt, st == 400, (st, jj))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1,
+                   {"data": _raw_image_data_url(b"\x89PNG\r\n\x1a\n" + b"basura", "image/png"),
+                    "filename": "roto.png"})
+        check("imagenes: firma PNG correcta pero contenido invalido -> 400", s == 400, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1,
+                   {"data": _png_header_data_url(12001, 1), "filename": "ancha.png"})
+        check("imagenes: dimension por lado excesiva -> 400",
+              s == 400 and "dimensiones" in str(j.get("error", "")).lower(), (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod1,
+                   {"data": _png_header_data_url(10000, 5000), "filename": "megapixeles.png"})
+        check("imagenes: total de pixeles excesivo -> 400",
+              s == 400 and "dimensiones" in str(j.get("error", "")).lower(), (s, j))
+        # --- formatos reales aceptados: JPG, PNG y WebP (extension/MIME detectados) ---
+        s, j = req(admin, "POST", "/api/products", {"name": "Formatos Imagen", "unit_id": "uom_und"})
+        prod_fmt = _id(j, "product")
+        check("imagenes: producto auxiliar para formatos", s == 201 and prod_fmt, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod_fmt,
+                   {"data": _image_data_url("JPEG"), "filename": "foto.jpg"})
+        img_jpg = _id(j, "image")
+        _jpg_path = os.path.join(work, "uploads", co1, "products", img_jpg + ".jpg") if img_jpg else ""
+        check("imagenes: JPEG real valido se acepta como image/jpeg",
+              s == 201 and (j.get("image") or {}).get("mime") == "image/jpeg"
+              and os.path.isfile(_jpg_path), (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod_fmt,
+                   {"data": _image_data_url("WEBP"), "filename": "foto.webp"})
+        img_webp = _id(j, "image")
+        _webp_path = os.path.join(work, "uploads", co1, "products", img_webp + ".webp") if img_webp else ""
+        check("imagenes: WebP real valido se acepta como image/webp",
+              s == 201 and (j.get("image") or {}).get("mime") == "image/webp"
+              and os.path.isfile(_webp_path), (s, j))
         import base64 as _b64
         _over = "data:image/png;base64," + _b64.b64encode(
             b"\x89PNG\r\n\x1a\n" + b"\x00" * (4 * 1024 * 1024)).decode("ascii")
@@ -457,6 +559,109 @@ def main():
                 break
         s, j = req(admin, "POST", "/api/products/%s/images" % prod1, {"data": png_b, "filename": "g11.png"})
         check("imagenes: maximo 10 por producto -> 409", _limit_ok and s == 409, (s, j))
+
+        # --- integridad archivo/BD, fallos fisicos y recuperacion de huerfanos ---
+        s, j = req(admin, "POST", "/api/products", {"name": "Borrado Imagen Seguro", "unit_id": "uom_und"})
+        prod_del = _id(j, "product")
+        check("imagenes: producto auxiliar para borrado seguro", s == 201 and prod_del, (s, j))
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod_del, {"data": png_a, "filename": "segura.png"})
+        img_del = _id(j, "image")
+        del_path = os.path.join(work, "uploads", co1, "products", img_del + ".png") if img_del else ""
+        check("imagenes: imagen auxiliar para pruebas de fallo", s == 201 and img_del and os.path.isfile(del_path), (s, j))
+        srv_t = load_server(work)
+        conn_t = sqlite3.connect(srv_t.tenant_path(co1), timeout=5)
+        conn_t.row_factory = sqlite3.Row
+        conn_t.execute("PRAGMA foreign_keys=ON")
+        # fallo de acceso al archivo (lstat)
+        _orig_lstat = srv_t.os.lstat
+
+        def _deny_lstat(path, *a, **kw):
+            if os.path.abspath(str(path)) == os.path.abspath(del_path):
+                raise PermissionError("acceso denegado simulado")
+            return _orig_lstat(path, *a, **kw)
+
+        srv_t.os.lstat = _deny_lstat
+        try:
+            _res, _err = srv_t._cat_delete_image(conn_t, co1, prod_del, img_del)
+        finally:
+            srv_t.os.lstat = _orig_lstat
+        check("imagenes: fallo de acceso fisico revierte y conserva registro/archivo",
+              _res is None and _err and _err.get("status") == 500 and os.path.isfile(del_path)
+              and conn_t.execute("SELECT COUNT(*) FROM product_images WHERE id=?", (img_del,)).fetchone()[0] == 1,
+              (_res, _err))
+        # fallo de eliminacion fisica (unlink)
+        _orig_unlink = srv_t.os.unlink
+
+        def _deny_unlink(path, *a, **kw):
+            if os.path.abspath(str(path)) == os.path.abspath(del_path):
+                raise PermissionError("unlink denegado simulado")
+            return _orig_unlink(path, *a, **kw)
+
+        srv_t.os.unlink = _deny_unlink
+        try:
+            _res, _err = srv_t._cat_delete_image(conn_t, co1, prod_del, img_del)
+        finally:
+            srv_t.os.unlink = _orig_unlink
+        check("imagenes: fallo de unlink revierte y conserva registro/archivo",
+              _res is None and _err and _err.get("status") == 500 and os.path.isfile(del_path)
+              and conn_t.execute("SELECT COUNT(*) FROM product_images WHERE id=?", (img_del,)).fetchone()[0] == 1,
+              (_res, _err))
+        # fallo de BD despues de borrar archivo: restaura archivo desde copia
+        _raw_before = open(del_path, "rb").read()
+        conn_t.execute("CREATE TRIGGER pimg_fail_del BEFORE DELETE ON product_images "
+                       "WHEN OLD.id='%s' BEGIN SELECT RAISE(ABORT, 'fallo simulado'); END" % img_del)
+        conn_t.commit()
+        _res, _err = srv_t._cat_delete_image(conn_t, co1, prod_del, img_del)
+        conn_t.execute("DROP TRIGGER pimg_fail_del")
+        conn_t.commit()
+        check("imagenes: fallo de BD tras borrar archivo restaura archivo y registro",
+              _res is None and _err and _err.get("status") == 500 and os.path.isfile(del_path)
+              and open(del_path, "rb").read() == _raw_before
+              and conn_t.execute("SELECT COUNT(*) FROM product_images WHERE id=?", (img_del,)).fetchone()[0] == 1,
+              (_res, _err))
+        # eliminacion normal por HTTP tras los fallos simulados
+        s, j = req(admin, "DELETE", "/api/products/%s/images/%s" % (prod_del, img_del))
+        check("imagenes: eliminacion HTTP posterior a fallos borra registro y archivo",
+              s == 200 and not os.path.exists(del_path)
+              and conn_t.execute("SELECT COUNT(*) FROM product_images WHERE id=?", (img_del,)).fetchone()[0] == 0,
+              (s, j))
+        # limpieza de huerfanos: solo archivos no referenciados del tenant
+        _valid_path = os.path.join(work, "uploads", co1, "products", img3 + ".png")
+        _valid_ok = os.path.isfile(_valid_path)
+        _orphan_dir1 = os.path.join(work, "uploads", co1, "products")
+        os.makedirs(_orphan_dir1, exist_ok=True)
+        _orphan1 = os.path.join(_orphan_dir1, "pimg_deadbeefdeadbeef.png")
+        _orphan_tmp = os.path.join(_orphan_dir1, "pimg_deadbeefdeadbeef.png.tmp")
+        with open(_orphan1, "wb") as _fh:
+            _fh.write(_raw_png)
+        with open(_orphan_tmp, "wb") as _fh:
+            _fh.write(b"tmp")
+        _orphan_dir2 = os.path.join(work, "uploads", co2, "products")
+        os.makedirs(_orphan_dir2, exist_ok=True)
+        _orphan2 = os.path.join(_orphan_dir2, "pimg_cafebabecafebabe.png")
+        with open(_orphan2, "wb") as _fh:
+            _fh.write(_raw_png)
+        _cleanup = srv_t._cat_cleanup_orphan_images(conn_t, co1)
+        _removed = set(_cleanup.get("removed") or [])
+        check("imagenes: limpieza de huerfanos borra solo no referenciados del tenant",
+              _valid_ok and os.path.isfile(_valid_path)
+              and not os.path.exists(_orphan1) and not os.path.exists(_orphan_tmp)
+              and os.path.isfile(_orphan2)
+              and os.path.basename(_orphan1) in _removed and os.path.basename(_orphan_tmp) in _removed
+              and not _cleanup.get("failed"), (_cleanup, _valid_path))
+        # la subida admin recupera automaticamente huerfanos del tenant
+        _orphan3 = os.path.join(_orphan_dir1, "pimg_feedfacefeedface.png")
+        with open(_orphan3, "wb") as _fh:
+            _fh.write(_raw_png)
+        s, j = req(admin, "POST", "/api/products/%s/images" % prod_del,
+                   {"data": png_b, "filename": "auto.png"})
+        check("imagenes: subida admin recupera huerfanos automaticamente",
+              s == 201 and not os.path.exists(_orphan3), (s, j))
+        try:
+            os.unlink(_orphan2)
+        except OSError:
+            pass
+        conn_t.close()
 
         # ============ precios ============
         s, j = req(admin, "POST", "/api/products/prices",
