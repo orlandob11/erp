@@ -29,7 +29,7 @@
       <div data-tab-panel="resumen" id="finPanelResumen" role="tabpanel" aria-label="Resumen financiero">
         <div id="finSummary" class="fin-summary" aria-live="polite"><p class="hint">Cargando…</p></div>
         <div class="fin-quick" aria-label="Acciones rápidas">
-          <button type="button" id="btnQuickPayment" class="btn-primary btn-sm">＋ Nuevo cobro</button>
+          <button type="button" id="btnQuickPayment" class="btn-primary btn-sm">+ Nuevo cobro</button>
           <button type="button" id="btnQuickReceivables" class="btn-ghost btn-sm">Cuentas por cobrar</button>
           <button type="button" id="btnQuickMovements" class="btn-ghost btn-sm">Movimientos</button>
         </div>
@@ -43,7 +43,7 @@
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="paymentsSearch" type="search" placeholder="Buscar número, cliente o referencia…" autocomplete="off" aria-label="Buscar cobros">
           </div>
-          <button type="button" id="btnNewPayment" class="btn-primary btn-sm">＋ Nuevo cobro</button>
+          <button type="button" id="btnNewPayment" class="btn-primary btn-sm">+ Nuevo cobro</button>
         </div>
         <div class="fin-filters">
           <select id="paymentsStatusFilter" aria-label="Filtrar cobros por estado">
@@ -96,7 +96,7 @@
       <div data-tab-panel="caja-bancos" class="hidden" id="finPanelCajaBancos" role="tabpanel" aria-label="Caja y bancos">
         <div class="fin-panel-head">
           <h4 class="fin-section-title">Cuentas financieras</h4>
-          <button type="button" id="btnNewAccount" class="btn-primary btn-sm">＋ Nueva cuenta</button>
+          <button type="button" id="btnNewAccount" class="btn-primary btn-sm">+ Nueva cuenta</button>
         </div>
         <div id="accountsBanner" class="banner error hidden" role="alert"></div>
         <div id="accountsList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
@@ -132,7 +132,7 @@
       <div data-tab-panel="aplicaciones" class="hidden" id="finPanelAplicaciones" role="tabpanel" aria-label="Aplicaciones de cobros">
         <div class="fin-panel-head">
           <h4 class="fin-section-title">Aplicaciones registradas</h4>
-          <button type="button" id="btnNewAllocation" class="btn-primary btn-sm">＋ Aplicar cobro</button>
+          <button type="button" id="btnNewAllocation" class="btn-primary btn-sm">+ Aplicar cobro</button>
         </div>
         <div class="fin-note">Las aplicaciones vinculan un cobro contabilizado con facturas emitidas del mismo cliente. No se permite exceder el saldo pendiente ni el importe disponible del cobro.</div>
         <div id="allocationsBanner" class="banner error hidden" role="alert"></div>
@@ -148,16 +148,16 @@
       <p class="form-err hidden" id="finErr" role="alert"></p>
     </section>
   </main>
-  <button type="button" id="fab" class="fab hidden" aria-label="Nuevo cobro" title="Nuevo cobro">＋</button>
+  <button type="button" id="fab" class="fab hidden" aria-label="Nuevo cobro" title="Nuevo cobro"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <nav class="module-tabbar fin-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Finanzas"></nav>
 </div>
 
 <script src="/erp/app/topbar.js?v=3"></script>
 <script src="/erp/app/tabbar.js?v=9"></script>
-<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit.js?v=21"></script>
 <script src="/erp/app/kit-ds.js?v=3"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/app/sales-shared.js?v=2"></script>
-<script src="/erp/modules/finanzas/script.js?v=2"></script>
+<script src="/erp/app/sales-shared.js?v=4"></script>
+<script src="/erp/modules/finanzas/script.js?v=3"></script>
 </body>
 </html>

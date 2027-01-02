@@ -8,8 +8,27 @@
   "icon": "icon-512.png",
   "order": 24,
   "shortcuts": [
-    {"id": "cotizacion", "label": "Nueva cotización", "icon": "file", "url": "/erp/modules/ventas/?accion=cotizacion"},
-    {"id": "pedido", "label": "Nuevo pedido", "icon": "list", "url": "/erp/modules/ventas/?accion=pedido"},
-    {"id": "seguimiento", "label": "Seguimiento", "icon": "list", "url": "/erp/modules/ventas/?vista=seguimiento"}
-  ]
+    {
+      "id": "cotizacion",
+      "label": "Nueva cotización",
+      "icon": "file",
+      "url": "/erp/modules/ventas/?accion=cotizacion"
+    },
+    {
+      "id": "pedido",
+      "label": "Nuevo pedido",
+      "icon": "list",
+      "url": "/erp/modules/ventas/?accion=pedido"
+    },
+    {
+      "id": "seguimiento",
+      "label": "Seguimiento",
+      "icon": "truck",
+      "url": "/erp/modules/ventas/?vista=seguimiento"
+    }
+  ],
+  "icons": {
+    "192": "icon-192.png",
+    "512": "icon-512.png"
+  }
 }

@@ -28,7 +28,7 @@ D. Patrones      cada módulo sobre A–C  ← Gastos, Impuestos 606, Nómina, C
 E. Catálogo      ui-kit/                 ← laboratorio solo-admin que consume A–C reales.
 ```
 
-- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=16`, `kit-ds.js` tras `kit.js?v=20`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
+- Toda página enlaza, en este orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=16`, `kit-ds.js` tras `kit.js?v=21`, y `spa.js?v=16`, además de su `style.css` propio si es módulo.
 - **Los módulos no tienen copias visuales exclusivas del catálogo**: las demos se montan en un iframe aislado del mismo origen que carga las hojas reales del kit y de Gastos/Impuestos. La tabla 606 y las tarjetas de Gastos se preservan tal cual.
 - **CSP:** todo el laboratorio usa scripts externos versionados (sin scripts inline). El servidor sirve `ui-kit/frame.html` con `X-Frame-Options: SAMEORIGIN` y `frame-ancestors 'self'` exclusivamente para permitir el selector de viewport real; `/erp/ui-kit` conserva `X-Frame-Options: DENY` y `frame-ancestors 'none'`.
 
@@ -227,7 +227,7 @@ Esta matriz es normativa para módulos nuevos (y para código nuevo dentro de m�
 
 | Ámbito | Obligatorio (usar del núcleo) | Especialización permitida (conservar) | Prohibido en módulos nuevos |
 |---|---|---|---|
-| Carga de assets | Orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=16`, `style.css` propio mínimo, `kit.js?v=20`, `kit-ds.js?v=3`, `spa.js?v=16` | `style.css` propio solo con reglas de dominio justificadas | Copiar tokens, `.wrap`, botones, formularios, sheets, diálogos, calendarios, tablas, badges, toasts o CSS del chat IA |
+| Carga de assets | Orden: `design-tokens.css?v=2`, `topbar.css`, `tabbar.css`, `kit.css?v=16`, `style.css` propio mínimo, `kit.js?v=21`, `kit-ds.js?v=3`, `spa.js?v=16` | `style.css` propio solo con reglas de dominio justificadas | Copiar tokens, `.wrap`, botones, formularios, sheets, diálogos, calendarios, tablas, badges, toasts o CSS del chat IA |
 | Layout y navegación | `.wrap` / `.wrap--wide`, topbar/tabbar del núcleo, `ERP.initModuleTabs`, `.seg`, `.item`, `.card`, `.empty` | Home (`app/`) y el grid de iconos; layout específico de un documento fiscal si no sustituye contenedores compartidos | Redefinir `.wrap`, topbar/tabbar o crear navegación paralela |
 | Formularios | `label` + inputs, `.row-2`, `.check-row`, `.switch`, `.input-group`, `.field-help/.field-error/.field-success`, `aria-invalid`, `ERP.combobox`, `ERP.decimalInput`, `ERP.datePicker/dateRange/calendar`, `ERP.fileDrop` | Reglas de máscara/validación de dominio en JS; campos especializados del 606/nómina existentes | Copiar calendarios (`openCalendar`), switches, checkboxes o validación visual ad hoc |
 | Botones y acciones | `.btn-primary/.btn-secondary/.btn-ghost/.btn-danger/.btn-danger-ghost/.btn-success/.btn-warning/.btn-sm/.btn-lg/.btn-mini/.icon-btn`, `ERP.setBtnLoading`, `confirmDialog`, `undoableDelete` | Botones de barra de herramientas propios del módulo solo si reutilizan tokens y variantes del kit | Inventar colores/clases de botón o duplicar confirmaciones |

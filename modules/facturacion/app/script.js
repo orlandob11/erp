@@ -485,40 +485,58 @@
       + '<span class="badge ' + statusClass(status) + '">' + esc(statusLabel(status)) + "</span>"
       + (extra ? '<div class="fac-item-sub" style="margin-top:4px">' + esc(extra) + "</div>" : "") + "</div>";
   }
+  function invoiceActionDefs(inv) {
+    const doc = inv.document_status || "draft";
+    const items = [];
+    if (doc === "draft") {
+      if (hasPerm("sales.invoices.manage")) items.push({key: "edit", label: "Editar borrador"});
+      if (hasPerm("sales.invoices.issue")) items.push({key: "issue", label: "Emitir factura"});
+      if (hasPerm("sales.invoices.manage")) items.push({key: "delete", label: "Eliminar borrador", danger: true});
+    }
+    if (doc === "issued") {
+      if (inv.balance_due_cents > 0 && hasPerm("sales.payments.manage")) items.push({key: "pay", label: "Cobrar en Finanzas"});
+      if (hasPerm("sales.credit_notes.manage")) items.push({key: "credit", label: "Crear nota de crédito"});
+      if (hasPerm("sales.invoices.fiscal_status")) items.push({key: "fiscal", label: "Consultar estado fiscal"});
+      if (hasPerm("sales.invoices.void") && !inv.paid_total_cents && !inv.credited_total_cents) {
+        items.push({key: "void", label: "Anular factura", danger: true});
+      }
+    }
+    return items;
+  }
+  function invoiceExportDefs(inv) {
+    const doc = inv.document_status || "draft";
+    const items = [];
+    if (hasPerm("sales.invoices.download")) {
+      items.push({key: "pdf", label: "Descargar PDF"});
+      if (doc !== "draft") items.push({key: "print", label: "Imprimir"});
+    }
+    if (doc === "issued") {
+      items.push({key: "email", label: "Preparar correo"});
+      items.push({key: "whatsapp", label: "Preparar WhatsApp"});
+    }
+    return items;
+  }
   function renderDetailBody(inv) {
     const rep = inv.representation || {document_status: inv.document_status, template: inv.template_key || "classic",
       schema: "erp.invoice.representation.v1", lines: inv.lines || [], totals: {grand_total_cents: inv.grand_total_cents},
       customer: inv.customer_snapshot || {name: inv.contact_name}, issuer: inv.issuer_snapshot || {},
       invoice: {number: inv.number, issue_date: inv.issue_date, due_date: inv.due_date, notes: inv.notes}};
     const doc = inv.document_status || "draft";
-    const actions = [];
-    if (doc === "draft") {
-      if (hasPerm("sales.invoices.manage")) actions.push('<button type="button" class="btn-primary btn-sm" data-inv-action="edit">Editar borrador</button>');
-      if (hasPerm("sales.invoices.issue")) actions.push('<button type="button" class="btn-primary btn-sm" data-inv-action="issue">Emitir factura</button>');
-      if (hasPerm("sales.invoices.manage")) actions.push('<button type="button" class="btn-danger btn-sm" data-inv-action="delete">Eliminar borrador</button>');
-      if (hasPerm("sales.invoices.download")) actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="pdf">Descargar PDF</button>');
-    }
-    if (doc === "issued") {
-      if (hasPerm("sales.invoices.download")) actions.push('<button type="button" class="btn-primary btn-sm" data-inv-action="pdf">Descargar PDF</button>');
-      if (hasPerm("sales.invoices.download")) actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="print">Imprimir</button>');
-      actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="email">Preparar correo</button>');
-      actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="whatsapp">Preparar WhatsApp</button>');
-      if (inv.balance_due_cents > 0 && hasPerm("sales.payments.manage")) actions.push('<button type="button" class="btn-primary btn-sm" data-inv-action="pay">Cobrar en Finanzas</button>');
-      if (hasPerm("sales.credit_notes.manage")) actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="credit">Nota de crédito</button>');
-      if (hasPerm("sales.invoices.fiscal_status")) actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="fiscal">Estado fiscal</button>');
-      if (hasPerm("sales.invoices.void") && !inv.paid_total_cents && !inv.credited_total_cents) actions.push('<button type="button" class="btn-danger btn-sm" data-inv-action="void">Anular factura</button>');
-    }
-    if (doc === "voided") {
-      if (hasPerm("sales.invoices.download")) actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="pdf">Descargar PDF</button>');
-      if (hasPerm("sales.invoices.download")) actions.push('<button type="button" class="btn-ghost btn-sm" data-inv-action="print">Imprimir</button>');
-    }
+    const actionDefs = invoiceActionDefs(inv);
+    const exportDefs = invoiceExportDefs(inv);
+    const menus = (actionDefs.length || exportDefs.length)
+      ? '<div class="fac-detail-actions fac-detail-menus" role="group" aria-label="Acciones de factura">'
+        + (actionDefs.length ? '<button type="button" class="btn-ghost btn-sm fac-menu-trigger" data-inv-menu="actions" aria-haspopup="menu" aria-expanded="false" aria-label="Acciones de la factura">' + icon("moreVertical") + '<span>Acciones</span></button>' : "")
+        + (exportDefs.length ? '<button type="button" class="btn-ghost btn-sm fac-menu-trigger" data-inv-menu="export" aria-haspopup="menu" aria-expanded="false" aria-label="Exportar factura">' + icon("download") + '<span>Exportar</span></button>' : "")
+        + "</div>"
+      : "";
     const allocRows = (inv.allocations || []).map((a) => '<div class="fac-item-sub">Cobro ' + esc(a.payment_number || a.payment_id)
       + " · " + esc(dmyDate(a.created_at)) + " · " + esc(money(a.amount_cents)) + (a.voided_at ? " (anulado)" : "") + "</div>").join("");
     return '<div class="fac-detail">'
       + '<div class="fac-detail-head"><div><strong>' + esc(inv.number) + "</strong> · " + esc(inv.contact_name || (rep.customer || {}).name || "Cliente")
-      + '<div class="fac-item-sub">' + (inv.sales_order_id ? "Pedido " + esc(inv.order_number || inv.sales_order_id) : "") 
+      + '<div class="fac-item-sub">' + (inv.sales_order_id ? "Pedido " + esc(inv.order_number || inv.sales_order_id) : "")
       + (inv.sales_dispatch_id ? " · Entrega " + esc(inv.dispatch_number || inv.sales_dispatch_id) : "") + "</div></div>"
-      + '<div class="fac-detail-actions" role="group" aria-label="Acciones de factura">' + actions.join("") + "</div></div>"
+      + menus + "</div>"
       + '<div class="fac-status-grid">'
       + detailStatusBox("Documental", doc)
       + detailStatusBox("Fiscal", inv.fiscal_status || "not_applicable", inv.fiscal_document_number ? "Comprobante " + inv.fiscal_document_number : "Sin comprobante fiscal")
@@ -543,9 +561,7 @@
     }
     returnFocus.el = document.activeElement;
     ERP.modal({title: "Factura " + (inv.number || ""), bodyHTML: renderDetailBody(inv), size: "lg", onMount: (panel, close) => {
-      const html = () => renderDetailBody(inv);
-      panel.querySelectorAll("[data-inv-action]").forEach((b) => b.addEventListener("click", async () => {
-        const act = b.getAttribute("data-inv-action");
+      const runAction = (act) => {
         if (act === "edit") { close(null); setTimeout(() => openInvoiceEditor({invoice: inv}), 20); }
         else if (act === "issue") { close(null); setTimeout(() => openIssueModal(inv), 20); }
         else if (act === "delete") { close(null); setTimeout(() => confirmDeleteInvoice(inv), 20); }
@@ -557,6 +573,17 @@
         else if (act === "credit") { close(null); setTimeout(() => openNewCreditModal(inv.id), 20); }
         else if (act === "void") { close(null); setTimeout(() => openVoidInvoiceModal(inv), 20); }
         else if (act === "fiscal") { close(null); setTimeout(() => openFiscalStatusModal(inv), 20); }
+      };
+      panel.querySelectorAll("[data-inv-menu]").forEach((btn) => btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (btn.getAttribute("aria-expanded") === "true") { ERP.closePopover(); return; }
+        const which = btn.getAttribute("data-inv-menu");
+        const defs = which === "actions" ? invoiceActionDefs(inv) : invoiceExportDefs(inv);
+        if (!defs.length) return;
+        ERP.menu(btn, defs.map((d) => ({
+          label: d.label, danger: !!d.danger,
+          onClick: () => runAction(d.key)
+        })));
       }));
     }});
   }
@@ -812,7 +839,7 @@
       + "</div></div>"
       + '<div class="fac-form-section"><h5>Líneas</h5>'
       + '<div id="facLines" class="fac-lines"></div>'
-      + '<button type="button" id="facAddLine" class="btn-ghost btn-sm' + (origin === "direct" ? "" : " hidden") + '" style="margin-top:8px">＋ Agregar línea</button>'
+      + '<button type="button" id="facAddLine" class="btn-ghost btn-sm' + (origin === "direct" ? "" : " hidden") + '" style="margin-top:8px">+ Agregar línea</button>'
       + '<div class="fac-form-grid" style="margin-top:10px">'
       + '<label>Descuento global (monto)<input name="global_discount" id="facGlobalDiscount" inputmode="decimal" placeholder="0.00" value="' + esc(existing && existing.global_discount_cents ? (existing.global_discount_cents / 100).toFixed(2) : "") + '"></label>'
       + '<label>Referencia comercial<input name="commercial_reference" maxlength="80" value="' + esc(initialRef) + '" placeholder="Orden de compra / referencia"></label>'

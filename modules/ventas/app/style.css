@@ -18,7 +18,7 @@
 .ven-open{display:flex;flex:1;align-items:center;gap:10px;min-width:0;padding:2px 0;border:0;
   background:none;color:inherit;font:inherit;text-align:left;border-radius:10px}
 .ven-open .item-main{display:block;flex:1;min-width:0}
-.ven-open .item-title{display:block;white-space:normal;overflow-wrap:anywhere;font-size:.98rem;line-height:1.25}
+.ven-open .item-title{display:block;white-space:normal;overflow-wrap:break-word;word-break:normal;hyphens:none;font-size:.98rem;line-height:1.25}
 .ven-open:hover .item-title{color:var(--brand-dark)}
 .ven-item .item-meta{display:flex;flex-wrap:wrap;gap:1px 6px;align-items:center;font-size:.78rem}
 .ven-submeta{display:block;color:var(--ink-soft);font-size:.78rem;margin-top:2px;overflow-wrap:anywhere}
@@ -61,6 +61,9 @@
 .ven-seq-meta{display:block;color:var(--ink-soft);font-size:.78rem;margin-top:2px;overflow-wrap:anywhere}
 .ven-inline-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .ven-inline-actions .btn-mini{min-height:var(--control-h-sm)}
+@media (max-width:899px){
+  .ven-wrap{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 100px)}
+}
 @media (max-width:700px){
   .ven-summary{grid-template-columns:1fr}
   .ven-line-row{grid-template-columns:minmax(0,1fr) minmax(74px,.6fr) minmax(78px,.7fr) auto}
@@ -72,6 +75,15 @@
   .ven-line-row{grid-template-columns:minmax(0,1fr) minmax(70px,.7fr) auto}
   .search-row{flex-direction:column;align-items:stretch}
   .search-row .btn-primary{width:100%}
+}
+@media (max-width:720px){
+  .ven-item{display:flex;flex-wrap:wrap;align-items:stretch;row-gap:6px}
+  .ven-open{flex:1 1 100%;align-items:flex-start}
+  .ven-open .item-title{overflow-wrap:break-word;word-break:normal;hyphens:none;line-height:1.25}
+  .ven-item .item-side{flex:1 1 100%;max-width:100%;flex-direction:row;align-items:center;justify-content:flex-start;
+    gap:8px;padding:6px 0 0;border-top:1px solid var(--line);flex-wrap:wrap}
+  .ven-amount{font-size:.95rem;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+  .ven-item .ven-more{margin-left:auto;min-width:44px;min-height:44px}
 }
 @media (min-width:900px){
   .ven-item{padding:8px 12px}
@@ -90,11 +102,11 @@
 .ven-seg .ven-more-tab{flex:1;min-height:40px;white-space:nowrap}
 .ven-seg .ven-more-tab.active{background:var(--brand);color:#fff;box-shadow:0 3px 10px rgba(15,118,110,.25)}
 #moduleTabbar.ven-tabbar{left:6px;right:6px;padding:4px}
-#moduleTabbar.ven-tabbar .nav-btn{font-size:.68rem;padding:4px 2px;gap:1px;min-height:54px;letter-spacing:-.01em;line-height:1.05}
-#moduleTabbar.ven-tabbar .nav-btn>span:not(.nav-badge){max-width:100%;overflow:visible;text-overflow:clip;white-space:normal;
-  overflow-wrap:anywhere;text-align:center;line-height:1.05}
+#moduleTabbar.ven-tabbar .nav-btn{font-size:clamp(.55rem,2.65vw,.68rem);padding:4px 0;gap:1px;min-height:54px;letter-spacing:-.025em;line-height:1.05}
+#moduleTabbar.ven-tabbar .nav-btn>span:not(.nav-badge){max-width:100%;overflow:visible;text-overflow:clip;white-space:nowrap;
+  overflow-wrap:normal;word-break:normal;text-align:center;line-height:1.05}
 #moduleTabbar.ven-tabbar .nav-ico .ico{width:20px;height:20px}
-@media(min-width:520px){#moduleTabbar.ven-tabbar .nav-btn{font-size:.74rem}}
+@media(min-width:520px){#moduleTabbar.ven-tabbar .nav-btn{font-size:.74rem;letter-spacing:-.01em}}
 @media(min-width:900px){
   .ven-tabbar{display:none!important}
 }

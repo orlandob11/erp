@@ -10,12 +10,12 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=16">
-<link rel="stylesheet" href="/erp/modules/facturacion/style.css?v=3">
+<link rel="stylesheet" href="/erp/modules/facturacion/style.css?v=4">
 </head>
 <body>
 <div id="mainView">
   <header class="topbar" data-erp-topbar data-title="Facturación"></header>
-  <main class="wrap">
+  <main class="wrap fac-wrap">
     <section id="view-facturacion" aria-label="Facturación">
       <div class="seg fac-seg" role="tablist" aria-label="Secciones principales de Facturación">
         <button type="button" role="tab" data-tab-seg="resumen" class="active" aria-selected="true">Resumen</button>
@@ -27,7 +27,7 @@
       <div data-tab-panel="resumen" id="facPanelResumen" role="tabpanel" aria-label="Resumen de facturación">
         <div id="facSummary" class="fac-summary" aria-live="polite"></div>
         <div class="fac-quick" aria-label="Acciones rápidas">
-          <button type="button" id="btnQuickInvoice" class="btn-primary btn-sm">＋ Nueva factura</button>
+          <button type="button" id="btnQuickInvoice" class="btn-primary btn-sm">+ Nueva factura</button>
           <button type="button" id="btnQuickPending" class="btn-ghost btn-sm">Por facturar</button>
           <button type="button" id="btnQuickSettings" class="btn-ghost btn-sm">Plantillas y personalización</button>
         </div>
@@ -41,7 +41,7 @@
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="invoicesSearch" type="search" placeholder="Buscar número, cliente, RNC o referencia…" autocomplete="off" aria-label="Buscar facturas">
           </div>
-          <button type="button" id="btnNewInvoice" class="btn-primary btn-sm">＋ Nueva factura</button>
+          <button type="button" id="btnNewInvoice" class="btn-primary btn-sm">+ Nueva factura</button>
         </div>
         <div class="fac-filters">
           <select id="invoicesStatusFilter" aria-label="Filtrar por estado documental">
@@ -104,7 +104,7 @@
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="creditSearch" type="search" placeholder="Buscar número, factura o cliente…" autocomplete="off" aria-label="Buscar notas de crédito">
           </div>
-          <button type="button" id="btnNewCredit" class="btn-primary btn-sm">＋ Nota de crédito</button>
+          <button type="button" id="btnNewCredit" class="btn-primary btn-sm">+ Nota de crédito</button>
         </div>
         <div id="creditBanner" class="banner error hidden" role="alert"></div>
         <div id="creditList" class="fac-list" aria-live="polite"><p class="hint">Cargando…</p></div>
@@ -116,7 +116,7 @@
         <div id="fiscalIntegrationNote" class="fac-note">Preparación fiscal: los comprobantes y estados fiscales se registran como integración/auditoría. No se simula la aceptación de la DGII ni firma electrónica.</div>
         <div class="fac-panel-head">
           <h4 class="fac-section-title">Secuencias fiscales</h4>
-          <button type="button" id="btnNewSequence" class="btn-ghost btn-sm">＋ Secuencia</button>
+          <button type="button" id="btnNewSequence" class="btn-ghost btn-sm">+ Secuencia</button>
         </div>
         <div id="seqList" class="fac-list" aria-live="polite"><p class="hint">Cargando…</p></div>
         <h4 class="fac-section-title">Documentos fiscales emitidos</h4>
@@ -127,16 +127,16 @@
       <p class="form-err hidden" id="facErr" role="alert"></p>
     </section>
   </main>
-  <button type="button" id="fab" class="fab hidden" aria-label="Nueva factura" title="Nueva factura">＋</button>
+  <button type="button" id="fab" class="fab hidden" aria-label="Nueva factura" title="Nueva factura"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <nav class="module-tabbar fac-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Facturación"></nav>
 </div>
 
 <script src="/erp/app/topbar.js?v=3"></script>
 <script src="/erp/app/tabbar.js?v=9"></script>
-<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit.js?v=21"></script>
 <script src="/erp/app/kit-ds.js?v=3"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/app/sales-shared.js?v=2"></script>
-<script src="/erp/modules/facturacion/script.js?v=2"></script>
+<script src="/erp/app/sales-shared.js?v=4"></script>
+<script src="/erp/modules/facturacion/script.js?v=4"></script>
 </body>
 </html>

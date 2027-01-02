@@ -10,12 +10,12 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=16">
-<link rel="stylesheet" href="/erp/modules/ventas/style.css?v=4">
+<link rel="stylesheet" href="/erp/modules/ventas/style.css?v=5">
 </head>
 <body>
 <div id="mainView">
   <header class="topbar" data-erp-topbar data-title="Ventas"></header>
-  <main class="wrap">
+  <main class="wrap ven-wrap">
     <section id="view-ventas" aria-label="Ventas">
       <div class="seg ven-seg" role="tablist" aria-label="Secciones principales de Ventas">
         <button type="button" role="tab" data-tab-seg="resumen" class="active" aria-selected="true">Resumen</button>
@@ -24,14 +24,10 @@
         <button type="button" role="tab" data-tab-seg="seguimiento" aria-selected="false">Seguimiento</button>
         <button type="button" id="btnMoreSections" class="ven-more-tab" data-more-toggle="1" aria-haspopup="dialog" aria-expanded="false">Más</button>
       </div>
+      <div id="venLookupsBanner" class="banner error hidden" role="alert"></div>
 
       <div data-tab-panel="resumen" id="venPanelResumen" role="tabpanel" aria-label="Resumen de ventas">
         <div id="venSummary" class="ven-summary" aria-live="polite"></div>
-        <div class="ven-quick" aria-label="Acciones rápidas">
-          <button type="button" id="btnQuickQuote" class="btn-primary btn-sm">＋ Cotización</button>
-          <button type="button" id="btnQuickOrder" class="btn-ghost btn-sm">＋ Pedido</button>
-          <button type="button" id="btnQuickTracking" class="btn-ghost btn-sm">Ver seguimiento</button>
-        </div>
         <div id="venOverviewBanner" class="banner error hidden" role="alert"></div>
         <h4 class="ven-section-title">Pedidos en curso</h4>
         <div id="venTrackList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
@@ -42,7 +38,7 @@
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="quotesSearch" type="search" placeholder="Buscar número o cliente…" autocomplete="off" aria-label="Buscar cotizaciones">
           </div>
-          <button type="button" id="btnNewQuote" class="btn-primary btn-sm">＋ Cotización</button>
+          <button type="button" id="btnNewQuote" class="btn-primary btn-sm">+ Cotización</button>
         </div>
         <div class="ven-filters">
           <select id="quotesStatusFilter" aria-label="Filtrar cotizaciones por estado">
@@ -66,7 +62,7 @@
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="ordersSearch" type="search" placeholder="Buscar número o cliente…" autocomplete="off" aria-label="Buscar pedidos">
           </div>
-          <button type="button" id="btnNewOrder" class="btn-primary btn-sm">＋ Pedido</button>
+          <button type="button" id="btnNewOrder" class="btn-primary btn-sm">+ Pedido</button>
         </div>
         <div class="ven-filters">
           <select id="ordersStatusFilter" aria-label="Filtrar pedidos por estado">
@@ -106,7 +102,7 @@
           <div class="search-box"><span aria-hidden="true">⌕</span>
             <input id="returnsSearch" type="search" placeholder="Buscar número, cliente o factura…" autocomplete="off" aria-label="Buscar devoluciones">
           </div>
-          <button type="button" id="btnNewReturn" class="btn-primary btn-sm">＋ Devolución</button>
+          <button type="button" id="btnNewReturn" class="btn-primary btn-sm">+ Devolución</button>
         </div>
         <div class="ven-filters">
           <select id="returnsStatusFilter" aria-label="Filtrar devoluciones por estado">
@@ -126,14 +122,15 @@
       <p class="form-err hidden" id="venErr" role="alert"></p>
     </section>
   </main>
+  <button type="button" id="fab" class="fab hidden" aria-label="Crear en Ventas" title="Crear en Ventas" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <nav class="module-tabbar ven-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Ventas"></nav>
 </div>
 
 <script src="/erp/app/topbar.js?v=3"></script>
 <script src="/erp/app/tabbar.js?v=9"></script>
-<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit.js?v=21"></script>
 <script src="/erp/app/kit-ds.js?v=3"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/modules/ventas/script.js?v=6"></script>
+<script src="/erp/modules/ventas/script.js?v=8"></script>
 </body>
 </html>

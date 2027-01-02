@@ -8,10 +8,39 @@
   "icon": "icon-512.png",
   "order": 25,
   "shortcuts": [
-    {"id": "facturas", "label": "Facturas", "icon": "receipt", "url": "/erp/modules/facturacion/?vista=facturas"},
-    {"id": "por-facturar", "label": "Por facturar", "icon": "list", "url": "/erp/modules/facturacion/?vista=por-facturar"},
-    {"id": "notas-credito", "label": "Notas de crédito", "icon": "undo", "url": "/erp/modules/facturacion/?vista=notas-credito"},
-    {"id": "documentos-fiscales", "label": "Documentos fiscales", "icon": "file", "url": "/erp/modules/facturacion/?vista=documentos-fiscales"},
-    {"id": "nueva-factura", "label": "Nueva factura", "icon": "plus", "url": "/erp/modules/facturacion/?accion=factura"}
-  ]
+    {
+      "id": "facturas",
+      "label": "Facturas",
+      "icon": "receipt",
+      "url": "/erp/modules/facturacion/?vista=facturas"
+    },
+    {
+      "id": "por-facturar",
+      "label": "Por facturar",
+      "icon": "list",
+      "url": "/erp/modules/facturacion/?vista=por-facturar"
+    },
+    {
+      "id": "notas-credito",
+      "label": "Notas de crédito",
+      "icon": "undo",
+      "url": "/erp/modules/facturacion/?vista=notas-credito"
+    },
+    {
+      "id": "documentos-fiscales",
+      "label": "Documentos fiscales",
+      "icon": "file",
+      "url": "/erp/modules/facturacion/?vista=documentos-fiscales"
+    },
+    {
+      "id": "nueva-factura",
+      "label": "Nueva factura",
+      "icon": "plus",
+      "url": "/erp/modules/facturacion/?accion=factura"
+    }
+  ],
+  "icons": {
+    "192": "icon-192.png",
+    "512": "icon-512.png"
+  }
 }

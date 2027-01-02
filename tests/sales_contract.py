@@ -20,6 +20,7 @@ Cubre sobre una copia temporal aislada del ERP:
 
 Uso:  python3 tests/sales_contract.py
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -202,11 +203,24 @@ def main():
         check("health expone los modulos separados",
               s == 200 and all(k in (h.get("modules") or []) for k in ("ventas", "facturacion", "finanzas", "contabilidad")),
               h)
+        icon512_hashes = {}
         for mid in ("ventas", "facturacion", "finanzas", "contabilidad"):
             st, hd, icon = req(admin, "GET", "/modules/%s/icon-512.png" % mid, raw=True)
-            check("icono PNG valido de %s" % mid,
-                  st == 200 and "image/png" in (hd.get("Content-Type") or "") and icon[:8] == b"\x89PNG\r\n\x1a\n",
-                  (mid, st, hd.get("Content-Type"), len(icon or b"")))
+            st2, hd2, icon192 = req(admin, "GET", "/modules/%s/icon-192.png" % mid, raw=True)
+            dims512 = (int.from_bytes(icon[16:20], "big"), int.from_bytes(icon[20:24], "big")) if len(icon or b"") >= 24 else (0, 0)
+            dims192 = (int.from_bytes(icon192[16:20], "big"), int.from_bytes(icon192[20:24], "big")) if len(icon192 or b"") >= 24 else (0, 0)
+            icon512_hashes[mid] = hashlib.sha256(icon or b"").hexdigest()
+            imod = mods.get(mid) or {}
+            check("icono PNG valido de %s en 512 y 192 con dimensiones correctas" % mid,
+                  st == 200 and st2 == 200
+                  and "image/png" in (hd.get("Content-Type") or "") and "image/png" in (hd2.get("Content-Type") or "")
+                  and (icon or b"")[:8] == b"\x89PNG\r\n\x1a\n" and (icon192 or b"")[:8] == b"\x89PNG\r\n\x1a\n"
+                  and dims512 == (512, 512) and dims192 == (192, 192)
+                  and ("/modules/%s/icon-512.png" % mid) in (imod.get("icon") or ""),
+                  (mid, st, st2, hd.get("Content-Type"), len(icon or b""), dims512, dims192, imod.get("icon")))
+        check("los cuatro modulos usan iconos 512 con contenido binario distinto",
+              len(set(icon512_hashes.values())) == 4
+              and all(icon512_hashes.values()), icon512_hashes)
 
         s, ventas_html = req(admin, "GET", "/modules/ventas/")
         check("Ventas: navegacion comercial sin Facturas/Cobros/Secuencias",

@@ -222,7 +222,7 @@ function createRemotePicker(container, cfg) {
     + 'placeholder="' + esc(cfg.placeholder || "Buscar…") + '">'
     + '<button type="button" class="ven-picker-qclear hidden" data-picker-qclear aria-label="Limpiar búsqueda">×</button></div>'
     + '<div class="ven-picker-results hidden" id="' + esc(listId) + '" role="listbox" aria-label="' + esc(cfg.ariaLabel || "Resultados") + '"></div>'
-    + '<div class="ven-picker-footer"><button type="button" class="ven-picker-create btn-ghost btn-sm" data-picker-create>＋ ' + esc(cfg.createLabel || "Crear nuevo") + "</button></div></div>"
+    + '<div class="ven-picker-footer"><button type="button" class="ven-picker-create btn-ghost btn-sm" data-picker-create>+ ' + esc(cfg.createLabel || "Crear nuevo") + "</button></div></div>"
     + '<div class="ven-picker-selected hidden" data-picker-selected aria-live="polite"></div></div>';
   const root = container.firstElementChild;
   const searchEl = root.querySelector("[data-picker-search]");
@@ -739,14 +739,14 @@ function collectQuoteLines(linesBox) {
     const lineRows = lines.map((l, i) => {
       const qty = l.quantity != null ? l.quantity : "";
       const unit = l.unit ? ' <span class="rep-unit">' + esc(l.unit) + "</span>" : "";
-      return '<tr><td class="rep-num">' + esc(String(i + 1)) + "</td>"
-        + '<td><div class="rep-desc">' + esc(l.description || "—") + '</div>'
+      return '<tr><td class="rep-num rep-index-cell">' + esc(String(i + 1)) + "</td>"
+        + '<td class="rep-desc-cell"><div class="rep-desc">' + esc(l.description || "—") + '</div>'
         + (l.sku ? '<div class="rep-sub">SKU ' + esc(l.sku) + "</div>" : "") + "</td>"
-        + '<td class="rep-right">' + esc(String(qty)) + unit + "</td>"
-        + '<td class="rep-right">' + esc(money(l.unit_price_cents)) + "</td>"
-        + '<td class="rep-right">' + esc(money(l.discount_amount_cents)) + "</td>"
-        + '<td class="rep-right">' + esc(money(l.tax_amount_cents)) + "</td>"
-        + '<td class="rep-right"><strong>' + esc(money(l.line_total_cents)) + "</strong></td></tr>";
+        + '<td class="rep-right rep-qty-cell">' + esc(String(qty)) + unit + "</td>"
+        + '<td class="rep-right rep-price-cell">' + esc(money(l.unit_price_cents)) + "</td>"
+        + '<td class="rep-right rep-discount-cell">' + esc(money(l.discount_amount_cents)) + "</td>"
+        + '<td class="rep-right rep-tax-cell">' + esc(money(l.tax_amount_cents)) + "</td>"
+        + '<td class="rep-right rep-total-cell"><strong>' + esc(money(l.line_total_cents)) + "</strong></td></tr>";
     }).join("");
     const totalsRows = [
       ["Subtotal", money(totals.subtotal_cents)],
@@ -782,7 +782,8 @@ function collectQuoteLines(linesBox) {
       + (customer.doc_number || customer.rnc_cedula ? '<div class="rep-sub">' + esc(customer.doc_type || "Doc.") + " " + esc(customer.doc_number || customer.rnc_cedula) + "</div>" : "")
       + (customer.email || customer.phone ? '<div class="rep-sub">' + esc([customer.email, customer.phone].filter(Boolean).join(" · ")) + "</div>" : "")
       + (customer.address ? '<div class="rep-sub">' + esc(customer.address) + "</div>" : "") + "</section>"
-      + '<div class="rep-table-wrap"><table class="rep-table"><thead><tr><th>#</th><th>Descripción</th><th class="rep-right">Cant.</th><th class="rep-right">Precio</th><th class="rep-right">Desc.</th><th class="rep-right">Imp.</th><th class="rep-right">Total</th></tr></thead>'
+      + '<div class="rep-table-wrap"><table class="rep-table"><colgroup><col class="rep-col-index"><col class="rep-col-desc"><col class="rep-col-qty"><col class="rep-col-price"><col class="rep-col-discount"><col class="rep-col-tax"><col class="rep-col-total"></colgroup>'
+      + '<thead><tr><th class="rep-num-col">#</th><th class="rep-desc-col">Descripción</th><th class="rep-right rep-qty-col">Cant.</th><th class="rep-right rep-price-col">Precio</th><th class="rep-right rep-discount-col">Desc.</th><th class="rep-right rep-tax-col">Imp.</th><th class="rep-right rep-total-col">Total</th></tr></thead>'
       + "<tbody>" + (lineRows || '<tr><td colspan="7" class="rep-empty">Sin líneas todavía</td></tr>') + "</tbody></table></div>"
       + '<section class="rep-bottom"><div class="rep-notes">'
       + (inv.payment_terms ? '<div><strong>Condiciones:</strong> ' + esc(inv.payment_terms) + "</div>" : "")

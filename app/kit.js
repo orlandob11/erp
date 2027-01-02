@@ -55,6 +55,7 @@ const ICONS = {
   "settings": "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2\"/>",
   "sparkles": "<path d=\"M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z\"/><path d=\"M18.6 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z\"/>",
   "trash": "<path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>",
+  "truck": "<path d=\"M10 17h4V5H2v12h3\"/><path d=\"M20 17h2v-3.34a4 4 0 0 0-1.17-2.83L19 9h-5v8h2\"/><circle cx=\"7.5\" cy=\"17.5\" r=\"2.5\"/><circle cx=\"17.5\" cy=\"17.5\" r=\"2.5\"/>",
   "umbrella": "<path d=\"M12 2a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8z\"/><path d=\"M12 10v6a2 2 0 0 0 4 0\"/>",
   "undo": "<path d=\"M3 7v6h6\"/><path d=\"M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13\"/>",
   "unlock": "<rect x=\"3\" y=\"11\" width=\"18\" height=\"11\" rx=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 9.9-1\"/>",
@@ -1300,11 +1301,26 @@ ERP.popover = function (anchor, html, opts) {
   window.addEventListener("resize", place, {once: true});
   return el;
 };
-ERP.menu = function (anchor, items) {
+ERP.menu = function (anchor, items, opts) {
+  opts = opts || {};
   const html = items.map((it, i) =>
-    '<button type="button" role="menuitem" class="menu-item' + (it.danger ? " danger" : "") + '" data-mi="' + i + '">' + esc(it.label) + "</button>").join("");
-  const el = ERP.popover(anchor, html, {role: "menu", initialFocus: false});
-  if (!el) return null;
+    '<button type="button" role="menuitem" class="menu-item' + (it.danger ? " danger" : "") + '" data-mi="' + i + '"' + (it.disabled ? " disabled" : "") + '>' + esc(it.label) + "</button>").join("");
+  let cleaned = false;
+  const resetAnchor = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (anchor && anchor.setAttribute && anchor.getAttribute("aria-haspopup") === "menu") {
+      anchor.setAttribute("aria-expanded", "false");
+    }
+  };
+  const el = ERP.popover(anchor, html, {role: "menu", initialFocus: false, onClose: () => {
+    resetAnchor();
+    if (opts.onClose) opts.onClose();
+  }});
+  if (!el) { resetAnchor(); return null; }
+  if (anchor && anchor.setAttribute && anchor.getAttribute("aria-haspopup") === "menu") {
+    anchor.setAttribute("aria-expanded", "true");
+  }
   const buttons = Array.from(el.querySelectorAll(".menu-item:not([disabled])"));
   buttons.forEach((b) => b.addEventListener("click", () => {
     const it = items[+b.dataset.mi];

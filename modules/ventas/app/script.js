@@ -6,6 +6,7 @@
    muestran como historicos/inmutables (sin edicion) con opcion de impresion. */
 let me = null;
 let isAdmin = false;
+let can = {};
 let currentTab = "resumen";
 let tabReady = false;
 let lookupsLoaded = false;
@@ -111,23 +112,101 @@ function variantOptions(selected) {
 function branchName(id) { const b = (cache.branches || []).find((x) => x.id === id); return b ? b.name : ""; }
 
 async function ensureLookups(force) {
-  if (lookupsLoaded && !force) return;
-  const calls = await Promise.allSettled([
-    api("/erp/api/contacts?role=cliente&active=true&limit=200", {quiet: true}),
-    api("/erp/api/org/branches", {quiet: true}),
-    api("/erp/api/org/warehouses", {quiet: true}),
-    api("/erp/api/inventory/locations", {quiet: true}),
-    api("/erp/api/sales/variants", {quiet: true})
-  ]);
-  const val = (i) => calls[i].status === "fulfilled" ? calls[i].value : {};
-  cache.clients = (val(0).contacts || []).filter((c) => c.active !== false);
-  cache.branches = (val(1).branches || []).filter((b) => b.active !== false);
-  cache.warehouses = (val(2).warehouses || []).filter((w) => w.active !== false);
-  cache.locations = val(3).locations || [];
-  cache.variants = val(4).variants || [];
-  cache.methods = (val(5).payment_methods || []).filter((m) => m.active !== false);
+  if (lookupsLoaded && !force) return true;
+  /* Los metodos de pago no se usan en Ventas (viven en Finanzas). Cada
+     respuesta se valida de forma independiente: un fallo o una estructura
+     inesperada nunca debe lanzar un TypeError al abrir el modulo. */
+  const specs = [
+    {key: "clients", prop: "contacts", path: "/erp/api/contacts?role=cliente&active=true&limit=200", required: true},
+    {key: "branches", prop: "branches", path: "/erp/api/org/branches", required: true},
+    {key: "warehouses", prop: "warehouses", path: "/erp/api/org/warehouses", required: false},
+    {key: "locations", prop: "locations", path: "/erp/api/inventory/locations", required: false},
+    {key: "variants", prop: "variants", path: "/erp/api/sales/variants", required: true}
+  ];
+  const calls = await Promise.allSettled(specs.map((spec) => api(spec.path, {quiet: true})));
+  const readList = (idx, spec) => {
+    const settled = Array.isArray(calls) ? calls[idx] : null;
+    if (!settled || settled.status !== "fulfilled") return {ok: false, list: []};
+    const value = settled.value;
+    if (!value || typeof value !== "object" || !Array.isArray(value[spec.prop])) return {ok: false, list: []};
+    return {ok: true, list: value[spec.prop]};
+  };
+  const results = {};
+  const failedRequired = [];
+  specs.forEach((spec, idx) => {
+    const out = readList(idx, spec);
+    results[spec.key] = out;
+    if (spec.required && !out.ok) failedRequired.push(spec.key);
+  });
+  cache.clients = results.clients.ok ? results.clients.list.filter((c) => c && typeof c === "object" && c.active !== false) : [];
+  cache.branches = results.branches.ok ? results.branches.list.filter((b) => b && typeof b === "object" && b.active !== false) : [];
+  cache.warehouses = results.warehouses.ok ? results.warehouses.list.filter((w) => w && typeof w === "object" && w.active !== false) : [];
+  cache.locations = results.locations.ok ? results.locations.list.filter((l) => l && typeof l === "object") : [];
+  cache.variants = results.variants.ok ? results.variants.list.filter((v) => v && typeof v === "object") : [];
+  if (failedRequired.length) {
+    lookupsLoaded = false;
+    throw new Error("No se pudieron cargar los datos base de Ventas (clientes, sucursales o productos). Verifica tu conexión e inténtalo de nuevo.");
+  }
   lookupsLoaded = true;
+  return true;
 }
+async function retryLookups() {
+  venShowBanner("venLookupsBanner", null);
+  try {
+    await ensureLookups(true);
+    toast("Datos de Ventas actualizados.");
+    await loadTab(currentTab || "resumen");
+  } catch (e) {
+    venShowBanner("venLookupsBanner", e, () => retryLookups());
+  }
+}
+/* ================= PERMISOS GRANULARES Y FAB COMPARTIDO ================= */
+function hasPerm(p) { return !!(isAdmin || can[p]); }
+function ventasFabActions() {
+  const items = [];
+  if (hasPerm("sales.quotes.manage")) items.push({label: "Nueva cotización", onClick: () => openQuoteEditor()});
+  if (hasPerm("sales.orders.manage")) items.push({label: "Nuevo pedido", onClick: () => openOrderEditor()});
+  if (hasPerm("sales.returns.manage")) items.push({label: "Nueva devolución", onClick: () => openReturnEditor({})});
+  return items;
+}
+function updateVentasFab() {
+  const actions = ventasFabActions();
+  const label = "Crear en Ventas";
+  const action = actions.length ? function () { ERP.menu(this, ventasFabActions()); } : null;
+  if (window.ERP && ERP.setFab) {
+    ERP.setFab({id: "fab", label: label, visible: actions.length > 0, action: action});
+  } else {
+    const el = $("#fab");
+    if (el) {
+      el.classList.toggle("hidden", !actions.length);
+      el.onclick = action;
+      el.setAttribute("aria-label", label);
+      el.title = label;
+    }
+  }
+}
+function applyVentasPermissions() {
+  const gates = [["#btnNewQuote", "sales.quotes.manage"],
+                 ["#btnNewOrder", "sales.orders.manage"],
+                 ["#btnNewReturn", "sales.returns.manage"]];
+  gates.forEach(([sel, perm]) => {
+    const el = $(sel);
+    if (el) el.classList.toggle("hidden", !hasPerm(perm));
+  });
+  updateVentasFab();
+}
+async function loadVentasPermissions() {
+  can = {};
+  if (!isAdmin) {
+    try {
+      const r = await api("/erp/api/sales/me/permissions", {quiet: true});
+      if (r && r.can && typeof r.can === "object") can = r.can;
+      else if (r && Array.isArray(r.permissions)) r.permissions.forEach((p) => { can[p] = true; });
+    } catch (e) { can = {}; }
+  }
+  applyVentasPermissions();
+}
+
 /* ================= LIST RENDERING ================= */
 function itemOpen(id, kind, title, meta, sub, amount, status) {
   return '<div class="item compact ven-item" data-ven-kind="' + esc(kind) + '" data-ven-id="' + esc(id) + '">'
@@ -568,7 +647,7 @@ function createRemotePicker(container, cfg) {
     + 'placeholder="' + esc(cfg.placeholder || "Buscar…") + '">'
     + '<button type="button" class="ven-picker-qclear hidden" data-picker-qclear aria-label="Limpiar búsqueda">×</button></div>'
     + '<div class="ven-picker-results hidden" id="' + esc(listId) + '" role="listbox" aria-label="' + esc(cfg.ariaLabel || "Resultados") + '"></div>'
-    + '<div class="ven-picker-footer"><button type="button" class="ven-picker-create btn-ghost btn-sm" data-picker-create>＋ ' + esc(cfg.createLabel || "Crear nuevo") + "</button></div></div>"
+    + '<div class="ven-picker-footer"><button type="button" class="ven-picker-create btn-ghost btn-sm" data-picker-create>+ ' + esc(cfg.createLabel || "Crear nuevo") + "</button></div></div>"
     + '<div class="ven-picker-selected hidden" data-picker-selected aria-live="polite"></div></div>';
   const root = container.firstElementChild;
   const searchEl = root.querySelector("[data-picker-search]");
@@ -1063,6 +1142,7 @@ function collectQuoteLines(linesBox) {
   return {lines: lines, errors: errors, firstInvalid: firstInvalid};
 }
 function openQuoteEditor(prefill) {
+  if (!hasPerm("sales.quotes.manage")) { toast("No tienes permiso para crear cotizaciones.", true); return; }
   prefill = prefill || {};
   if (!cache.clients.length) {
     // La busqueda remota no depende de la cache local; no bloquear el alta.
@@ -1082,7 +1162,7 @@ function openQuoteEditor(prefill) {
     + "</div>"
     + '<div class="ven-quote-lines-head"><h4>Líneas de la cotización</h4><span class="hint" id="venQuoteLineCount">1 línea</span></div>'
     + '<div id="venQuoteLines" class="ven-quote-lines"></div>'
-    + '<button type="button" id="venQuoteAddLine" class="btn-ghost ven-add-line">＋ Agregar línea</button>'
+    + '<button type="button" id="venQuoteAddLine" class="btn-ghost ven-add-line">+ Agregar línea</button>'
     + '<label class="ven-quote-notes">Notas<input name="notes" maxlength="1000" placeholder="Condiciones, vigencia o comentarios"></label>'
     + '<p class="form-err hidden" data-form-err role="alert"></p>'
     + "</div>"
@@ -1450,13 +1530,14 @@ function openCancelOrderModal(o) {
   }});
 }
 function openOrderEditor() {
+  if (!hasPerm("sales.orders.manage")) { toast("No tienes permiso para crear pedidos.", true); return; }
   if (!cache.branches.length) { toast("No tienes sucursales accesibles. Pide acceso a un administrador.", true); return; }
   const bodyHTML = '<form id="venOrderForm">'
     + "<label>Cliente<select name=\"contact_id\" required>" + clientOptions("") + "</select></label>"
     + '<div class="ven-inline-actions"><label style="flex:1">Sucursal<select name="branch_id" required>' + branchOptions(cache.branches[0].id) + "</select></label>"
     + '<label style="flex:1">Fecha<input type="date" name="issue_date" value="' + esc(new Date().toISOString().slice(0, 10)) + '"></label></div>'
     + '<label>Entrega esperada<input type="date" name="expected_delivery_date"></label>'
-    + '<div class="ven-form-lines"><div id="venOrderLines"></div><button type="button" class="btn-mini" id="venOrderAddLine">＋ Agregar línea</button></div>'
+    + '<div class="ven-form-lines"><div id="venOrderLines"></div><button type="button" class="btn-mini" id="venOrderAddLine">+ Agregar línea</button></div>'
     + '<label>Notas<input name="notes" maxlength="1000" placeholder="Condiciones de entrega"></label>'
     + '<p class="form-err hidden" data-form-err role="alert"></p>'
     + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
@@ -1620,6 +1701,7 @@ function openReturnReceiveModal(r) {
   }});
 }
 function openReturnEditor(pre) {
+  if (!hasPerm("sales.returns.manage")) { toast("No tienes permiso para crear devoluciones.", true); return; }
   pre = pre || {};
   const bodyHTML = '<form id="venReturnForm">'
     + '<label>Factura emitida<select name="invoice_id" id="venReturnInvoice" required><option value="">Cargando facturas…</option></select></label>'
@@ -1712,10 +1794,8 @@ bindSelect("ordersStatusFilter", "pedidos");
 bindSearchInput("returnsSearch", "devoluciones");
 bindSelect("returnsStatusFilter", "devoluciones");
 
-["#btnNewQuote", "#btnQuickQuote"].forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openQuoteEditor()); });
-["#btnNewOrder", "#btnQuickOrder"].forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openOrderEditor()); });
-const btnQuickTracking = $("#btnQuickTracking");
-if (btnQuickTracking) btnQuickTracking.addEventListener("click", () => { if (ERP.setActiveTab) ERP.setActiveTab("seguimiento"); else { currentTab = "seguimiento"; loadTab("seguimiento").catch(venErr); } });
+const btnNewQuote = $("#btnNewQuote"); if (btnNewQuote) btnNewQuote.addEventListener("click", () => openQuoteEditor());
+const btnNewOrder = $("#btnNewOrder"); if (btnNewOrder) btnNewOrder.addEventListener("click", () => openOrderEditor());
 const btnTrackingBilling = $("#btnTrackingBilling");
 if (btnTrackingBilling) btnTrackingBilling.addEventListener("click", () => { location.href = "/erp/modules/facturacion/?vista=por-facturar"; });
 const btnNewReturn = $("#btnNewReturn"); if (btnNewReturn) btnNewReturn.addEventListener("click", () => openReturnEditor({}));
@@ -1813,7 +1893,9 @@ function openMorePanel(origin) {
     isAdmin = !!(me && (me.role === "admin" || me.is_super));
     if (me) { const av = $("#btnAvatar"); if (av) av.textContent = ((me.name || me.username || "?").trim().charAt(0) || "?").toUpperCase(); }
   } catch (e) { location.href = "/erp/"; return; }
-  try { await ensureLookups(true); } catch (e) { toast(e.message || String(e), true); }
+  await loadVentasPermissions();
+  try { await ensureLookups(true); venShowBanner("venLookupsBanner", null); }
+  catch (e) { venShowBanner("venLookupsBanner", e, () => retryLookups()); }
   if (ERP.paginator) {
     const cfg = [
       ["cotizaciones", "#quotesPager", loadQuotes],
@@ -1835,10 +1917,10 @@ function openMorePanel(origin) {
   if (moreBtn) moreBtn.addEventListener("click", () => openMorePanel("top"));
   ERP.initModuleTabs({
     tabs: [
-      {id: "resumen", label: "Resumen", icon: "landmark"},
+      {id: "resumen", label: "Resumen", icon: "kanban"},
       {id: "cotizaciones", label: "Cotizaciones", icon: "file"},
       {id: "pedidos", label: "Pedidos", icon: "list"},
-      {id: "seguimiento", label: "Seguimiento", icon: "search"},
+      {id: "seguimiento", label: "Seguimiento", icon: "truck"},
       {id: "mas", label: "Más", icon: "moreVertical", ariaHaspopup: "dialog", go: () => openMorePanel("bottom")},
       {id: "devoluciones", label: "Devoluciones", icon: "refresh", hidden: true, parent: "mas"}
     ],

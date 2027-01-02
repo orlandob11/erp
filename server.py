@@ -4628,8 +4628,13 @@ def _sales_representation_pdf(rep):
         if ln.get("sku"):
             desc += " [" + str(ln.get("sku")) + "]"
         qty = str(ln.get("quantity", ""))
-        add("%-46s %8s %12s %12s" % (desc[:46], qty[:8], money(ln.get("unit_price_cents")),
-                                     money(ln.get("line_total_cents"))), 9)
+        desc_lines = wrap(desc, 46)
+        for dpos, dline in enumerate(desc_lines):
+            if dpos == 0:
+                add("%-46s %8s %12s %12s" % (dline, qty[:8], money(ln.get("unit_price_cents")),
+                                             money(ln.get("line_total_cents"))), 9)
+            else:
+                add("%-46s %8s %12s %12s" % (dline, "", "", ""), 9)
     add("-" * 86, 9)
     add("Subtotal: %s" % money(totals.get("subtotal_cents")), 10)
     if totals.get("discount_total_cents"):
