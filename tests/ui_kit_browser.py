@@ -253,6 +253,51 @@ def main():
             check("bottom sheet: arrastrar abajo cierra", f.locator("#demo-lab-sheet.hidden").count() == 1, "no cerró")
             f.locator("[data-sheet]").click(); page.wait_for_timeout(300)
             page.keyboard.press("Escape"); page.wait_for_timeout(150)
+            # Bottom sheet con barra fija inferior (patron de formulario de cotizacion)
+            f.locator("[data-sheet-footer]").click(); page.wait_for_timeout(240)
+            check("bottom sheet pie fijo: abre con cabecera, cuerpo desplazable y barra inferior fija",
+                  f.locator("#demo-lab-sheet-footer:not(.hidden) .sheet.has-footer").count() == 1
+                  and f.locator("#demo-lab-sheet-footer .sheet-footer[role=group]").count() == 1
+                  and f.locator("#demo-lab-sheet-footer .sheet-footer button").count() == 2
+                  and f.locator("#demo-lab-sheet-footer .sheet-footer [data-sheet-footer-cancel]").inner_text() == "Cancelar"
+                  and f.locator("#demo-lab-sheet-footer .sheet-footer [data-sheet-footer-save]").inner_text() == "Guardar",
+                  f.locator("#demo-lab-sheet-footer .sheet").inner_text()[:220])
+            _sfoot = f.locator("#demo-lab-sheet-footer .sheet-footer").bounding_box()
+            _sbody = f.locator("#demo-lab-sheet-footer .sheet-body")
+            _sscroll = _sbody.evaluate("(el) => { el.scrollTop = el.scrollHeight; return {sh: el.scrollHeight, ch: el.clientHeight, top: el.scrollTop}; }")
+            page.wait_for_timeout(120)
+            _sfoot2 = f.locator("#demo-lab-sheet-footer .sheet-footer").bounding_box()
+            check("bottom sheet pie fijo: el cuerpo se desplaza y la barra inferior permanece fija",
+                  _sscroll["sh"] > _sscroll["ch"] and _sscroll["top"] > 0
+                  and abs((_sfoot or {}).get("y", 0) - (_sfoot2 or {}).get("y", 0)) < 2
+                  and f.locator("#demo-lab-sheet-footer .sheet-footer").is_visible(),
+                  (_sscroll, _sfoot, _sfoot2))
+            f.locator('#demo-lab-sheet-footer [name="sheet_name"]').fill("")
+            f.locator("#demo-lab-sheet-footer [data-sheet-footer-save]").click(); page.wait_for_timeout(140)
+            check("bottom sheet pie fijo: Guardar valida sin cerrar ni perder datos",
+                  f.locator("#demo-lab-sheet-footer:not(.hidden)").count() == 1
+                  and f.locator("#demo-lab-sheet-footer [data-sheet-footer-error]").is_visible()
+                  and "obligatorio" in f.locator("#demo-lab-sheet-footer [data-sheet-footer-error]").inner_text()
+                  and f.locator('#demo-lab-sheet-footer [name="sheet_name"]').input_value() == "",
+                  f.locator("#demo-lab-sheet-footer [data-sheet-footer-error]").inner_text() if f.locator("#demo-lab-sheet-footer [data-sheet-footer-error]").count() else "sin error")
+            f.locator('#demo-lab-sheet-footer [name="sheet_name"]').fill("Registro bottom sheet demo")
+            f.locator("#demo-lab-sheet-footer [data-sheet-footer-save]").click(); page.wait_for_timeout(200)
+            check("bottom sheet pie fijo: Guardar cierra y devuelve resultado",
+                  f.locator("#demo-lab-sheet-footer.hidden").count() == 1
+                  and "Bottom sheet guardado: Registro bottom sheet demo" in f.locator(".demo-output").inner_text(),
+                  f.locator(".demo-output").inner_text())
+            f.locator("[data-sheet-footer]").click(); page.wait_for_timeout(180)
+            f.locator("#demo-lab-sheet-footer [data-sheet-footer-cancel]").click(); page.wait_for_timeout(180)
+            check("bottom sheet pie fijo: Cancelar cierra sin guardar",
+                  f.locator("#demo-lab-sheet-footer.hidden").count() == 1
+                  and "cancelado" in f.locator(".demo-output").inner_text().lower(),
+                  f.locator(".demo-output").inner_text())
+            f.locator("[data-sheet-footer]").click(); page.wait_for_timeout(180)
+            page.keyboard.press("Escape"); page.wait_for_timeout(180)
+            check("bottom sheet pie fijo: Escape cierra y devuelve foco al disparador",
+                  f.locator("#demo-lab-sheet-footer.hidden").count() == 1
+                  and page.frames[1].evaluate("document.activeElement.hasAttribute('data-sheet-footer')"),
+                  page.frames[1].evaluate("document.activeElement.outerHTML.slice(0,120)"))
             f.locator("[data-left]").click(); page.wait_for_timeout(150)
             check("drawer no modal: no bloquea scroll", not page.frames[1].evaluate("document.body.classList.contains('erp-modal-open')"), "modal-open")
             page.keyboard.press("Escape"); page.wait_for_timeout(100)

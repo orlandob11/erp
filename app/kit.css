@@ -130,6 +130,19 @@ input[type="date"]::-webkit-date-and-time-value{text-align:left}
   position:sticky;top:31px;z-index:6;background:#fff;margin-top:0;padding:4px 0 6px}
 .sheet.dragging{transition:none!important}
 .sheet-actions{display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap}
+/* Bottom sheet con pie fijo de acciones: cabecera fija, cuerpo desplazable y
+   barra inferior siempre visible (mismo patron que el formulario de cotizacion). */
+.sheet.has-footer{display:flex;flex-direction:column;overflow:hidden;padding:0}
+.sheet.has-footer .sheet-grip{flex:none;position:static}
+.sheet.has-footer > h3{position:static;flex:none;margin:0;padding:4px 52px 6px 20px;background:transparent}
+.sheet.has-footer .sheet-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:4px 20px 16px;
+  scroll-padding-bottom:84px;overscroll-behavior:contain}
+.sheet-footer{flex:none;display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;
+  padding:12px 20px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);
+  background:inherit;box-shadow:0 -6px 18px rgba(16,40,36,.08)}
+.sheet-footer .btn{min-height:var(--control-h);flex:0 1 auto}
+.sheet-footer .spacer{flex:1}
+@media(max-width:480px){.sheet-footer .btn{flex:1 1 auto}}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 84px);
   z-index:70;background:rgba(22,32,29,.94);color:#fff;font-weight:600;border-radius:16px;padding:14px 18px;
   border:1px solid rgba(255,255,255,.18);
