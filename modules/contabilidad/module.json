@@ -1,0 +1,13 @@
+{
+  "id": "contabilidad",
+  "name": "Contabilidad",
+  "version": "1.0.0",
+  "description": "Contabilidad: módulo y shell con puntos de integración. La contabilidad avanzada queda fuera de alcance; los efectos se aplican por reglas de integración sin duplicar operaciones.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 27,
+  "shortcuts": [
+    {"id": "puntos-integracion", "label": "Puntos de integración", "icon": "settings", "url": "/erp/modules/contabilidad/?vista=integracion"}
+  ]
+}

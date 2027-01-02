@@ -1,0 +1,17 @@
+{
+  "id": "finanzas",
+  "name": "Finanzas",
+  "version": "1.0.0",
+  "description": "Finanzas: cobros, aplicaciones, anticipos, cuentas por cobrar y pagar, caja y bancos, movimientos y reversiones auditadas.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 26,
+  "shortcuts": [
+    {"id": "cobros", "label": "Cobros", "icon": "banknote", "url": "/erp/modules/finanzas/?vista=cobros"},
+    {"id": "cartera", "label": "Cuentas por cobrar", "icon": "landmark", "url": "/erp/modules/finanzas/?vista=cartera"},
+    {"id": "anticipos", "label": "Anticipos", "icon": "banknote", "url": "/erp/modules/finanzas/?vista=anticipos"},
+    {"id": "caja-bancos", "label": "Caja y bancos", "icon": "banknote", "url": "/erp/modules/finanzas/?vista=caja-bancos"},
+    {"id": "nuevo-cobro", "label": "Nuevo cobro", "icon": "plus", "url": "/erp/modules/finanzas/?accion=cobro"}
+  ]
+}

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Contabilidad — ERP</title>
+<link rel="icon" href="/erp/modules/contabilidad/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=2">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=16">
+<link rel="stylesheet" href="/erp/modules/contabilidad/style.css?v=2">
+</head>
+<body>
+<div id="mainView">
+  <header class="topbar" data-erp-topbar data-title="Contabilidad"></header>
+  <main class="wrap">
+    <section id="view-contabilidad" aria-label="Contabilidad">
+      <div class="seg con-seg" role="tablist" aria-label="Secciones de Contabilidad">
+        <button type="button" role="tab" data-tab-seg="integracion" class="active" aria-selected="true">Puntos de integración</button>
+      </div>
+      <div data-tab-panel="integracion" id="conPanelIntegracion" role="tabpanel" aria-label="Puntos de integración contable">
+        <div class="con-hero">
+          <h2>Contabilidad</h2>
+          <p>Módulo y shell con puntos de integración. La contabilidad avanzada (plan de cuentas completo, diarios, estados financieros y conciliación) queda fuera del alcance de esta entrega.</p>
+          <p class="con-note">Las operaciones no se duplican: Facturación, Finanzas y Ventas conservan sus documentos y movimientos; los efectos contables se aplicarán por reglas de integración cuando se conecte el motor contable.</p>
+        </div>
+        <div id="conStatus" class="con-status" role="status" aria-live="polite"></div>
+        <h3 class="con-section-title">Puntos de integración preparados</h3>
+        <div class="con-grid" id="conIntegrationPoints">
+          <article class="con-card" data-integration="facturacion">
+            <div class="con-card-head"><span class="con-ico" aria-hidden="true">🧾</span><h4>Facturación</h4><span class="badge info">Preparado</span></div>
+            <p>Facturas emitidas y notas de crédito emitidas. La representación histórica congelada y los estados documental/fiscal/financiero permanecen en Facturación; Contabilidad solo consumirá eventos por regla.</p>
+            <ul>
+              <li><strong>Evento:</strong> factura emitida / nota de crédito emitida</li>
+              <li><strong>Datos:</strong> número, fecha, cliente, base imponible, impuestos y total</li>
+              <li><strong>Regla:</strong> cargo a cuentas por cobrar y reconocimiento de ingresos/impuestos (contabilidad avanzada pendiente)</li>
+            </ul>
+            <a class="btn-ghost btn-sm" href="/erp/modules/facturacion/?vista=facturas">Ir a Facturación</a>
+          </article>
+          <article class="con-card" data-integration="finanzas">
+            <div class="con-card-head"><span class="con-ico" aria-hidden="true">💵</span><h4>Finanzas</h4><span class="badge info">Preparado</span></div>
+            <p>Cobros contabilizados, aplicaciones a facturas, anticipos, movimientos de caja/bancos y reversiones auditadas. Finanzas es la fuente del estado financiero; Contabilidad no recalcula saldos.</p>
+            <ul>
+              <li><strong>Evento:</strong> cobro contabilizado / aplicado / anulado</li>
+              <li><strong>Datos:</strong> cobro, cuenta de caja o banco, método, importe, factura aplicada y motivo de reversión</li>
+              <li><strong>Regla:</strong> débito a caja/banco y crédito a cuentas por cobrar o anticipos de clientes (contabilidad avanzada pendiente)</li>
+            </ul>
+            <a class="btn-ghost btn-sm" href="/erp/modules/finanzas/?vista=cobros">Ir a Finanzas</a>
+          </article>
+          <article class="con-card" data-integration="ventas">
+            <div class="con-card-head"><span class="con-ico" aria-hidden="true">📦</span><h4>Ventas</h4><span class="badge">Comercial</span></div>
+            <p>Cotizaciones, pedidos, seguimiento y devoluciones comerciales. Los documentos comerciales no generan asientos por sí mismos; la facturación y los cobros son los eventos financieros.</p>
+            <ul>
+              <li><strong>Evento:</strong> devolución comercial aprobada (referencia para futura nota de crédito)</li>
+              <li><strong>Datos:</strong> pedido, factura, líneas devueltas y motivo</li>
+              <li><strong>Regla:</strong> sin duplicar la operación; la nota de crédito en Facturación es el documento financiero</li>
+            </ul>
+            <a class="btn-ghost btn-sm" href="/erp/modules/ventas/?vista=pedidos">Ir a Ventas</a>
+          </article>
+          <article class="con-card" data-integration="compras">
+            <div class="con-card-head"><span class="con-ico" aria-hidden="true">🛒</span><h4>Compras / Cuentas por pagar</h4><span class="badge">Pendiente</span></div>
+            <p>El módulo de Compras aún no existe en esta base. Finanzas expone el punto de integración de cuentas por pagar listo para conectar obligaciones sin duplicar movimientos.</p>
+            <ul>
+              <li><strong>Estado:</strong> integración pendiente (<code>purchases_pending</code>)</li>
+              <li><strong>Destino:</strong> Finanzas → Cuentas por pagar</li>
+              <li><strong>Regla:</strong> las obligaciones se registrarán desde Compras y se reflejarán por integración</li>
+            </ul>
+            <a class="btn-ghost btn-sm" href="/erp/modules/finanzas/?vista=cuentas-por-pagar">Ver en Finanzas</a>
+          </article>
+        </div>
+        <div class="con-boundary">
+          <h3 class="con-section-title">Límites de esta entrega</h3>
+          <ul>
+            <li>No hay contabilidad avanzada ni conciliación bancaria/contable.</li>
+            <li>No se duplican operaciones de Ventas, Facturación o Finanzas.</li>
+            <li>No se simula la aceptación de la DGII ni firma electrónica.</li>
+            <li>Los efectos contables se aplicarán por reglas de integración sobre los eventos centrales existentes.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+  <nav class="module-tabbar con-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Contabilidad"></nav>
+</div>
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=9"></script>
+<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit-ds.js?v=3"></script>
+<script src="/erp/app/spa.js?v=16"></script>
+<script src="/erp/modules/contabilidad/script.js?v=2"></script>
+</body>
+</html>

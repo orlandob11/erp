@@ -1,7 +1,8 @@
 /* Ventas (Etapa 6): modulo principal del ERP sobre el Design System.
    La API y las tablas viven en el nucleo (/api/sales/*, core v10). Este modulo
-   presenta resumen, cotizaciones, pedidos, facturas, notas de credito,
-   devoluciones, cobros y secuencias fiscales. Los documentos emitidos se
+   presenta resumen, cotizaciones, pedidos, seguimiento y devoluciones
+   comerciales. Facturacion, Finanzas y Contabilidad viven en modulos
+   independientes; las vistas legacy redirigen sin duplicar operaciones. Los documentos emitidos se
    muestran como historicos/inmutables (sin edicion) con opcion de impresion. */
 let me = null;
 let isAdmin = false;
@@ -9,13 +10,11 @@ let currentTab = "resumen";
 let tabReady = false;
 let lookupsLoaded = false;
 const VEN_LIMIT = 25;
-const pages = {cotizaciones: 1, pedidos: 1, facturas: 1, "notas-credito": 1,
-               devoluciones: 1, cobros: 1, secuencias: 1};
+const pages = {cotizaciones: 1, pedidos: 1, devoluciones: 1};
 const pagers = {};
-const rows = {quotes: {}, orders: {}, invoices: {}, credit: {}, returns: {}, payments: {},
-              sequences: {}, balances: {}};
+const rows = {quotes: {}, orders: {}, returns: {}};
 const cache = {clients: [], branches: [], warehouses: [], locations: [], variants: [],
-               methods: [], sequences: [], units: null, categories: null};
+               units: null, categories: null};
 
 const VEN_STATUS = {
   draft: "Borrador", sent: "Enviada", accepted: "Aceptada", rejected: "Rechazada",
@@ -63,7 +62,6 @@ function centsFromInput(value, label, opts) {
   if (!opts.allowZero && cents <= 0) throw new Error((label || "Importe") + " debe ser mayor que cero.");
   return cents;
 }
-function fmtDecimalCents(cents) { return (Number(cents || 0) / 100).toFixed(2); }
 function statusLabel(s) { return VEN_STATUS[s] || s || "—"; }
 function statusClass(s) {
   if (["accepted", "converted", "fulfilled", "invoiced", "paid", "received", "posted", "active"].includes(s)) return "success";
@@ -106,17 +104,9 @@ function locationOptions(selected, warehouseId) {
   if (warehouseId) list = list.filter((l) => l.warehouse_id === warehouseId);
   return optionsList(list, "id", (l) => l.name + (l.code ? " (" + l.code + ")" : ""), selected, "Sin ubicación");
 }
-function methodOptions(selected) {
-  return optionsList(cache.methods, "id", (m) => m.name + (m.code ? " (" + m.code + ")" : ""), selected, "Selecciona método…");
-}
 function variantOptions(selected) {
   return optionsList(cache.variants, "id", (v) => v.product_name + (v.is_default ? "" : " · " + v.variant_name) +
     (v.sku ? " [SKU " + v.sku + "]" : "") + " (" + v.product_type + ")", selected, "Selecciona producto/servicio…");
-}
-function sequenceOptions(selected) {
-  return optionsList((cache.sequences || []).filter((s) => s.status === "active"), "id",
-    (s) => s.document_type + " · prefijo " + s.prefix + " · próximo " + s.next_number + " de " + s.range_end, selected,
-    "Sin comprobante fiscal (solo número comercial)");
 }
 function branchName(id) { const b = (cache.branches || []).find((x) => x.id === id); return b ? b.name : ""; }
 
@@ -127,8 +117,7 @@ async function ensureLookups(force) {
     api("/erp/api/org/branches", {quiet: true}),
     api("/erp/api/org/warehouses", {quiet: true}),
     api("/erp/api/inventory/locations", {quiet: true}),
-    api("/erp/api/sales/variants", {quiet: true}),
-    api("/erp/api/sales/payment-methods", {quiet: true})
+    api("/erp/api/sales/variants", {quiet: true})
   ]);
   const val = (i) => calls[i].status === "fulfilled" ? calls[i].value : {};
   cache.clients = (val(0).contacts || []).filter((c) => c.active !== false);
@@ -139,14 +128,6 @@ async function ensureLookups(force) {
   cache.methods = (val(5).payment_methods || []).filter((m) => m.active !== false);
   lookupsLoaded = true;
 }
-async function loadSequenceCache() {
-  if (!isAdmin) { cache.sequences = []; return; }
-  try {
-    const r = await api("/erp/api/sales/fiscal-sequences?limit=200", {quiet: true});
-    cache.sequences = r.sequences || [];
-  } catch (e) { cache.sequences = []; }
-}
-
 /* ================= LIST RENDERING ================= */
 function itemOpen(id, kind, title, meta, sub, amount, status) {
   return '<div class="item compact ven-item" data-ven-kind="' + esc(kind) + '" data-ven-id="' + esc(id) + '">'
@@ -176,52 +157,128 @@ function bindRows(box, map, onOpen, onMenu) {
 /* ================= RESUMEN ================= */
 async function loadSummary() {
   venShowBanner("venOverviewBanner", null);
-  const box = $("#venSummary"), balBox = $("#venBalancesList");
+  const box = $("#venSummary"), trackBox = $("#venTrackList");
   if (!box) return;
-  box.innerHTML = skeletonHtml(2); balBox.innerHTML = skeletonHtml(3);
-  let bal, q, o, inv;
+  box.innerHTML = skeletonHtml(3); if (trackBox) trackBox.innerHTML = skeletonHtml(3);
+  let q, o, pb;
   try {
-    [bal, q, o, inv] = await Promise.all([
-      api("/erp/api/sales/balances", {quiet: true}),
+    const res = await Promise.all([
       api("/erp/api/sales/quotes?limit=50", {quiet: true}),
       api("/erp/api/sales/orders?limit=50", {quiet: true}),
-      api("/erp/api/sales/invoices?limit=50", {quiet: true})
+      api("/erp/api/sales/pending-billing?limit=20", {quiet: true}).catch(() => ({items: [], pagination: {total: 0}}))
     ]);
+    q = res[0]; o = res[1]; pb = res[2];
   } catch (e) {
-    box.innerHTML = ""; balBox.innerHTML = "";
+    box.innerHTML = ""; if (trackBox) trackBox.innerHTML = "";
     venShowBanner("venOverviewBanner", e, venBannerRetry("venOverviewBanner", loadSummary));
     return;
   }
   const openQuotes = (q.quotes || []).filter((x) => ["draft", "sent", "accepted"].includes(x.status)).length;
   const openOrders = (o.orders || []).filter((x) => ["draft", "confirmed", "partially_fulfilled", "partially_invoiced"].includes(x.status)).length;
-  const pendingInvoices = bal.invoices || [];
-  box.innerHTML = '<div class="ven-card"><span class="ven-card-label">Total por cobrar</span>'
-    + '<span class="ven-card-value" id="venTotalBalance">' + esc(money(bal.total_balance || 0)) + "</span>"
-    + '<span class="ven-card-sub">' + pendingInvoices.length + " factura(s) con saldo pendiente</span></div>"
+  const pendingCount = (pb.pagination && pb.pagination.total) || (pb.items || []).length;
+  box.innerHTML = '<div class="ven-card"><span class="ven-card-label">Cotizaciones abiertas</span>'
+    + '<span class="ven-card-value" id="venOpenQuotes">' + openQuotes + "</span>"
+    + '<span class="ven-card-sub">' + (q.pagination ? q.pagination.total : openQuotes) + " cotización(es) en total</span></div>"
     + '<div class="ven-card"><span class="ven-card-label">Pedidos abiertos</span>'
     + '<span class="ven-card-value" id="venOpenOrders">' + openOrders + "</span>"
     + '<span class="ven-card-sub">' + (o.pagination ? o.pagination.total : openOrders) + " pedido(s) en total</span></div>"
-    + '<div class="ven-card"><span class="ven-card-label">Cotizaciones abiertas</span>'
-    + '<span class="ven-card-value" id="venOpenQuotes">' + openQuotes + "</span>"
-    + '<span class="ven-card-sub">' + (q.pagination ? q.pagination.total : openQuotes) + " cotización(es) en total</span></div>";
-  rows.balances = {};
-  if (!pendingInvoices.length) {
-    balBox.innerHTML = emptyHtml("No hay saldos pendientes de clientes.", "Las facturas emitidas y no pagadas aparecerán aquí.");
-  } else {
-    pendingInvoices.forEach((x) => { rows.balances[x.id] = x; });
-    balBox.innerHTML = pendingInvoices.map((x) =>
-      itemOpen(x.id, "invoice", x.number + " · " + x.contact_name,
-        [dmyDate(x.issue_date), x.due_date ? "Vence " + dmyDate(x.due_date) : "", x.currency],
-        "Saldo pendiente " + money(x.balance_due), money(x.balance_due), x.status)).join("");
-    bindRows(balBox, rows.balances, (r) => openInvoiceDetail(r.id), (r, anchor) => {
+    + '<div class="ven-card"><span class="ven-card-label">Pendientes por facturar</span>'
+    + '<span class="ven-card-value" id="venPendingBilling">' + pendingCount + "</span>"
+    + '<span class="ven-card-sub">pedidos/entregas con cantidades pendientes en Facturación</span></div>';
+  const list = (o.orders || []).filter((x) => ["draft", "confirmed", "partially_fulfilled", "partially_invoiced"].includes(x.status)).slice(0, 8);
+  rows.trackingOrders = {};
+  if (trackBox) {
+    if (!list.length) trackBox.innerHTML = emptyHtml("No hay pedidos abiertos en seguimiento.", "Crea un pedido o confirma una cotización para comenzar.");
+    else {
+      list.forEach((x) => { rows.trackingOrders[x.id] = x; });
+      trackBox.innerHTML = list.map((x) => itemOpen(x.id, "order", x.number + " · " + (x.contact_name || "Cliente"),
+        [dmyDate(x.issue_date), x.expected_delivery_date ? "Entrega " + dmyDate(x.expected_delivery_date) : "Sin fecha de entrega", x.currency],
+        "Total " + money(x.grand_total), money(x.grand_total), x.status)).join("");
+      bindRows(trackBox, rows.trackingOrders, (r) => openOrderDetail(r.id), (r, anchor) => {
+        ERP.menu(anchor, [
+          {label: "Ver pedido", onClick: () => openOrderDetail(r.id)},
+          {label: "Ir a Facturación (facturar)", onClick: () => goFacturarOrder(r.id)}
+        ]);
+      });
+    }
+  }
+}
+
+function goFacturarOrder(orderId, dispatchId) {
+  const params = new URLSearchParams({accion: "factura"});
+  if (orderId) params.set("order_id", orderId);
+  if (dispatchId) params.set("dispatch_id", dispatchId);
+  location.href = "/erp/modules/facturacion/?" + params.toString();
+}
+
+async function loadTracking() {
+  venShowBanner("trackingBanner", null);
+  const sumBox = $("#trackingSummary"), ordBox = $("#trackingOrders"), pendBox = $("#trackingPending");
+  if (!ordBox) return;
+  const q = ($("#trackingSearch") && $("#trackingSearch").value || "").trim();
+  ordBox.innerHTML = skeletonHtml(3); if (pendBox) pendBox.innerHTML = skeletonHtml(2); if (sumBox) sumBox.innerHTML = skeletonHtml(3);
+  let ordersRes, pendingRes;
+  try {
+    ordersRes = await api("/erp/api/sales/orders?limit=100" + (q ? "&q=" + encodeURIComponent(q) : ""), {quiet: true});
+    pendingRes = await api("/erp/api/sales/pending-billing?limit=100" + (q ? "&q=" + encodeURIComponent(q) : ""), {quiet: true}).catch(() => ({items: [], pagination: {total: 0}}));
+  } catch (e) {
+    ordBox.innerHTML = ""; if (pendBox) pendBox.innerHTML = "";
+    venShowBanner("trackingBanner", e, venBannerRetry("trackingBanner", loadTracking));
+    return;
+  }
+  const orders = ordersRes.orders || [];
+  const openStatuses = ["draft", "confirmed", "partially_fulfilled", "partially_invoiced", "fulfilled"];
+  const openOrders = orders.filter((x) => openStatuses.includes(x.status));
+  const pendingItems = pendingRes.items || [];
+  const pendingTotalCents = pendingItems.reduce((acc, x) => acc + Number(x.estimated_total_cents || 0), 0);
+  if (sumBox) {
+    sumBox.innerHTML = '<div class="ven-card"><span class="ven-card-label">Pedidos en seguimiento</span>'
+      + '<span class="ven-card-value">' + openOrders.length + "</span><span class=\"ven-card-sub\">pedidos abiertos o despachados</span></div>"
+      + '<div class="ven-card"><span class="ven-card-label">Pendientes por facturar</span>'
+      + '<span class="ven-card-value">' + pendingItems.length + "</span><span class=\"ven-card-sub\">pedidos y entregas</span></div>"
+      + '<div class="ven-card"><span class="ven-card-label">Importe estimado pendiente</span>'
+      + '<span class="ven-card-value">' + esc(money(pendingTotalCents)) + "</span><span class=\"ven-card-sub\">referencia comercial</span></div>";
+  }
+  rows.trackingOrders = {};
+  if (!openOrders.length) ordBox.innerHTML = emptyHtml("Sin pedidos en seguimiento.", "Los pedidos abiertos, parcialmente despachados o facturados aparecerán aquí.");
+  else {
+    openOrders.forEach((x) => { rows.trackingOrders[x.id] = x; });
+    ordBox.innerHTML = openOrders.map((x) => itemOpen(x.id, "order", x.number + " · " + (x.contact_name || "Cliente"),
+      [dmyDate(x.issue_date), x.expected_delivery_date ? "Entrega " + dmyDate(x.expected_delivery_date) : "Sin fecha de entrega", x.currency],
+      "Total " + money(x.grand_total), money(x.grand_total), x.status)).join("");
+    bindRows(ordBox, rows.trackingOrders, (r) => openOrderDetail(r.id), (r, anchor) => {
       ERP.menu(anchor, [
-        {label: "Ver factura", onClick: () => openInvoiceDetail(r.id)},
-        {label: "Registrar cobro", onClick: () => openPaymentEditor({contact_id: r.contact_id, invoice_id: r.id, amount: fmtDecimalCents(r.balance_due)})}
+        {label: "Ver pedido", onClick: () => openOrderDetail(r.id)},
+        {label: "Despachar", onClick: () => openDispatchModal(r)},
+        {label: "Ir a Facturación (facturar)", onClick: () => goFacturarOrder(r.id)}
       ]);
     });
   }
-  const boxInv = $("#invoicesList");
-  if (boxInv && boxInv._loaded) loadInvoices().catch(() => {});
+  if (pendBox) {
+    if (!pendingItems.length) pendBox.innerHTML = emptyHtml("No hay cantidades pendientes por facturar.", "Cuando existan pedidos confirmados o entregas despachadas pendientes, aparecerán aquí.");
+    else {
+      pendBox.innerHTML = pendingItems.slice(0, 30).map((x) => {
+        const src = x.source_type === "delivery" ? "Entrega " + x.number + " (pedido " + (x.order_number || "") + ")" : "Pedido " + x.number;
+        const qty = (x.lines || []).map((l) => (l.description_snapshot || "Línea") + " × " + l.quantity_pending).join(" · ");
+        const kind = x.source_type === "delivery" ? "delivery" : "order";
+        return '<div class="item compact ven-item" data-ven-kind="pending-' + esc(kind) + '">'
+          + '<button type="button" class="ven-open" data-pending-go="' + esc(kind) + ':' + esc(x.source_id) + '" aria-label="Facturar ' + esc(src) + '">'
+          + '<span class="avatar ven-avatar" aria-hidden="true">' + esc(venInitials(x.contact_name || src)) + "</span>"
+          + '<span class="item-main"><span class="item-title">' + esc(src) + " · " + esc(x.contact_name || "Cliente") + "</span>"
+          + '<span class="item-meta"><span>' + esc(dmyDate(x.date)) + "</span><span aria-hidden=\"true\">·</span><span>" + esc(qty) + "</span></span>"
+          + '<span class="ven-submeta">Cantidades pendientes por facturar</span></span>'
+          + '<span class="item-side"><span class="ven-amount">' + esc(money(x.estimated_total_cents || 0)) + "</span>"
+          + '<span class="badge info">Por facturar</span></span></button></div>';
+      }).join("");
+      pendBox.querySelectorAll("[data-pending-go]").forEach((b) => b.addEventListener("click", () => {
+        const parts = b.dataset.pendingGo.split(":");
+        const kind = parts[0], id = parts[1];
+        const params = new URLSearchParams({accion: "factura"});
+        if (kind === "delivery") params.set("dispatch_id", id); else params.set("order_id", id);
+        location.href = "/erp/modules/facturacion/?" + params.toString();
+      }));
+    }
+  }
 }
 
 /* ================= COTIZACIONES ================= */
@@ -1254,7 +1311,7 @@ function orderMenu(o, anchor) {
     items.push({label: "Despachar", onClick: () => openDispatchModal(o)});
   }
   if (!["draft", "cancelled"].includes(o.status) && !["invoiced"].includes(o.status)) {
-    items.push({label: "Crear factura", onClick: () => openInvoiceEditor({sales_order_id: o.id})});
+    items.push({label: "Facturar en Facturación", onClick: () => goFacturarOrder(o.id)});
   }
   if (["draft", "confirmed"].includes(o.status)) {
     items.push({label: "Cancelar pedido", danger: true, onClick: () => openCancelOrderModal(o)});
@@ -1290,7 +1347,7 @@ async function openOrderDetail(id) {
     actions.push({label: "Despachar", className: "btn-primary", onClick: (close) => { close(null); setTimeout(() => openDispatchModal(d), 0); return false; }});
   }
   if (!["draft", "cancelled"].includes(d.status) && d.status !== "invoiced") {
-    actions.push({label: "Crear factura", onClick: (close) => { close(null); setTimeout(() => openInvoiceEditor({sales_order_id: d.id}), 0); return false; }});
+    actions.push({label: "Facturar en Facturación", className: "btn-primary", onClick: (close) => { close(null); setTimeout(() => goFacturarOrder(d.id), 0); return false; }});
   }
   if (["draft", "confirmed"].includes(d.status)) {
     actions.push({label: "Cancelar", danger: true, onClick: (close) => { close(null); setTimeout(() => openCancelOrderModal(d), 0); return false; }});
@@ -1428,384 +1485,6 @@ function openOrderEditor() {
   }});
 }
 
-/* ================= FACTURAS ================= */
-function invoiceRowHtml(v) {
-  const meta = [dmyDate(v.issue_date), v.fiscal_document_number ? "NCF " + v.fiscal_document_number : "Sin NCF", v.currency];
-  const sub = "Saldo " + money(v.balance_due) + (v.paid_total ? " · Pagado " + money(v.paid_total) : "") +
-    (v.credited_total ? " · Acreditado " + money(v.credited_total) : "");
-  return itemOpen(v.id, "invoice", v.number + " · " + (v.contact_name || "Cliente"), meta, sub, money(v.grand_total), v.status);
-}
-async function loadInvoices() {
-  venShowBanner("invoicesBanner", null);
-  const box = $("#invoicesList");
-  if (!box) return;
-  if (!box._loaded) box.innerHTML = skeletonHtml();
-  const params = new URLSearchParams({limit: String(VEN_LIMIT), offset: String((pages.facturas - 1) * VEN_LIMIT)});
-  const q = ($("#invoicesSearch").value || "").trim();
-  const st = $("#invoicesStatusFilter").value || "";
-  const out = $("#invoicesOutstanding") && $("#invoicesOutstanding").checked;
-  if (q) params.set("q", q);
-  if (st) params.set("status", st);
-  if (out) params.set("outstanding", "true");
-  let r;
-  try { r = await api("/erp/api/sales/invoices?" + params.toString(), {quiet: true}); }
-  catch (e) { box.innerHTML = ""; box._loaded = true; venShowBanner("invoicesBanner", e, venBannerRetry("invoicesBanner", loadInvoices)); return; }
-  box._loaded = true;
-  rows.invoices = {};
-  const list = r.invoices || [];
-  list.forEach((x) => { rows.invoices[x.id] = x; });
-  box.innerHTML = list.length ? list.map(invoiceRowHtml).join("") :
-    emptyHtml(q || st || out ? "Sin resultados con estos filtros." : "Aún no hay facturas.",
-      q || st || out ? "Prueba otro término o limpia los filtros." : "Crea una factura directa o desde un pedido.");
-  bindRows(box, rows.invoices, (x) => openInvoiceDetail(x.id), (x, anchor) => invoiceMenu(x, anchor));
-  if (pagers.facturas) pagers.facturas.set(pages.facturas, (r.pagination || {}).total || 0, VEN_LIMIT);
-}
-function invoiceMenu(v, anchor) {
-  const items = [{label: "Ver factura", onClick: () => openInvoiceDetail(v.id)}];
-  if (v.status === "draft") {
-    items.push({label: "Emitir factura", onClick: () => openInvoiceIssueModal(v)});
-    items.push({label: "Eliminar borrador", danger: true, onClick: () => deleteInvoice(v)});
-  } else if (["issued", "partially_paid", "paid"].includes(v.status)) {
-    if (["issued", "partially_paid"].includes(v.status)) {
-      items.push({label: "Registrar cobro", onClick: () => openPaymentEditor({contact_id: v.contact_id, invoice_id: v.id, amount: fmtDecimalCents(v.balance_due)})});
-    }
-    items.push({label: "Crear nota de crédito", onClick: () => openCreditEditor({invoice_id: v.id})});
-    items.push({label: "Crear devolución", onClick: () => openReturnEditor({invoice_id: v.id})});
-    if (isAdmin && v.status === "issued" && !v.paid_total && !v.credited_total) {
-      items.push({label: "Anular factura", danger: true, onClick: () => openInvoiceVoidModal(v)});
-    }
-  }
-  ERP.menu(anchor, items);
-}
-async function deleteInvoice(v) {
-  const ok = await confirmDialog({title: "Eliminar borrador", message: "¿Eliminar la factura en borrador " + v.number + "?", confirmText: "Eliminar", danger: true});
-  if (!ok) return;
-  try { await api("/erp/api/sales/invoices/" + v.id, {method: "DELETE"}); toast("Factura eliminada."); await loadInvoices(); }
-  catch (e) { venErr(e); }
-}
-function invoicePrintHead(v) {
-  const iss = v.issuer_snapshot || {}, cust = v.customer_snapshot || {};
-  return '<div class="ven-print-head"><h4>' + esc(iss.legal_name || "Factura") + " · " + esc(v.number) + "</h4>"
-    + (iss.rnc ? "<p><strong>RNC:</strong> " + esc(iss.rnc) + "</p>" : "")
-    + "<p><strong>Cliente:</strong> " + esc(cust.name || v.contact_name || v.contact_id)
-    + (cust.doc_number ? " · " + esc(cust.doc_type || "Doc.") + " " + esc(cust.doc_number) : "") + "</p>"
-    + (v.fiscal_document_number ? "<p><strong>Comprobante fiscal:</strong> " + esc(v.fiscal_document_type) + " " + esc(v.fiscal_document_number) + "</p>" : "<p>Sin comprobante fiscal asignado</p>")
-    + "<p>Emisión " + esc(dmyDate(v.issue_date)) + (v.due_date ? " · Vence " + esc(dmyDate(v.due_date)) : "") + "</p></div>";
-}
-async function openInvoiceDetail(id) {
-  let d;
-  try { const r = await api("/erp/api/sales/invoices/" + id, {quiet: true}); d = r.invoice; }
-  catch (e) { venErr(e); return; }
-  if (!d) return;
-  const allocations = d.allocations || [];
-  const body = invoicePrintHead(d) + '<div class="ven-badge-row">' + badgeHtml(d.status) + "</div>"
-    + (d.status !== "draft" ? '<p class="ven-locked">Factura emitida inmutable: no se edita ni elimina; los ajustes se realizan con nota de crédito, devolución o anulación administrativa.</p>' : "")
-    + docLinesHtml(d.lines, {showQuantities: true}) + totalsHtml(d)
-    + '<dl class="ven-kv"><dt>Pagado</dt><dd class="ven-mono">' + esc(money(d.paid_total)) + "</dd>"
-    + '<dt>Acreditado</dt><dd class="ven-mono">' + esc(money(d.credited_total)) + "</dd>"
-    + '<dt>Saldo pendiente</dt><dd class="ven-mono"><strong>' + esc(money(d.balance_due)) + "</strong></dd>"
-    + "<dt>Moneda</dt><dd>" + esc(d.currency) + "</dd>"
-    + "<dt>Notas</dt><dd>" + esc(d.notes || "—") + "</dd></dl>"
-    + (allocations.length ? '<h4 class="ven-section-title">Aplicaciones de cobros</h4><div class="ven-lines">' +
-        allocations.map((a) => '<div class="ven-doc-line"><div class="ven-doc-desc">Pago ' + esc(a.payment_id) + " · " + esc(dmyTime(a.created_at)) +
-          (a.voided_at ? " · ANULADA" : "") + '</div><div class="ven-doc-amt">' + esc(money(a.amount)) + "</div></div>").join("") + "</div>" : "");
-  const actions = [];
-  if (d.status === "draft") {
-    actions.push({label: "Emitir factura", className: "btn-primary", onClick: (close) => { close(null); setTimeout(() => openInvoiceIssueModal(d), 0); return false; }});
-    actions.push({label: "Eliminar borrador", danger: true, onClick: async (close) => {
-      try { await api("/erp/api/sales/invoices/" + d.id, {method: "DELETE"}); close(true); toast("Factura eliminada."); await loadInvoices(); }
-      catch (e) { venErr(e); return false; }
-    }});
-  } else {
-    if (["issued", "partially_paid", "paid"].includes(d.status)) {
-      if (["issued", "partially_paid"].includes(d.status)) {
-        actions.push({label: "Registrar cobro", className: "btn-primary", onClick: (close) => { close(null); setTimeout(() => openPaymentEditor({contact_id: d.contact_id, invoice_id: d.id, amount: fmtDecimalCents(d.balance_due)}), 0); return false; }});
-      }
-      actions.push({label: "Nota de crédito", onClick: (close) => { close(null); setTimeout(() => openCreditEditor({invoice_id: d.id}), 0); return false; }});
-      actions.push({label: "Devolución", onClick: (close) => { close(null); setTimeout(() => openReturnEditor({invoice_id: d.id}), 0); return false; }});
-    }
-    if (isAdmin && d.status === "issued" && !d.paid_total && !d.credited_total) {
-      actions.push({label: "Anular", danger: true, onClick: (close) => { close(null); setTimeout(() => openInvoiceVoidModal(d), 0); return false; }});
-    }
-    actions.push({label: "Imprimir", onClick: () => { printDocument(); return false; }});
-  }
-  actions.push({label: "Cerrar"});
-  ERP.modal({title: "Factura " + d.number, bodyHTML: body, size: "lg", actions: actions});
-}
-function openInvoiceEditor(pre) {
-  pre = pre || {};
-  const orderId = pre.sales_order_id || "";
-  if (!cache.clients.length) { toast("No hay clientes activos. Crea un cliente en Contactos.", true); return; }
-  const bodyHTML = '<form id="venInvoiceForm">'
-    + '<label>Pedido (opcional; factura todas las cantidades pendientes)<select name="sales_order_id" id="venInvOrder"><option value="">Sin pedido (factura directa)</option></select></label>'
-    + '<div id="venInvDirect">'
-    + "<label>Cliente<select name=\"contact_id\">" + clientOptions("") + "</select></label>"
-    + '<div class="ven-inline-actions"><label style="flex:1">Sucursal<select name="branch_id">' + branchOptions("") + "</select></label>"
-    + '<label style="flex:1">Fecha<input type="date" name="issue_date" value="' + esc(new Date().toISOString().slice(0, 10)) + '"></label></div>'
-    + '<div class="ven-form-lines"><div id="venInvoiceLines"></div><button type="button" class="btn-mini" id="venInvoiceAddLine">＋ Agregar línea</button></div>'
-    + "</div>"
-    + '<label>Vencimiento<input type="date" name="due_date"></label>'
-    + '<label>Notas<input name="notes" maxlength="1000" placeholder="Observaciones de la factura"></label>'
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-primary btn-sm" data-form-save>Guardar factura</button></div></form>';
-  ERP.modal({title: "Nueva factura", bodyHTML: bodyHTML, size: "lg", onMount: (panel, close) => {
-    const form = panel.querySelector("#venInvoiceForm"), btn = panel.querySelector("[data-form-save]");
-    const orderSel = panel.querySelector("#venInvOrder"), direct = panel.querySelector("#venInvDirect");
-    const linesBox = panel.querySelector("#venInvoiceLines");
-    bindLineEditor(panel, linesBox, panel.querySelector("#venInvoiceAddLine"));
-    panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-    const toggle = () => { direct.classList.toggle("hidden", !!orderSel.value); };
-    toggle(); orderSel.addEventListener("change", toggle);
-    api("/erp/api/sales/orders?limit=200", {quiet: true}).then((r) => {
-      const list = (r.orders || []).filter((o) => !["draft", "cancelled", "invoiced"].includes(o.status));
-      orderSel.innerHTML = '<option value="">Sin pedido (factura directa)</option>' + list.map((o) =>
-        '<option value="' + esc(o.id) + '"' + (o.id === orderId ? " selected" : "") + ">" + esc(o.number + " · " + (o.contact_name || "Cliente") + " · " + money(o.grand_total)) + "</option>").join("");
-      toggle();
-    }).catch(() => {});
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault(); formErr(panel, null);
-      const fd = new FormData(form);
-      const order_id = orderSel.value || "";
-      let body;
-      try {
-        if (order_id) {
-          body = {sales_order_id: order_id, due_date: String(fd.get("due_date") || ""), notes: String(fd.get("notes") || "")};
-        } else {
-          const contact_id = String(fd.get("contact_id") || "");
-          if (!contact_id) throw new Error("Selecciona un cliente.");
-          body = {contact_id: contact_id, branch_id: String(fd.get("branch_id") || ""),
-                  issue_date: String(fd.get("issue_date") || ""), due_date: String(fd.get("due_date") || ""),
-                  notes: String(fd.get("notes") || ""), lines: collectEditorLines(panel)};
-        }
-      } catch (err) { formErr(panel, err.message); return; }
-      ERP.setBtnLoading(btn, true, "Guardando…");
-      try {
-        const r = await api("/erp/api/sales/invoices", {method: "POST", body: body});
-        ERP.setBtnLoading(btn, false); close(true);
-        toast("Factura en borrador creada.");
-        pages.facturas = 1;
-        if (currentTab === "facturas") await loadInvoices(); else if (ERP.setActiveTab) ERP.setActiveTab("facturas");
-        if (r.invoice && r.invoice.id) setTimeout(() => openInvoiceDetail(r.invoice.id), 150);
-      } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-    });
-  }});
-}
-function openInvoiceIssueModal(inv) {
-  loadSequenceCache().then(() => {
-    const seqOpts = sequenceOptions(inv.fiscal_sequence_id || "");
-    const bodyHTML = '<form id="venInvoiceIssueForm">'
-      + "<p class=\"hint\">Emitir la factura <strong>" + esc(inv.number) + "</strong> (" + esc(money(inv.grand_total)) + "). Al emitir queda inmutable y se congela la numeración fiscal y los snapshots de cliente/emisor.</p>"
-      + "<label>Secuencia fiscal (opcional si solo se requiere número comercial)<select name=\"fiscal_sequence_id\">" + seqOpts + "</select></label>"
-      + '<label>Fecha de emisión<input type="date" name="issue_date" value="' + esc(inv.issue_date || new Date().toISOString().slice(0, 10)) + '"></label>'
-      + '<p class="form-err hidden" data-form-err role="alert"></p>'
-      + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-      + '<button type="submit" class="btn-primary btn-sm" data-form-save>Emitir factura</button></div></form>';
-    ERP.modal({title: "Emitir factura " + inv.number, bodyHTML: bodyHTML, size: "sm", onMount: (panel, close) => {
-      const form = panel.querySelector("#venInvoiceIssueForm"), btn = panel.querySelector("[data-form-save]");
-      panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault(); formErr(panel, null);
-        const fd = new FormData(form);
-        const seqId = String(fd.get("fiscal_sequence_id") || "");
-        const seq = cache.sequences.find((s) => s.id === seqId);
-        const body = {issue_date: String(fd.get("issue_date") || ""), idempotency_key: idemKey("issue")};
-        if (seqId && seq) { body.fiscal_sequence_id = seqId; body.fiscal_document_type = seq.document_type; }
-        ERP.setBtnLoading(btn, true, "Emitiendo…");
-        try {
-          const r = await api("/erp/api/sales/invoices/" + inv.id + "/issue", {method: "POST", body: body});
-          ERP.setBtnLoading(btn, false); close(true);
-          toast("Factura emitida" + ((r.invoice || {}).fiscal_document_number ? " · NCF " + r.invoice.fiscal_document_number : "") + ".");
-          if (currentTab === "facturas") await loadInvoices(); else if (ERP.setActiveTab) ERP.setActiveTab("facturas");
-          if (r.invoice && r.invoice.id) setTimeout(() => openInvoiceDetail(r.invoice.id), 180);
-        } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-      });
-    }});
-  });
-}
-function openInvoiceVoidModal(v) {
-  const bodyHTML = '<form id="venInvoiceVoidForm">'
-    + "<p class=\"hint\">Anular la factura <strong>" + esc(v.number) + "</strong>. Solo procede emitida, sin pagos ni notas de crédito. La factura conserva su historial y queda en estado anulada.</p>"
-    + '<label>Motivo (obligatorio)<textarea name="reason" rows="2" required maxlength="300"></textarea></label>'
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Volver</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-danger btn-sm" data-form-save>Anular factura</button></div></form>';
-  ERP.modal({title: "Anular factura " + v.number, bodyHTML: bodyHTML, size: "sm", onMount: (panel, close) => {
-    const form = panel.querySelector("#venInvoiceVoidForm"), btn = panel.querySelector("[data-form-save]");
-    panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault(); formErr(panel, null);
-      const reason = String(new FormData(form).get("reason") || "").trim();
-      if (!reason) { formErr(panel, "El motivo es obligatorio."); return; }
-      ERP.setBtnLoading(btn, true, "Anulando…");
-      try {
-        await api("/erp/api/sales/invoices/" + v.id + "/void", {method: "POST", body: {reason: reason}});
-        ERP.setBtnLoading(btn, false); close(true); toast("Factura anulada.");
-        if (currentTab === "facturas") await loadInvoices(); else if (ERP.setActiveTab) ERP.setActiveTab("facturas");
-      } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-    });
-  }});
-}
-
-/* ================= NOTAS DE CREDITO ================= */
-function creditRowHtml(n) {
-  return itemOpen(n.id, "credit", n.number + " · " + (n.contact_name || "Cliente"),
-    [dmyDate(n.issue_date), n.fiscal_document_number ? "NCF " + n.fiscal_document_number : "Sin NCF",
-     n.invoice_number ? "Factura " + n.invoice_number : ""], n.reason || "Nota de crédito",
-    money(n.grand_total), n.status);
-}
-async function loadCredit() {
-  venShowBanner("creditBanner", null);
-  const box = $("#creditList");
-  if (!box) return;
-  if (!box._loaded) box.innerHTML = skeletonHtml();
-  const params = new URLSearchParams({limit: String(VEN_LIMIT), offset: String((pages["notas-credito"] - 1) * VEN_LIMIT)});
-  const q = ($("#creditSearch").value || "").trim();
-  const st = $("#creditStatusFilter").value || "";
-  if (q) params.set("q", q);
-  if (st) params.set("status", st);
-  let r;
-  try { r = await api("/erp/api/sales/credit-notes?" + params.toString(), {quiet: true}); }
-  catch (e) { box.innerHTML = ""; box._loaded = true; venShowBanner("creditBanner", e, venBannerRetry("creditBanner", loadCredit)); return; }
-  box._loaded = true;
-  rows.credit = {};
-  const list = r.credit_notes || [];
-  list.forEach((x) => { rows.credit[x.id] = x; });
-  box.innerHTML = list.length ? list.map(creditRowHtml).join("") :
-    emptyHtml(q || st ? "Sin resultados con estos filtros." : "Aún no hay notas de crédito.",
-      q || st ? "Prueba otro término o limpia los filtros." : "Crea una nota de crédito desde una factura emitida.");
-  bindRows(box, rows.credit, (x) => openCreditDetail(x.id), (x, anchor) => {
-    const items = [{label: "Ver detalle", onClick: () => openCreditDetail(x.id)}];
-    if (x.status === "draft") {
-      items.push({label: "Emitir nota", onClick: () => openCreditIssueModal(x)});
-      items.push({label: "Eliminar borrador", danger: true, onClick: () => deleteCredit(x)});
-    }
-    ERP.menu(anchor, items);
-  });
-  if (pagers["notas-credito"]) pagers["notas-credito"].set(pages["notas-credito"], (r.pagination || {}).total || 0, VEN_LIMIT);
-}
-async function deleteCredit(n) {
-  const ok = await confirmDialog({title: "Eliminar nota de crédito", message: "¿Eliminar el borrador " + n.number + "?", confirmText: "Eliminar", danger: true});
-  if (!ok) return;
-  try { await api("/erp/api/sales/credit-notes/" + n.id, {method: "DELETE"}); toast("Nota de crédito eliminada."); await loadCredit(); }
-  catch (e) { venErr(e); }
-}
-async function openCreditDetail(id) {
-  let d;
-  try { const r = await api("/erp/api/sales/credit-notes/" + id, {quiet: true}); d = r.credit_note; }
-  catch (e) { venErr(e); return; }
-  if (!d) return;
-  const body = '<div class="ven-print-head"><h4>Nota de crédito ' + esc(d.number) + "</h4>"
-    + "<p><strong>Cliente:</strong> " + esc(d.contact_name || d.contact_id) + "</p>"
-    + "<p>Factura " + esc(d.invoice_number || d.invoice_id) + " · Emisión " + esc(dmyDate(d.issue_date)) + "</p>"
-    + (d.fiscal_document_number ? "<p><strong>Comprobante fiscal:</strong> " + esc(d.fiscal_document_number) + "</p>" : "") + "</div>"
-    + '<div class="ven-badge-row">' + badgeHtml(d.status) + "</div>"
-    + (d.status !== "draft" ? '<p class="ven-locked">Nota de crédito emitida inmutable: solo lectura e impresión.</p>' : "")
-    + docLinesHtml(d.lines, {showQuantities: true}) + totalsHtml(d)
-    + '<dl class="ven-kv"><dt>Motivo</dt><dd>' + esc(d.reason || "—") + "</dd><dt>Moneda</dt><dd>" + esc(d.currency) + "</dd></dl>";
-  const actions = [];
-  if (d.status === "draft") {
-    actions.push({label: "Emitir nota", className: "btn-primary", onClick: (close) => { close(null); setTimeout(() => openCreditIssueModal(d), 0); return false; }});
-  } else {
-    actions.push({label: "Imprimir", onClick: () => { printDocument(); return false; }});
-  }
-  actions.push({label: "Cerrar"});
-  ERP.modal({title: "Nota de crédito " + d.number, bodyHTML: body, size: "lg", actions: actions});
-}
-function openCreditIssueModal(cn) {
-  loadSequenceCache().then(() => {
-    const bodyHTML = '<form id="venCreditIssueForm">'
-      + "<p class=\"hint\">Emitir nota de crédito <strong>" + esc(cn.number) + "</strong> por " + esc(money(cn.grand_total)) + ". Reduce el saldo acreditable de la factura y queda inmutable.</p>"
-      + "<label>Secuencia fiscal (opcional)<select name=\"fiscal_sequence_id\">" + sequenceOptions("") + "</select></label>"
-      + '<label>Fecha de emisión<input type="date" name="issue_date" value="' + esc(cn.issue_date || new Date().toISOString().slice(0, 10)) + '"></label>'
-      + '<p class="form-err hidden" data-form-err role="alert"></p>'
-      + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-      + '<button type="submit" class="btn-primary btn-sm" data-form-save>Emitir nota</button></div></form>';
-    ERP.modal({title: "Emitir nota de crédito " + cn.number, bodyHTML: bodyHTML, size: "sm", onMount: (panel, close) => {
-      const form = panel.querySelector("#venCreditIssueForm"), btn = panel.querySelector("[data-form-save]");
-      panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault(); formErr(panel, null);
-        const fd = new FormData(form);
-        const seqId = String(fd.get("fiscal_sequence_id") || "");
-        const seq = cache.sequences.find((s) => s.id === seqId);
-        const body = {issue_date: String(fd.get("issue_date") || ""), idempotency_key: idemKey("cn")};
-        if (seqId && seq) { body.fiscal_sequence_id = seqId; body.fiscal_document_type = seq.document_type; }
-        ERP.setBtnLoading(btn, true, "Emitiendo…");
-        try {
-          const r = await api("/erp/api/sales/credit-notes/" + cn.id + "/issue", {method: "POST", body: body});
-          ERP.setBtnLoading(btn, false); close(true); toast("Nota de crédito emitida.");
-          if (currentTab === "notas-credito") await loadCredit(); else if (ERP.setActiveTab) ERP.setActiveTab("notas-credito");
-          if (r.credit_note && r.credit_note.id) setTimeout(() => openCreditDetail(r.credit_note.id), 150);
-        } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-      });
-    }});
-  });
-}
-function openCreditEditor(pre) {
-  pre = pre || {};
-  const bodyHTML = '<form id="venCreditForm">'
-    + '<label>Factura emitida<select name="invoice_id" id="venCreditInvoice" required><option value="">Cargando facturas…</option></select></label>'
-    + '<label>Motivo<textarea name="reason" rows="2" required maxlength="400" placeholder="Ej.: descuento acordado o ajuste de precio"></textarea></label>'
-    + '<div id="venCreditLinesBox" class="ven-form-lines"><p class="hint">Selecciona una factura para cargar sus líneas acreditables.</p></div>'
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-primary btn-sm" data-form-save>Guardar nota de crédito</button></div></form>';
-  ERP.modal({title: "Nueva nota de crédito", bodyHTML: bodyHTML, size: "lg", onMount: (panel, close) => {
-    const form = panel.querySelector("#venCreditForm"), btn = panel.querySelector("[data-form-save]");
-    const invSel = panel.querySelector("#venCreditInvoice"), linesBox = panel.querySelector("#venCreditLinesBox");
-    panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-    let currentInv = null;
-    const loadInvLines = async () => {
-      currentInv = null;
-      if (!invSel.value) { linesBox.innerHTML = '<p class="hint">Selecciona una factura para cargar sus líneas acreditables.</p>'; return; }
-      try {
-        const r = await api("/erp/api/sales/invoices/" + invSel.value, {quiet: true});
-        currentInv = r.invoice;
-        const lines = (currentInv.lines || []).map((l) => {
-          const avail = Math.max(0, Number(l.quantity) - Number(l.returned_quantity || 0) - Number(l.credited_quantity || 0));
-          return {l: l, avail: avail};
-        }).filter((x) => x.avail > 0);
-        linesBox.innerHTML = lines.length ? lines.map((x) =>
-          '<div class="ven-line-row" data-cn-line data-line-id="' + esc(x.l.id) + '">'
-          + '<div><strong>' + esc(x.l.description_snapshot || "Línea") + '</strong><br><span class="hint">Facturado ' + esc(x.l.quantity) + " · Disponible " + x.avail + "</span></div>"
-          + '<label>Cantidad a acreditar<input class="ven-cn-qty" inputmode="decimal" value="' + esc(String(x.avail)) + '"></label></div>').join("")
-          : '<p class="hint">La factura no tiene cantidades acreditables disponibles.</p>';
-      } catch (e) { linesBox.innerHTML = '<p class="form-err">' + esc(e.message || String(e)) + "</p>"; }
-    };
-    invSel.addEventListener("change", loadInvLines);
-    api("/erp/api/sales/invoices?limit=200", {quiet: true}).then((r) => {
-      const list = (r.invoices || []).filter((i) => ["issued", "partially_paid", "paid"].includes(i.status));
-      invSel.innerHTML = '<option value="">Selecciona una factura…</option>' + list.map((i) =>
-        '<option value="' + esc(i.id) + '"' + (i.id === pre.invoice_id ? " selected" : "") + ">" +
-        esc(i.number + " · " + (i.contact_name || "Cliente") + " · saldo " + money(i.balance_due)) + "</option>").join("");
-      if (pre.invoice_id) loadInvLines();
-    }).catch((e) => { invSel.innerHTML = '<option value="">Error cargando facturas</option>'; });
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault(); formErr(panel, null);
-      const fd = new FormData(form);
-      const invoice_id = invSel.value || "", reason = String(fd.get("reason") || "").trim();
-      if (!invoice_id) { formErr(panel, "Selecciona la factura."); return; }
-      if (!reason) { formErr(panel, "El motivo es obligatorio."); return; }
-      const lines = [];
-      linesBox.querySelectorAll("[data-cn-line]").forEach((row) => {
-        const qty = row.querySelector(".ven-cn-qty").value.trim();
-        if (qty && Number(qty) > 0) lines.push({invoice_line_id: row.dataset.lineId, quantity: qty});
-      });
-      if (!lines.length) { formErr(panel, "Indica al menos una cantidad a acreditar."); return; }
-      ERP.setBtnLoading(btn, true, "Guardando…");
-      try {
-        const r = await api("/erp/api/sales/credit-notes", {method: "POST", body: {invoice_id: invoice_id, reason: reason, lines: lines}});
-        ERP.setBtnLoading(btn, false); close(true); toast("Nota de crédito en borrador creada.");
-        pages["notas-credito"] = 1;
-        if (currentTab === "notas-credito") await loadCredit(); else if (ERP.setActiveTab) ERP.setActiveTab("notas-credito");
-        if (r.credit_note && r.credit_note.id) setTimeout(() => openCreditDetail(r.credit_note.id), 150);
-      } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-    });
-  }});
-}
-
-/* ================= DEVOLUCIONES ================= */
 function returnRowHtml(r) {
   return itemOpen(r.id, "return", r.number + " · " + (r.contact_name || "Cliente"),
     [dmyDate(r.return_date), r.invoice_number ? "Factura " + r.invoice_number : "", r.branch_name || branchName(r.branch_id)],
@@ -2006,283 +1685,13 @@ function openReturnEditor(pre) {
   }});
 }
 
-/* ================= COBROS ================= */
-function paymentRowHtml(p) {
-  const meta = [dmyDate(p.payment_date), p.payment_method_name || p.payment_method_id, p.reference || "Sin referencia"];
-  return itemOpen(p.id, "payment", p.number + " · " + (p.contact_name || "Cliente"), meta,
-    "Cobro al cliente", money(p.amount), p.status);
-}
-async function loadPayments() {
-  venShowBanner("paymentsBanner", null);
-  const box = $("#paymentsList");
-  if (!box) return;
-  if (!box._loaded) box.innerHTML = skeletonHtml();
-  const params = new URLSearchParams({limit: String(VEN_LIMIT), offset: String((pages.cobros - 1) * VEN_LIMIT)});
-  const q = ($("#paymentsSearch").value || "").trim();
-  const st = $("#paymentsStatusFilter").value || "";
-  if (q) params.set("q", q);
-  if (st) params.set("status", st);
-  let r;
-  try { r = await api("/erp/api/sales/payments?" + params.toString(), {quiet: true}); }
-  catch (e) { box.innerHTML = ""; box._loaded = true; venShowBanner("paymentsBanner", e, venBannerRetry("paymentsBanner", loadPayments)); return; }
-  box._loaded = true;
-  rows.payments = {};
-  const list = r.payments || [];
-  list.forEach((x) => { rows.payments[x.id] = x; });
-  box.innerHTML = list.length ? list.map(paymentRowHtml).join("") :
-    emptyHtml(q || st ? "Sin resultados con estos filtros." : "Aún no hay cobros.",
-      q || st ? "Prueba otro término o limpia los filtros." : "Registra un cobro de cliente y aplícalo a sus facturas.");
-  bindRows(box, rows.payments, (x) => openPaymentDetail(x.id), (x, anchor) => {
-    const items = [{label: "Ver detalle", onClick: () => openPaymentDetail(x.id)}];
-    if (x.status === "draft") {
-      items.push({label: "Contabilizar", onClick: () => postPayment(x)});
-      items.push({label: "Eliminar borrador", danger: true, onClick: () => deletePayment(x)});
-    } else if (x.status === "posted" && isAdmin) {
-      items.push({label: "Anular pago", danger: true, onClick: () => openPaymentVoidModal(x)});
-    }
-    ERP.menu(anchor, items);
-  });
-  if (pagers.cobros) pagers.cobros.set(pages.cobros, (r.pagination || {}).total || 0, VEN_LIMIT);
-}
-async function postPayment(p) {
-  try {
-    await api("/erp/api/sales/payments/" + p.id + "/post", {method: "POST", body: {idempotency_key: idemKey("postpay")}});
-    toast("Cobro contabilizado."); await loadPayments();
-  } catch (e) { venErr(e); }
-}
-async function deletePayment(p) {
-  const ok = await confirmDialog({title: "Eliminar cobro", message: "¿Eliminar el borrador " + p.number + "?", confirmText: "Eliminar", danger: true});
-  if (!ok) return;
-  try { await api("/erp/api/sales/payments/" + p.id, {method: "DELETE"}); toast("Cobro eliminado."); await loadPayments(); }
-  catch (e) { venErr(e); }
-}
-async function openPaymentDetail(id) {
-  let d;
-  try { const r = await api("/erp/api/sales/payments/" + id, {quiet: true}); d = r.payment; }
-  catch (e) { venErr(e); return; }
-  if (!d) return;
-  const ftx = d.financial_transaction;
-  const body = '<div class="ven-print-head"><h4>Cobro ' + esc(d.number) + "</h4>"
-    + "<p><strong>Cliente:</strong> " + esc(d.contact_name || d.contact_id) + "</p>"
-    + "<p>Fecha " + esc(dmyDate(d.payment_date)) + " · Método " + esc(d.payment_method_name || d.payment_method_id) + "</p></div>"
-    + '<div class="ven-badge-row">' + badgeHtml(d.status) + "</div>"
-    + (d.status === "posted" ? '<p class="ven-locked">Cobro contabilizado: la transacción financiera es única y el pago no se edita; si corresponde, un administrador puede anularlo.</p>' : "")
-    + '<dl class="ven-kv"><dt>Importe</dt><dd class="ven-mono"><strong>' + esc(money(d.amount)) + "</strong></dd>"
-    + "<dt>Moneda</dt><dd>" + esc(d.currency) + "</dd><dt>Referencia</dt><dd>" + esc(d.reference || "—") + "</dd>"
-    + "<dt>Notas</dt><dd>" + esc(d.notes || "—") + "</dd>"
-    + (d.void_reason ? "<dt>Motivo anulación</dt><dd>" + esc(d.void_reason) + "</dd>" : "")
-    + (ftx ? "<dt>Transacción financiera</dt><dd>" + esc(ftx.id + " · " + ftx.status + " · " + money(ftx.amount_cents)) + "</dd>" : "") + "</dl>"
-    + '<h4 class="ven-section-title">Aplicaciones</h4>'
-    + '<div class="ven-lines">' + ((d.allocations || []).length ? d.allocations.map((a) =>
-        '<div class="ven-doc-line"><div class="ven-doc-desc">Factura ' + esc(a.invoice_number || a.invoice_id) + (a.voided_at ? " · ANULADA" : "") +
-        '</div><div class="ven-doc-amt">' + esc(money(a.amount)) + "</div></div>").join("") : '<p class="hint">Sin aplicaciones (pago anticipado o a cuenta).</p>') + "</div>";
-  const actions = [];
-  if (d.status === "draft") {
-    actions.push({label: "Contabilizar", className: "btn-primary", onClick: async (close) => {
-      try { await api("/erp/api/sales/payments/" + d.id + "/post", {method: "POST", body: {idempotency_key: idemKey("postpay")}});
-        close(true); toast("Cobro contabilizado."); await loadPayments(); } catch (e) { venErr(e); return false; }
-    }});
-  } else if (d.status === "posted" && isAdmin) {
-    actions.push({label: "Anular pago", danger: true, onClick: (close) => { close(null); setTimeout(() => openPaymentVoidModal(d), 0); return false; }});
-  }
-  if (d.status === "posted") actions.push({label: "Imprimir", onClick: () => { printDocument(); return false; }});
-  actions.push({label: "Cerrar"});
-  ERP.modal({title: "Cobro " + d.number, bodyHTML: body, size: "lg", actions: actions});
-}
-function openPaymentVoidModal(p) {
-  const bodyHTML = '<form id="venPaymentVoidForm">'
-    + "<p class=\"hint\">Anular el cobro <strong>" + esc(p.number) + "</strong> por " + esc(money(p.amount)) + ". Se revierten sus aplicaciones y la transacción financiera asociada; las facturas recuperan el saldo.</p>"
-    + '<label>Motivo<input name="reason" maxlength="300" placeholder="Ej.: pago duplicado"></label>'
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Volver</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-danger btn-sm" data-form-save>Anular pago</button></div></form>';
-  ERP.modal({title: "Anular cobro " + p.number, bodyHTML: bodyHTML, size: "sm", onMount: (panel, close) => {
-    const form = panel.querySelector("#venPaymentVoidForm"), btn = panel.querySelector("[data-form-save]");
-    panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault(); formErr(panel, null);
-      ERP.setBtnLoading(btn, true, "Anulando…");
-      try {
-        await api("/erp/api/sales/payments/" + p.id + "/void", {method: "POST", body: {reason: String(new FormData(form).get("reason") || "")}});
-        ERP.setBtnLoading(btn, false); close(true); toast("Cobro anulado.");
-        if (currentTab === "cobros") await loadPayments(); else if (ERP.setActiveTab) ERP.setActiveTab("cobros");
-      } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-    });
-  }});
-}
-function openPaymentEditor(pre) {
-  pre = pre || {};
-  if (!cache.clients.length) { toast("No hay clientes activos. Crea un cliente en Contactos.", true); return; }
-  if (!cache.methods.length) { toast("No hay métodos de pago activos.", true); return; }
-  const bodyHTML = '<form id="venPaymentForm">'
-    + "<label>Cliente<select name=\"contact_id\" required>" + clientOptions(pre.contact_id || "") + "</select></label>"
-    + '<div class="ven-inline-actions"><label style="flex:1">Método de pago<select name="payment_method_id" required>' + methodOptions((cache.methods[0] || {}).id) + "</select></label>"
-    + '<label style="flex:1">Fecha<input type="date" name="payment_date" value="' + esc(new Date().toISOString().slice(0, 10)) + '"></label></div>'
-    + '<label>Importe (RD$)<input name="amount" inputmode="decimal" required value="' + esc(pre.amount || "") + '" placeholder="0.00"></label>'
-    + '<label>Referencia<input name="reference" maxlength="120" placeholder="Nro. transferencia, cheque o recibo"></label>'
-    + '<label>Factura a aplicar (opcional)<select name="invoice_id" id="venPayInvoice"><option value="">Pago anticipado / a cuenta</option></select></label>'
-    + '<label>Importe a aplicar (vacío = todo el cobro)<input name="allocation_amount" inputmode="decimal" placeholder="0.00"></label>'
-    + '<label class="check-row"><input type="checkbox" name="post" checked><span>Contabilizar inmediatamente (genera FinancialTransaction y aplica)</span></label>'
-    + '<label>Notas<input name="notes" maxlength="500"></label>'
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-primary btn-sm" data-form-save>Guardar cobro</button></div></form>';
-  ERP.modal({title: "Nuevo cobro", bodyHTML: bodyHTML, size: "lg", onMount: (panel, close) => {
-    const form = panel.querySelector("#venPaymentForm"), btn = panel.querySelector("[data-form-save]");
-    const invSel = panel.querySelector("#venPayInvoice");
-    panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-    api("/erp/api/sales/invoices?outstanding=true&limit=200", {quiet: true}).then((r) => {
-      const list = r.invoices || [];
-      invSel.innerHTML = '<option value="">Pago anticipado / a cuenta</option>' + list.map((i) =>
-        '<option value="' + esc(i.id) + '"' + (i.id === pre.invoice_id ? " selected" : "") + ">" +
-        esc(i.number + " · " + (i.contact_name || "Cliente") + " · saldo " + money(i.balance_due)) + "</option>").join("");
-    }).catch(() => {});
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault(); formErr(panel, null);
-      const fd = new FormData(form);
-      const contact_id = String(fd.get("contact_id") || "");
-      if (!contact_id) { formErr(panel, "Selecciona un cliente."); return; }
-      let amountCents;
-      try { amountCents = centsFromInput(fd.get("amount"), "Importe"); } catch (err) { formErr(panel, err.message); return; }
-      const post = !!form.querySelector('[name="post"]').checked;
-      const body = {contact_id: contact_id, payment_method_id: String(fd.get("payment_method_id") || ""),
-                    payment_date: String(fd.get("payment_date") || ""), amount: amountCents,
-                    reference: String(fd.get("reference") || ""), notes: String(fd.get("notes") || ""),
-                    post: post, idempotency_key: idemKey("pay")};
-      if (!body.payment_method_id) { formErr(panel, "Selecciona el método de pago."); return; }
-      if (invSel.value) {
-        let allocCents = amountCents;
-        const rawAlloc = String(fd.get("allocation_amount") || "").trim();
-        if (rawAlloc) { try { allocCents = centsFromInput(rawAlloc, "Importe a aplicar"); } catch (err) { formErr(panel, err.message); return; } }
-        body.allocations = [{invoice_id: invSel.value, amount: allocCents}];
-      }
-      ERP.setBtnLoading(btn, true, "Guardando…");
-      try {
-        const r = await api("/erp/api/sales/payments", {method: "POST", body: body});
-        ERP.setBtnLoading(btn, false); close(true);
-        toast(post ? "Cobro contabilizado." : "Cobro en borrador creado.");
-        pages.cobros = 1;
-        if (currentTab === "cobros") await loadPayments(); else if (ERP.setActiveTab) ERP.setActiveTab("cobros");
-        if (r.payment && r.payment.id) setTimeout(() => openPaymentDetail(r.payment.id), 180);
-      } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-    });
-  }});
-}
-
-/* ================= SECUENCIAS FISCALES ================= */
-function sequenceRowHtml(s) {
-  const meta = ["Tipo " + s.document_type, "Prefijo " + (s.prefix || "(vacío)"), "Rango " + s.range_start + "–" + s.range_end,
-                "Próximo " + s.next_number];
-  const sub = (s.valid_from ? "Desde " + dmyDate(s.valid_from) : "Sin inicio") +
-    (s.valid_until ? " · Hasta " + dmyDate(s.valid_until) : " · Sin vencimiento") +
-    (s.issued_count !== undefined ? " · Emitidos " + s.issued_count : "");
-  return '<div class="item compact ven-item" data-ven-kind="sequence" data-ven-id="' + esc(s.id) + '">'
-    + '<div class="ven-open" style="cursor:default">'
-    + '<span class="avatar ven-avatar" aria-hidden="true">' + esc(venInitials(s.document_type)) + "</span>"
-    + '<span class="item-main"><span class="item-title">' + esc(s.document_type) + " · " + esc(s.prefix || "(sin prefijo)") + "</span>"
-    + '<span class="item-meta">' + meta.map((x) => "<span>" + esc(x) + "</span>").join('<span aria-hidden="true">·</span>') + "</span>"
-    + '<span class="ven-seq-meta">' + esc(sub) + "</span></span></div>"
-    + '<div class="item-side">' + badgeHtml(s.status)
-    + '<button type="button" class="icon-btn ven-more" data-ven-menu="' + esc(s.id) + '" aria-label="Acciones de la secuencia ' + esc(s.document_type) + '" title="Acciones" aria-haspopup="menu">' + icon("moreVertical") + "</button>"
-    + "</div></div>";
-}
-async function loadSequences() {
-  const note = $("#seqAdminNote"), area = $("#seqAdminArea");
-  if (!isAdmin) {
-    if (note) note.classList.remove("hidden");
-    if (area) area.classList.add("hidden");
-    return;
-  }
-  if (note) note.classList.add("hidden");
-  if (area) area.classList.remove("hidden");
-  venShowBanner("seqBanner", null);
-  const box = $("#seqList");
-  if (!box) return;
-  if (!box._loaded) box.innerHTML = skeletonHtml();
-  const params = new URLSearchParams({limit: String(VEN_LIMIT), offset: String((pages.secuencias - 1) * VEN_LIMIT)});
-  const q = ($("#seqSearch").value || "").trim();
-  const st = $("#seqStatusFilter").value || "";
-  if (q) params.set("q", q);
-  if (st) params.set("status", st);
-  let r;
-  try { r = await api("/erp/api/sales/fiscal-sequences?" + params.toString(), {quiet: true}); }
-  catch (e) { box.innerHTML = ""; box._loaded = true; venShowBanner("seqBanner", e, venBannerRetry("seqBanner", loadSequences)); return; }
-  box._loaded = true;
-  cache.sequences = r.sequences || [];
-  rows.sequences = {};
-  const list = r.sequences || [];
-  list.forEach((x) => { rows.sequences[x.id] = x; });
-  box.innerHTML = list.length ? list.map(sequenceRowHtml).join("") :
-    emptyHtml(q || st ? "Sin resultados con estos filtros." : "Aún no hay secuencias fiscales configuradas.",
-      q || st ? "Prueba otro término o limpia los filtros." : "Configura un rango y vigencia para emitir facturas con NCF/e-CF.");
-  box.querySelectorAll("[data-ven-menu]").forEach((b) => b.addEventListener("click", () => {
-    const s = rows.sequences[b.dataset.venMenu]; if (!s) return;
-    const items = [];
-    if (s.status === "active") items.push({label: "Desactivar", onClick: () => patchSequenceStatus(s, "inactive")});
-    else if (s.status === "inactive") items.push({label: "Activar", onClick: () => patchSequenceStatus(s, "active")});
-    items.push({label: "Eliminar", danger: true, onClick: () => deleteSequence(s)});
-    ERP.menu(b, items);
-  }));
-  if (pagers.secuencias) pagers.secuencias.set(pages.secuencias, (r.pagination || {}).total || 0, VEN_LIMIT);
-}
-async function patchSequenceStatus(s, status) {
-  try {
-    await api("/erp/api/sales/fiscal-sequences/" + s.id, {method: "PATCH", body: {status: status}});
-    toast("Secuencia actualizada: " + statusLabel(status) + "."); await loadSequences();
-  } catch (e) { venErr(e); }
-}
-async function deleteSequence(s) {
-  const ok = await confirmDialog({title: "Eliminar secuencia", message: "¿Eliminar la secuencia " + s.document_type + " prefijo " + s.prefix + "? No se puede eliminar si tiene documentos emitidos.", confirmText: "Eliminar", danger: true});
-  if (!ok) return;
-  try { await api("/erp/api/sales/fiscal-sequences/" + s.id, {method: "DELETE"}); toast("Secuencia eliminada."); await loadSequences(); }
-  catch (e) { venErr(e); }
-}
-function openSequenceEditor() {
-  const bodyHTML = '<form id="venSequenceForm">'
-    + '<div class="ven-inline-actions"><label style="flex:1">Tipo de documento<input name="document_type" required maxlength="20" placeholder="B01, B02, ECF31…"></label>'
-    + '<label style="flex:1">Prefijo<input name="prefix" maxlength="20" placeholder="B01"></label></div>'
-    + '<div class="ven-inline-actions"><label style="flex:1">Inicio de rango<input name="range_start" inputmode="numeric" required placeholder="1"></label>'
-    + '<label style="flex:1">Fin de rango<input name="range_end" inputmode="numeric" required placeholder="100"></label></div>'
-    + '<div class="ven-inline-actions"><label style="flex:1">Válida desde<input type="date" name="valid_from"></label>'
-    + '<label style="flex:1">Válida hasta<input type="date" name="valid_until"></label></div>'
-    + '<label>Estado<select name="status"><option value="active">Activa</option><option value="inactive">Inactiva</option></select></label>'
-    + '<p class="hint">La numeración fiscal es independiente de la numeración comercial y se asigna de forma atómica sin reutilizar números.</p>'
-    + '<p class="form-err hidden" data-form-err role="alert"></p>'
-    + '<div class="sheet-actions"><button type="button" class="btn-ghost btn-sm" data-form-cancel>Cancelar</button><span class="spacer"></span>'
-    + '<button type="submit" class="btn-primary btn-sm" data-form-save>Guardar secuencia</button></div></form>';
-  ERP.modal({title: "Nueva secuencia fiscal", bodyHTML: bodyHTML, size: "sm", onMount: (panel, close) => {
-    const form = panel.querySelector("#venSequenceForm"), btn = panel.querySelector("[data-form-save]");
-    panel.querySelector("[data-form-cancel]").addEventListener("click", () => close(null));
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault(); formErr(panel, null);
-      const fd = new FormData(form);
-      const rs = Number(String(fd.get("range_start") || "").trim());
-      const re = Number(String(fd.get("range_end") || "").trim());
-      if (!Number.isInteger(rs) || !Number.isInteger(re) || rs < 1 || re < rs) { formErr(panel, "Rango inválido: enteros con inicio >= 1 y fin >= inicio."); return; }
-      const body = {document_type: String(fd.get("document_type") || "").trim().toUpperCase(),
-                    prefix: String(fd.get("prefix") || "").trim(), range_start: rs, range_end: re,
-                    valid_from: String(fd.get("valid_from") || ""), valid_until: String(fd.get("valid_until") || ""),
-                    status: String(fd.get("status") || "active")};
-      ERP.setBtnLoading(btn, true, "Guardando…");
-      try {
-        await api("/erp/api/sales/fiscal-sequences", {method: "POST", body: body});
-        ERP.setBtnLoading(btn, false); close(true); toast("Secuencia fiscal creada.");
-        pages.secuencias = 1;
-        if (currentTab === "secuencias") await loadSequences(); else if (ERP.setActiveTab) ERP.setActiveTab("secuencias");
-      } catch (err) { ERP.setBtnLoading(btn, false); formErr(panel, err && err.message ? err.message : String(err)); }
-    });
-  }});
-}
-
 /* ================= TABS / INIT ================= */
 function loadTab(id) {
   if (id === "cotizaciones") return loadQuotes();
   if (id === "pedidos") return loadOrders();
-  if (id === "facturas") return loadInvoices();
-  if (id === "notas-credito") return loadCredit();
+  if (id === "seguimiento") return loadTracking();
   if (id === "devoluciones") return loadReturns();
-  if (id === "cobros") return loadPayments();
-  if (id === "secuencias") return loadSequences();
+  if (id === "resumen" || !id) return loadSummary();
   return loadSummary();
 }
 function bindSearchInput(id, tab) {
@@ -2300,27 +1709,18 @@ bindSearchInput("quotesSearch", "cotizaciones");
 bindSelect("quotesStatusFilter", "cotizaciones");
 bindSearchInput("ordersSearch", "pedidos");
 bindSelect("ordersStatusFilter", "pedidos");
-bindSearchInput("invoicesSearch", "facturas");
-bindSelect("invoicesStatusFilter", "facturas");
-const invOut = $("#invoicesOutstanding");
-if (invOut) invOut.addEventListener("change", () => { pages.facturas = 1; loadInvoices().catch(venErr); });
-bindSearchInput("creditSearch", "notas-credito");
-bindSelect("creditStatusFilter", "notas-credito");
 bindSearchInput("returnsSearch", "devoluciones");
 bindSelect("returnsStatusFilter", "devoluciones");
-bindSearchInput("paymentsSearch", "cobros");
-bindSelect("paymentsStatusFilter", "cobros");
-bindSearchInput("seqSearch", "secuencias");
-bindSelect("seqStatusFilter", "secuencias");
 
-const newQuoteBtns = ["#btnNewQuote", "#btnQuickQuote"];
-newQuoteBtns.forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openQuoteEditor()); });
+["#btnNewQuote", "#btnQuickQuote"].forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openQuoteEditor()); });
 ["#btnNewOrder", "#btnQuickOrder"].forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openOrderEditor()); });
-["#btnNewInvoice", "#btnQuickInvoice"].forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openInvoiceEditor({})); });
-["#btnNewPayment", "#btnQuickPayment"].forEach((sel) => { const b = $(sel); if (b) b.addEventListener("click", () => openPaymentEditor({})); });
-const btnNewCredit = $("#btnNewCredit"); if (btnNewCredit) btnNewCredit.addEventListener("click", () => openCreditEditor({}));
+const btnQuickTracking = $("#btnQuickTracking");
+if (btnQuickTracking) btnQuickTracking.addEventListener("click", () => { if (ERP.setActiveTab) ERP.setActiveTab("seguimiento"); else { currentTab = "seguimiento"; loadTab("seguimiento").catch(venErr); } });
+const btnTrackingBilling = $("#btnTrackingBilling");
+if (btnTrackingBilling) btnTrackingBilling.addEventListener("click", () => { location.href = "/erp/modules/facturacion/?vista=por-facturar"; });
 const btnNewReturn = $("#btnNewReturn"); if (btnNewReturn) btnNewReturn.addEventListener("click", () => openReturnEditor({}));
-const btnNewSequence = $("#btnNewSequence"); if (btnNewSequence) btnNewSequence.addEventListener("click", () => openSequenceEditor());
+const trackingSearch = $("#trackingSearch");
+if (trackingSearch) trackingSearch.addEventListener("input", debounce(() => loadTracking().catch(venErr), 300));
 
 function setMorePanelExpanded(open) {
   const root = (window.ERP && window.ERP.activeViewEl) || document;
@@ -2329,10 +1729,7 @@ function setMorePanelExpanded(open) {
   if (window.ERP && ERP.setModuleTabExpanded) ERP.setModuleTabExpanded("mas", open);
 }
 const VEN_SECONDARY_SECTIONS = [
-  {id: "notas-credito", label: "Notas de crédito", icon: "undo", desc: "Correcciones y rebajas de facturas emitidas", adminOnly: false},
-  {id: "devoluciones", label: "Devoluciones", icon: "refresh", desc: "Aprobación y recepción física de devoluciones", adminOnly: false},
-  {id: "cobros", label: "Cobros", icon: "banknote", desc: "Pagos recibidos, aplicaciones y anulaciones", adminOnly: false},
-  {id: "secuencias", label: "Secuencias fiscales", icon: "settings", desc: "Rangos y vigencias de NCF/e-CF", adminOnly: true}
+  {id: "devoluciones", label: "Devoluciones", icon: "refresh", desc: "Devoluciones comerciales: aprobación y recepción física", adminOnly: false}
 ];
 function venSecondaryIds() { return VEN_SECONDARY_SECTIONS.map((x) => x.id); }
 function syncMoreButton(sectionId) {
@@ -2362,11 +1759,8 @@ function openMorePanel(origin) {
   setMorePanelExpanded(true);
   ERP.modal({title: "Más secciones de Ventas", bodyHTML: bodyHTML, size: "sm", onClose: () => {
     setMorePanelExpanded(false);
-    if (trigger && trigger.isConnected) {
-      setTimeout(() => { try { trigger.focus({preventScroll: true}); } catch (e) {} }, 30);
-    }
+    if (trigger && trigger.isConnected) setTimeout(() => { try { trigger.focus({preventScroll: true}); } catch (e) {} }, 30);
   }, onMount: (panel, close) => {
-    const box = panel.querySelector("#venMoreSectionsPanel");
     const items = Array.from(panel.querySelectorAll("[data-more-section]"));
     items.forEach((btn) => btn.addEventListener("click", () => {
       const id = btn.dataset.moreSection;
@@ -2388,6 +1782,31 @@ function openMorePanel(origin) {
 }
 
 (async function initVentas() {
+  const usp = new URLSearchParams(location.search);
+  const vista = (usp.get("vista") || "").toLowerCase();
+  const accion = (usp.get("accion") || "").toLowerCase();
+  // Compatibilidad: facturacion, cobros y secuencias viven en sus modulos independientes.
+  if (["facturas", "notas-credito", "secuencias", "por-facturar", "documentos-fiscales"].includes(vista) || accion === "factura") {
+    const p = new URLSearchParams();
+    if (vista === "secuencias") p.set("vista", "documentos-fiscales");
+    else if (vista) p.set("vista", vista);
+    if (accion === "factura") p.set("accion", "factura");
+    for (const k of ["q", "order_id", "dispatch_id", "invoice_id", "source"]) {
+      const v = usp.get(k); if (v) p.set(k, v);
+    }
+    location.replace("/erp/modules/facturacion/?" + p.toString());
+    return;
+  }
+  if (["cobros", "cartera", "anticipos", "caja-bancos", "movimientos", "reversiones", "cuentas-por-pagar"].includes(vista) || accion === "cobro") {
+    const p = new URLSearchParams();
+    if (vista) p.set("vista", vista);
+    if (accion === "cobro") p.set("accion", "cobro");
+    for (const k of ["q", "invoice_id", "contact_id", "amount"]) {
+      const v = usp.get(k); if (v) p.set(k, v);
+    }
+    location.replace("/erp/modules/finanzas/?" + p.toString());
+    return;
+  }
   try {
     const r = await api("/erp/api/me");
     me = r.user;
@@ -2395,29 +1814,20 @@ function openMorePanel(origin) {
     if (me) { const av = $("#btnAvatar"); if (av) av.textContent = ((me.name || me.username || "?").trim().charAt(0) || "?").toUpperCase(); }
   } catch (e) { location.href = "/erp/"; return; }
   try { await ensureLookups(true); } catch (e) { toast(e.message || String(e), true); }
-  if (isAdmin) await loadSequenceCache();
   if (ERP.paginator) {
     const cfg = [
       ["cotizaciones", "#quotesPager", loadQuotes],
       ["pedidos", "#ordersPager", loadOrders],
-      ["facturas", "#invoicesPager", loadInvoices],
-      ["notas-credito", "#creditPager", loadCredit],
-      ["devoluciones", "#returnsPager", loadReturns],
-      ["cobros", "#paymentsPager", loadPayments],
-      ["secuencias", "#seqPager", loadSequences]
+      ["devoluciones", "#returnsPager", loadReturns]
     ];
     cfg.forEach(([key, sel, loader]) => {
       if ($(sel)) pagers[key] = ERP.paginator($(sel), {page: 1, total: 0, pageSize: VEN_LIMIT,
         onChange: (p) => { pages[key] = p; loader().catch(venErr); }});
     });
   }
-  const usp = new URLSearchParams(location.search);
-  const vista = usp.get("vista") || "";
-  const accion = usp.get("accion") || "";
   const qInit = (usp.get("q") || "").trim();
   if (qInit) {
-    const qmap = {cotizaciones: "#quotesSearch", pedidos: "#ordersSearch", facturas: "#invoicesSearch",
-                  "notas-credito": "#creditSearch", devoluciones: "#returnsSearch", cobros: "#paymentsSearch", secuencias: "#seqSearch"};
+    const qmap = {cotizaciones: "#quotesSearch", pedidos: "#ordersSearch", devoluciones: "#returnsSearch"};
     const inp = $(qmap[vista] || "#quotesSearch");
     if (inp) inp.value = qInit;
   }
@@ -2428,12 +1838,9 @@ function openMorePanel(origin) {
       {id: "resumen", label: "Resumen", icon: "landmark"},
       {id: "cotizaciones", label: "Cotizaciones", icon: "file"},
       {id: "pedidos", label: "Pedidos", icon: "list"},
-      {id: "facturas", label: "Facturas", icon: "receipt"},
+      {id: "seguimiento", label: "Seguimiento", icon: "search"},
       {id: "mas", label: "Más", icon: "moreVertical", ariaHaspopup: "dialog", go: () => openMorePanel("bottom")},
-      {id: "notas-credito", label: "Notas de crédito", icon: "undo", hidden: true, parent: "mas"},
-      {id: "devoluciones", label: "Devoluciones", icon: "refresh", hidden: true, parent: "mas"},
-      {id: "cobros", label: "Cobros", icon: "banknote", hidden: true, parent: "mas"},
-      {id: "secuencias", label: "Secuencias fiscales", icon: "settings", hidden: true, parent: "mas"}
+      {id: "devoluciones", label: "Devoluciones", icon: "refresh", hidden: true, parent: "mas"}
     ],
     onTab: (id) => {
       syncMoreButton(id);
@@ -2444,13 +1851,7 @@ function openMorePanel(origin) {
     }
   });
   if (vista && vista !== "resumen") setTimeout(() => { if (ERP.setActiveTab) ERP.setActiveTab(vista); }, 120);
-  if (accion) {
-    setTimeout(() => {
-      if (accion === "cotizacion") openQuoteEditor();
-      else if (accion === "pedido") openOrderEditor();
-      else if (accion === "factura") openInvoiceEditor({});
-      else if (accion === "cobro") openPaymentEditor({});
-    }, 350);
-  }
+  if (accion === "cotizacion") setTimeout(() => openQuoteEditor(), 350);
+  else if (accion === "pedido") setTimeout(() => openOrderEditor(), 350);
 })();
 window.__erpMount = () => { loadTab(currentTab || "resumen").catch(() => {}); };

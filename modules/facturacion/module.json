@@ -1,0 +1,17 @@
+{
+  "id": "facturacion",
+  "name": "Facturación",
+  "version": "1.0.0",
+  "description": "Facturación independiente: facturas, por facturar, notas de crédito, documentos fiscales, plantillas y representación histórica de documentos emitidos.",
+  "entry": "module.py",
+  "app_dir": "app",
+  "icon": "icon-512.png",
+  "order": 25,
+  "shortcuts": [
+    {"id": "facturas", "label": "Facturas", "icon": "receipt", "url": "/erp/modules/facturacion/?vista=facturas"},
+    {"id": "por-facturar", "label": "Por facturar", "icon": "list", "url": "/erp/modules/facturacion/?vista=por-facturar"},
+    {"id": "notas-credito", "label": "Notas de crédito", "icon": "undo", "url": "/erp/modules/facturacion/?vista=notas-credito"},
+    {"id": "documentos-fiscales", "label": "Documentos fiscales", "icon": "file", "url": "/erp/modules/facturacion/?vista=documentos-fiscales"},
+    {"id": "nueva-factura", "label": "Nueva factura", "icon": "plus", "url": "/erp/modules/facturacion/?accion=factura"}
+  ]
+}

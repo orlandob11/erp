@@ -10,36 +10,33 @@
 <link rel="stylesheet" href="/erp/app/topbar.css?v=3">
 <link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
 <link rel="stylesheet" href="/erp/app/kit.css?v=16">
-<link rel="stylesheet" href="/erp/modules/ventas/style.css?v=2">
+<link rel="stylesheet" href="/erp/modules/ventas/style.css?v=4">
 </head>
 <body>
 <div id="mainView">
   <header class="topbar" data-erp-topbar data-title="Ventas"></header>
   <main class="wrap">
-    <section id="view-ventas" aria-label="Ventas y facturación">
+    <section id="view-ventas" aria-label="Ventas">
       <div class="seg ven-seg" role="tablist" aria-label="Secciones principales de Ventas">
         <button type="button" role="tab" data-tab-seg="resumen" class="active" aria-selected="true">Resumen</button>
         <button type="button" role="tab" data-tab-seg="cotizaciones" aria-selected="false">Cotizaciones</button>
         <button type="button" role="tab" data-tab-seg="pedidos" aria-selected="false">Pedidos</button>
-        <button type="button" role="tab" data-tab-seg="facturas" aria-selected="false">Facturas</button>
+        <button type="button" role="tab" data-tab-seg="seguimiento" aria-selected="false">Seguimiento</button>
         <button type="button" id="btnMoreSections" class="ven-more-tab" data-more-toggle="1" aria-haspopup="dialog" aria-expanded="false">Más</button>
       </div>
 
-      <!-- Resumen -->
       <div data-tab-panel="resumen" id="venPanelResumen" role="tabpanel" aria-label="Resumen de ventas">
         <div id="venSummary" class="ven-summary" aria-live="polite"></div>
         <div class="ven-quick" aria-label="Acciones rápidas">
           <button type="button" id="btnQuickQuote" class="btn-primary btn-sm">＋ Cotización</button>
           <button type="button" id="btnQuickOrder" class="btn-ghost btn-sm">＋ Pedido</button>
-          <button type="button" id="btnQuickInvoice" class="btn-ghost btn-sm">＋ Factura</button>
-          <button type="button" id="btnQuickPayment" class="btn-ghost btn-sm">＋ Cobro</button>
+          <button type="button" id="btnQuickTracking" class="btn-ghost btn-sm">Ver seguimiento</button>
         </div>
         <div id="venOverviewBanner" class="banner error hidden" role="alert"></div>
-        <h4 class="ven-section-title">Saldos pendientes de clientes</h4>
-        <div id="venBalancesList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <h4 class="ven-section-title">Pedidos en curso</h4>
+        <div id="venTrackList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
       </div>
 
-      <!-- Cotizaciones -->
       <div data-tab-panel="cotizaciones" class="hidden" id="venPanelCotizaciones" role="tabpanel" aria-label="Cotizaciones">
         <div class="search-row">
           <div class="search-box"><span aria-hidden="true">⌕</span>
@@ -64,7 +61,6 @@
         <div id="quotesPager"></div>
       </div>
 
-      <!-- Pedidos -->
       <div data-tab-panel="pedidos" class="hidden" id="venPanelPedidos" role="tabpanel" aria-label="Pedidos">
         <div class="search-row">
           <div class="search-box"><span aria-hidden="true">⌕</span>
@@ -89,52 +85,22 @@
         <div id="ordersPager"></div>
       </div>
 
-      <!-- Facturas -->
-      <div data-tab-panel="facturas" class="hidden" id="venPanelFacturas" role="tabpanel" aria-label="Facturas">
+      <div data-tab-panel="seguimiento" class="hidden" id="venPanelSeguimiento" role="tabpanel" aria-label="Seguimiento de pedidos y entregas">
         <div class="search-row">
           <div class="search-box"><span aria-hidden="true">⌕</span>
-            <input id="invoicesSearch" type="search" placeholder="Buscar número, cliente o NCF…" autocomplete="off" aria-label="Buscar facturas">
+            <input id="trackingSearch" type="search" placeholder="Buscar pedido, cliente o entrega…" autocomplete="off" aria-label="Buscar en seguimiento">
           </div>
-          <button type="button" id="btnNewInvoice" class="btn-primary btn-sm">＋ Factura</button>
+          <button type="button" id="btnTrackingBilling" class="btn-ghost btn-sm">Ir a Por facturar</button>
         </div>
-        <div class="ven-filters">
-          <select id="invoicesStatusFilter" aria-label="Filtrar facturas por estado">
-            <option value="">Todos los estados</option>
-            <option value="draft">Borrador</option>
-            <option value="issued">Emitida</option>
-            <option value="partially_paid">Parcialmente pagada</option>
-            <option value="paid">Pagada</option>
-            <option value="voided">Anulada</option>
-          </select>
-          <label class="check-row ven-check"><input type="checkbox" id="invoicesOutstanding"><span>Solo con saldo pendiente</span></label>
-        </div>
-        <div id="invoicesBanner" class="banner error hidden" role="alert"></div>
-        <div id="invoicesList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
-        <div id="invoicesPager"></div>
+        <div id="trackingBanner" class="banner error hidden" role="alert"></div>
+        <div id="trackingSummary" class="ven-summary" aria-live="polite"></div>
+        <h4 class="ven-section-title">Seguimiento de pedidos</h4>
+        <div id="trackingOrders" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <h4 class="ven-section-title">Entregas y pedidos con cantidades pendientes por facturar</h4>
+        <div id="trackingPending" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="trackingPager"></div>
       </div>
 
-      <!-- Notas de credito -->
-      <div data-tab-panel="notas-credito" class="hidden" id="venPanelNotasCredito" role="tabpanel" aria-label="Notas de crédito">
-        <div class="search-row">
-          <div class="search-box"><span aria-hidden="true">⌕</span>
-            <input id="creditSearch" type="search" placeholder="Buscar número, cliente o factura…" autocomplete="off" aria-label="Buscar notas de crédito">
-          </div>
-          <button type="button" id="btnNewCredit" class="btn-primary btn-sm">＋ Nota de crédito</button>
-        </div>
-        <div class="ven-filters">
-          <select id="creditStatusFilter" aria-label="Filtrar notas de crédito por estado">
-            <option value="">Todos los estados</option>
-            <option value="draft">Borrador</option>
-            <option value="issued">Emitida</option>
-            <option value="voided">Anulada</option>
-          </select>
-        </div>
-        <div id="creditBanner" class="banner error hidden" role="alert"></div>
-        <div id="creditList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
-        <div id="creditPager"></div>
-      </div>
-
-      <!-- Devoluciones -->
       <div data-tab-panel="devoluciones" class="hidden" id="venPanelDevoluciones" role="tabpanel" aria-label="Devoluciones">
         <div class="search-row">
           <div class="search-box"><span aria-hidden="true">⌕</span>
@@ -157,55 +123,6 @@
         <div id="returnsPager"></div>
       </div>
 
-      <!-- Cobros -->
-      <div data-tab-panel="cobros" class="hidden" id="venPanelCobros" role="tabpanel" aria-label="Cobros">
-        <div class="search-row">
-          <div class="search-box"><span aria-hidden="true">⌕</span>
-            <input id="paymentsSearch" type="search" placeholder="Buscar número, cliente o referencia…" autocomplete="off" aria-label="Buscar cobros">
-          </div>
-          <button type="button" id="btnNewPayment" class="btn-primary btn-sm">＋ Cobro</button>
-        </div>
-        <div class="ven-filters">
-          <select id="paymentsStatusFilter" aria-label="Filtrar cobros por estado">
-            <option value="">Todos los estados</option>
-            <option value="draft">Borrador</option>
-            <option value="posted">Contabilizado</option>
-            <option value="voided">Anulado</option>
-          </select>
-        </div>
-        <div id="paymentsBanner" class="banner error hidden" role="alert"></div>
-        <div id="paymentsList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
-        <div id="paymentsPager"></div>
-      </div>
-
-      <!-- Secuencias fiscales -->
-      <div data-tab-panel="secuencias" class="hidden" id="venPanelSecuencias" role="tabpanel" aria-label="Secuencias fiscales">
-        <div class="ven-admin-note hidden" id="seqAdminNote">
-          <div class="empty"><p>Las secuencias fiscales son configuración exclusiva de administradores.</p>
-            <p class="hint">Solicita a un administrador configurar los rangos y vigencias de NCF/e-CF.</p></div>
-        </div>
-        <div id="seqAdminArea">
-          <div class="search-row">
-            <div class="search-box"><span aria-hidden="true">⌕</span>
-              <input id="seqSearch" type="search" placeholder="Buscar tipo o prefijo…" autocomplete="off" aria-label="Buscar secuencias fiscales">
-            </div>
-            <button type="button" id="btnNewSequence" class="btn-primary btn-sm">＋ Secuencia</button>
-          </div>
-          <div class="ven-filters">
-            <select id="seqStatusFilter" aria-label="Filtrar secuencias por estado">
-              <option value="">Todos los estados</option>
-              <option value="active">Activa</option>
-              <option value="inactive">Inactiva</option>
-              <option value="expired">Vencida</option>
-              <option value="exhausted">Agotada</option>
-            </select>
-          </div>
-          <div id="seqBanner" class="banner error hidden" role="alert"></div>
-          <div id="seqList" class="ven-list" aria-live="polite"><p class="hint">Cargando…</p></div>
-          <div id="seqPager"></div>
-        </div>
-      </div>
-
       <p class="form-err hidden" id="venErr" role="alert"></p>
     </section>
   </main>
@@ -213,10 +130,10 @@
 </div>
 
 <script src="/erp/app/topbar.js?v=3"></script>
-<script src="/erp/app/tabbar.js?v=8"></script>
+<script src="/erp/app/tabbar.js?v=9"></script>
 <script src="/erp/app/kit.js?v=20"></script>
 <script src="/erp/app/kit-ds.js?v=3"></script>
 <script src="/erp/app/spa.js?v=16"></script>
-<script src="/erp/modules/ventas/script.js?v=3"></script>
+<script src="/erp/modules/ventas/script.js?v=6"></script>
 </body>
 </html>

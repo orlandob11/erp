@@ -353,6 +353,20 @@ def _init_tenant(conn, cid):
             raise RuntimeError("tenant %s no listo: migracion core v10 fallo: %s" % (cid, e)) from e
         _record_schema_version(conn, "core", 10)
         conn.commit()
+    if _schema_version(conn, "core") < 11:
+        # v11: separacion de dominios Ventas/Facturacion/Finanzas: estados
+        # documental/fiscal/financiero independientes, snapshot historico de
+        # representacion, facturacion desde entrega, descuento global
+        # autorizado, cuentas financieras y permisos granulares aditivos.
+        conn.execute("BEGIN")
+        try:
+            _migrate_core_v11(conn)
+        except Exception as e:
+            conn.rollback()
+            print("ERP: migracion core v11 fallo en tenant %s: %s" % (cid, e), flush=True)
+            raise RuntimeError("tenant %s no listo: migracion core v11 fallo: %s" % (cid, e)) from e
+        _record_schema_version(conn, "core", 11)
+        conn.commit()
     _ts = now_iso()
     for m in REGISTRY.values():
         conn.execute("""INSERT INTO installed_modules (id, version, enabled, discovered_at, updated_at)
@@ -1799,6 +1813,115 @@ def _migrate_core_v10(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sdispatchl_orderline ON sales_dispatch_lines(sales_order_line_id)")
 
 
+def _migrate_core_v11(conn):
+    """Core v10 -> v11: separacion Ventas / Facturacion / Finanzas.
+
+    Migracion aditiva e idempotente (sin commit() interno). Agrega dimensiones
+    de estado documental/fiscal, snapshot historico de representacion, origen
+    por entrega, descuento global autorizado, cuentas financieras y permisos
+    granulares sin duplicar entidades de Contactos/Productos/Inventario."""
+    ts = now_iso()
+
+    def cols(table):
+        return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table).fetchall()}
+
+    def add_col(table, name, ddl):
+        if name not in cols(table):
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
+
+    # --- cuentas de caja/bancos y capa financiera centralizada ---
+    conn.execute("""CREATE TABLE IF NOT EXISTS finance_accounts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('cash','bank')),
+        currency TEXT NOT NULL DEFAULT 'RD$',
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL)""")
+    for aid, name, typ in (("fa_cash", "Caja general", "cash"),
+                           ("fa_bank", "Banco general", "bank")):
+        conn.execute("INSERT OR IGNORE INTO finance_accounts (id,name,type,currency,active,created_at,updated_at) "
+                     "VALUES (?,?,?,?,1,?,?)", (aid, name, typ, "RD$", ts, ts))
+    add_col("financial_transactions", "account_id", "TEXT")
+    add_col("sales_payments", "account_id", "TEXT")
+    # backfill de transacciones existentes: efectivo -> caja, resto -> banco
+    for r in conn.execute(
+            "SELECT ft.id, pm.code FROM financial_transactions ft "
+            "LEFT JOIN payment_methods pm ON pm.id=ft.payment_method_id "
+            "WHERE COALESCE(ft.account_id,'')=''").fetchall():
+        code = (r["code"] or "").upper()
+        conn.execute("UPDATE financial_transactions SET account_id=? WHERE id=?",
+                     ("fa_cash" if code == "CASH" else "fa_bank", r["id"]))
+    for r in conn.execute(
+            "SELECT p.id, pm.code FROM sales_payments p "
+            "LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id "
+            "WHERE COALESCE(p.account_id,'')=''").fetchall():
+        code = (r["code"] or "").upper()
+        conn.execute("UPDATE sales_payments SET account_id=? WHERE id=?",
+                     ("fa_cash" if code == "CASH" else "fa_bank", r["id"]))
+
+    # --- dimensiones independientes y snapshot de representacion ---
+    add_col("sales_invoices", "document_status", "TEXT NOT NULL DEFAULT 'draft'")
+    add_col("sales_invoices", "fiscal_status", "TEXT NOT NULL DEFAULT 'not_applicable'")
+    add_col("sales_invoices", "global_discount_cents", "INTEGER NOT NULL DEFAULT 0")
+    add_col("sales_invoices", "payment_terms", "TEXT NOT NULL DEFAULT ''")
+    add_col("sales_invoices", "commercial_reference", "TEXT NOT NULL DEFAULT ''")
+    add_col("sales_invoices", "template_key", "TEXT NOT NULL DEFAULT 'classic'")
+    add_col("sales_invoices", "representation_snapshot", "TEXT NOT NULL DEFAULT ''")
+    add_col("sales_invoices", "sales_dispatch_id", "TEXT")
+    add_col("sales_invoice_lines", "base_discount_amount_cents", "INTEGER NOT NULL DEFAULT 0")
+    add_col("sales_invoice_lines", "sales_dispatch_line_id", "TEXT")
+    add_col("sales_dispatch_lines", "invoiced_quantity", "TEXT NOT NULL DEFAULT '0'")
+    add_col("sales_credit_notes", "fiscal_status", "TEXT NOT NULL DEFAULT 'not_applicable'")
+
+    # --- permisos granulares independientes (override por usuario) ---
+    conn.execute("""CREATE TABLE IF NOT EXISTS sales_permission_grants (
+        user_id TEXT NOT NULL,
+        permission TEXT NOT NULL,
+        allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),
+        updated_by TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, permission))""")
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sinvoice_document_status "
+                 "ON sales_invoices(document_status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sinvoice_fiscal_status "
+                 "ON sales_invoices(fiscal_status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sinvoice_dispatch "
+                 "ON sales_invoices(sales_dispatch_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sinvoicel_dispatchline "
+                 "ON sales_invoice_lines(sales_dispatch_line_id)")
+
+    # backfill de lineas existentes: el descuento previo era solo de linea
+    conn.execute("UPDATE sales_invoice_lines SET base_discount_amount_cents=discount_amount_cents "
+                 "WHERE COALESCE(base_discount_amount_cents,0)=0 AND discount_amount_cents<>0")
+    # dimensiones historicas derivadas de los estados v10 (sin tocar saldos)
+    conn.execute(
+        "UPDATE sales_invoices SET document_status = CASE "
+        "WHEN status='draft' THEN 'draft' "
+        "WHEN COALESCE(voided_at,'')<>'' THEN 'voided' ELSE 'issued' END "
+        "WHERE document_status='draft' AND status<>'draft'")
+    conn.execute(
+        "UPDATE sales_invoices SET fiscal_status = CASE "
+        "WHEN document_status='issued' AND fiscal_document_number<>'' THEN 'pending' "
+        "WHEN document_status='voided' AND fiscal_document_number<>'' THEN 'cancelled' "
+        "ELSE 'not_applicable' END")
+    conn.execute(
+        "UPDATE sales_credit_notes SET fiscal_status = CASE "
+        "WHEN status='issued' AND fiscal_document_number<>'' THEN 'pending' "
+        "WHEN status='voided' AND fiscal_document_number<>'' THEN 'cancelled' "
+        "ELSE 'not_applicable' END")
+
+    # snapshot de representacion para facturas ya emitidas (historico)
+    try:
+        _sales_backfill_invoice_representations(conn)
+    except Exception as e:
+        # no bloquear la migracion por un tenant con datos atipicos; el
+        # endpoint de representacion sigue siendo capaz de reconstruirlo.
+        print("ERP: aviso backfill representaciones facturas: %s" % (e,), flush=True)
+
+
 PRODUCT_IMAGE_MAX_BYTES = 4 * 1024 * 1024
 PRODUCT_IMAGE_MAX_COUNT = 10
 PRODUCT_IMAGE_BODY_MAX = 6 * 1024 * 1024
@@ -3190,19 +3313,20 @@ def _finance_payment_method_or_error(conn, pm_id):
 
 def _finance_create_transaction(conn, *, source_type, source_id, direction, amount_cents,
                                 currency, payment_method_id, contact_id, transaction_date,
-                                reference, created_by):
+                                reference, created_by, account_id=None):
     existing = conn.execute("SELECT id FROM financial_transactions WHERE source_type=? AND source_id=?",
                             (source_type, source_id)).fetchone()
     if existing:
         raise _SalesError(409, "ya existe una transaccion financiera para este origen", "financial_duplicate")
     fid = new_id("ftx_")
     ts = _cat_now()
+    account_id = _finance_default_account_id(conn, payment_method_id, account_id)
     conn.execute(
         "INSERT INTO financial_transactions (id,source_type,source_id,direction,amount_cents,currency,"
-        "payment_method_id,contact_id,transaction_date,reference,status,created_by,created_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,'posted',?,?)",
+        "payment_method_id,contact_id,transaction_date,reference,status,created_by,created_at,account_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,'posted',?,?,?)",
         (fid, source_type, source_id, direction, amount_cents, currency, payment_method_id,
-         contact_id, transaction_date, reference, created_by, ts))
+         contact_id, transaction_date, reference, created_by, ts, account_id))
     return fid
 
 
@@ -3294,6 +3418,87 @@ def _sales_calc_totals(lines):
     return subtotal, discount, tax, grand
 
 
+def _sales_apply_global_discount(lines, global_cents):
+    """Distribuye un descuento global en centavos de forma determinista.
+
+    El descuento de linea original se conserva en base_discount_amount_cents
+    y discount_amount_cents pasa a ser el descuento total (linea + prorrateo
+    global), de modo que los totales, impuestos y notas de credito mantienen
+    la misma base de calculo que las facturas v10."""
+    if global_cents is None:
+        global_cents = 0
+    if isinstance(global_cents, bool) or not isinstance(global_cents, int):
+        raise _SalesError(400, "global_discount debe ser un entero en centavos")
+    if global_cents < 0:
+        raise _SalesError(400, "global_discount invalido (no negativo)")
+    for ln in lines:
+        base = int(ln.get("base_discount_amount_cents", ln.get("discount_amount_cents", 0)) or 0)
+        ln["base_discount_amount_cents"] = base
+        ln["global_discount_share_cents"] = 0
+    if global_cents > 0:
+        taxable = []
+        total_taxable = 0
+        for ln in lines:
+            gross = int(ln["gross_cents"])
+            base = int(ln["base_discount_amount_cents"])
+            if base > gross:
+                raise _SalesError(400, "discount_amount no puede superar el importe bruto de la linea")
+            t = gross - base
+            taxable.append(t)
+            total_taxable += t
+        if total_taxable <= 0:
+            raise _SalesError(400, "no se puede aplicar descuento global sin base imponible",
+                              "global_discount_without_base")
+        if global_cents > total_taxable:
+            raise _SalesError(400, "el descuento global supera el subtotal de las lineas",
+                              "global_discount_exceeds_subtotal",
+                              {"max_discount_cents": total_taxable})
+        shares = []
+        remainders = []
+        allocated = 0
+        for idx, t in enumerate(taxable):
+            if t <= 0:
+                shares.append(0)
+                remainders.append((Decimal(0), idx))
+                continue
+            exact = (Decimal(global_cents) * Decimal(t)) / Decimal(total_taxable)
+            floor = int(exact)
+            shares.append(floor)
+            allocated += floor
+            remainders.append((exact - Decimal(floor), idx))
+        remainder = global_cents - allocated
+        if remainder > 0:
+            order = sorted(remainders, key=lambda x: (-x[0], x[1]))
+            for _, idx in order[:remainder]:
+                shares[idx] += 1
+        for ln, share in zip(lines, shares):
+            ln["global_discount_share_cents"] = share
+            total_discount = int(ln["base_discount_amount_cents"]) + share
+            qty = ln.get("quantity_dec")
+            if qty is None:
+                qty = _inv_dec(ln["quantity"])
+            gross, disc, tax, total = _sales_calc_line(
+                qty, int(ln["unit_price_cents"]), total_discount,
+                _sales_tax_rate(ln["tax_rate"]))
+            ln["gross_cents"] = gross
+            ln["discount_amount_cents"] = disc
+            ln["tax_amount_cents"] = tax
+            ln["line_total_cents"] = total
+    else:
+        for ln in lines:
+            qty = ln.get("quantity_dec")
+            if qty is None:
+                qty = _inv_dec(ln["quantity"])
+            base = int(ln["base_discount_amount_cents"])
+            gross, disc, tax, total = _sales_calc_line(
+                qty, int(ln["unit_price_cents"]), base, _sales_tax_rate(ln["tax_rate"]))
+            ln["gross_cents"] = gross
+            ln["discount_amount_cents"] = disc
+            ln["tax_amount_cents"] = tax
+            ln["line_total_cents"] = total
+    return lines
+
+
 def _sales_date(value, required=False, field="fecha"):
     s = clean_str(value, 10)
     if not s:
@@ -3360,6 +3565,7 @@ def _sales_parse_line(conn, item, allow_manual=False):
     return {"product_id": pid, "variant_id": vid, "description_snapshot": desc,
             "sku_snapshot": sku, "quantity": _inv_str(qty), "quantity_dec": qty,
             "unit_price_cents": unit_price, "discount_amount_cents": discount,
+            "base_discount_amount_cents": discount,
             "tax_rate": _sales_tax_rate_str(tax_rate), "tax_rate_dec": tax_rate,
             "tax_amount_cents": tax, "line_total_cents": total, "gross_cents": gross}
 
@@ -3368,6 +3574,31 @@ def _sales_parse_lines(conn, raw_lines, allow_manual=False):
     if not isinstance(raw_lines, list) or len(raw_lines) == 0 or len(raw_lines) > 500:
         raise _SalesError(400, "lines debe ser una lista no vacia (max. 500 lineas)")
     return [_sales_parse_line(conn, item, allow_manual=allow_manual) for item in raw_lines]
+
+
+def _sales_reconstruct_invoice_lines(conn, invoice_id):
+    rows = conn.execute("SELECT * FROM sales_invoice_lines WHERE invoice_id=? ORDER BY position, id",
+                        (invoice_id,)).fetchall()
+    out = []
+    for r in rows:
+        keys = set(r.keys())
+        qty = _inv_dec(r["quantity"])
+        rate = _sales_tax_rate(r["tax_rate"])
+        base = int(r["base_discount_amount_cents"]) if "base_discount_amount_cents" in keys else int(r["discount_amount_cents"])
+        # el descuento de linea original se recalcula sobre la base guardada
+        gross, base, tax, total = _sales_calc_line(qty, int(r["unit_price_cents"]), base, rate)
+        out.append({
+            "id": r["id"], "product_id": r["product_id"], "variant_id": r["variant_id"],
+            "sales_order_line_id": r["sales_order_line_id"],
+            "sales_dispatch_line_id": r["sales_dispatch_line_id"] if "sales_dispatch_line_id" in keys else None,
+            "description_snapshot": r["description_snapshot"], "sku_snapshot": r["sku_snapshot"] or "",
+            "quantity": r["quantity"], "quantity_dec": qty,
+            "unit_price_cents": int(r["unit_price_cents"]),
+            "discount_amount_cents": base, "base_discount_amount_cents": base,
+            "tax_rate": r["tax_rate"], "tax_rate_dec": rate,
+            "tax_amount_cents": tax, "line_total_cents": total, "gross_cents": gross,
+        })
+    return out
 
 
 def _sales_insert_lines(conn, table, fk_col, doc_id, lines, ts):
@@ -3395,14 +3626,17 @@ def _sales_insert_lines(conn, table, fk_col, doc_id, lines, ts):
                  ln["tax_rate"], ln["tax_amount_cents"], ln["line_total_cents"], "0", "0", "0", pos, ts, ts))
         elif table == "sales_invoice_lines":
             conn.execute(
-                "INSERT INTO sales_invoice_lines (id,invoice_id,sales_order_line_id,product_id,variant_id,"
-                "description_snapshot,sku_snapshot,quantity,unit_price_cents,discount_amount_cents,tax_rate,"
-                "tax_amount_cents,line_total_cents,returned_quantity,credited_quantity,position,created_at,"
-                "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (line_id, doc_id, ln.get("sales_order_line_id"), ln.get("product_id"), ln.get("variant_id"),
+                "INSERT INTO sales_invoice_lines (id,invoice_id,sales_order_line_id,sales_dispatch_line_id,"
+                "product_id,variant_id,description_snapshot,sku_snapshot,quantity,unit_price_cents,"
+                "discount_amount_cents,base_discount_amount_cents,tax_rate,tax_amount_cents,"
+                "line_total_cents,returned_quantity,credited_quantity,position,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (line_id, doc_id, ln.get("sales_order_line_id"),
+                 ln.get("sales_dispatch_line_id"), ln.get("product_id"), ln.get("variant_id"),
                  ln.get("description_snapshot", ""), ln.get("sku_snapshot", ""),
                  ln.get("quantity") or _inv_str(ln["quantity_dec"]), ln["unit_price_cents"],
-                 ln["discount_amount_cents"], ln["tax_rate"], ln["tax_amount_cents"],
+                 ln["discount_amount_cents"], ln.get("base_discount_amount_cents", ln["discount_amount_cents"]),
+                 ln["tax_rate"], ln["tax_amount_cents"],
                  ln["line_total_cents"], "0", "0", pos, ts, ts))
         elif table == "sales_credit_note_lines":
             conn.execute(
@@ -3555,7 +3789,9 @@ def _sales_public_line(r, table):
             "line_total": r["line_total_cents"], "line_total_cents": r["line_total_cents"]}
     for k, outk in (("quote_id", "quote_id"), ("order_id", "order_id"),
                     ("invoice_id", "invoice_id"), ("sales_order_line_id", "sales_order_line_id"),
+                    ("sales_dispatch_line_id", "sales_dispatch_line_id"),
                     ("product_id", "product_id"), ("variant_id", "variant_id"),
+                    ("base_discount_amount_cents", "base_discount_amount_cents"),
                     ("invoiced_quantity", "invoiced_quantity"),
                     ("returned_quantity", "returned_quantity"),
                     ("dispatched_quantity", "dispatched_quantity"),
@@ -3623,6 +3859,14 @@ def _sales_order_detail(conn, oid):
         return None
     lines = conn.execute("SELECT * FROM sales_order_lines WHERE order_id=? ORDER BY position, id", (oid,)).fetchall()
     d = _sales_order_public(row, lines)
+    for item in d.get("lines", []):
+        try:
+            pending_inv = _inv_dec(item.get("quantity") or "0") - _inv_dec(item.get("invoiced_quantity") or "0")
+            pending_disp = _inv_dec(item.get("quantity") or "0") - _inv_dec(item.get("dispatched_quantity") or "0")
+            item["pending_invoice_quantity"] = _inv_str(pending_inv if pending_inv > 0 else Decimal("0"))
+            item["pending_dispatch_quantity"] = _inv_str(pending_disp if pending_disp > 0 else Decimal("0"))
+        except Exception:
+            pass
     res = conn.execute("SELECT * FROM sales_order_reservations WHERE order_id=? ORDER BY rowid", (oid,)).fetchall()
     d["reservations"] = [{"id": x["id"], "order_line_id": x["order_line_id"],
                           "reservation_id": x["reservation_id"], "warehouse_id": x["warehouse_id"],
@@ -3631,7 +3875,7 @@ def _sales_order_detail(conn, oid):
     return d
 
 
-def _sales_invoice_public(r, lines=None):
+def _sales_invoice_public(r, lines=None, financial=None):
     import json as _json
     def _snap(v):
         try:
@@ -3639,28 +3883,54 @@ def _sales_invoice_public(r, lines=None):
             return x if isinstance(x, dict) else {}
         except Exception:
             return {}
+    keys = set(r.keys())
+    paid_total = r["paid_total_cents"]
+    credited_total = r["credited_total_cents"]
+    balance_due = r["balance_due_cents"]
+    fin_status = "not_applicable"
+    is_overdue = False
+    doc_status = r["document_status"] if "document_status" in keys else (
+        "draft" if r["status"] == "draft" else ("voided" if r["status"] == "voided" else "issued"))
+    fiscal_status = r["fiscal_status"] if "fiscal_status" in keys else "not_applicable"
+    if financial:
+        paid_total = financial.get("paid_total_cents", paid_total)
+        credited_total = financial.get("credited_total_cents", credited_total)
+        balance_due = financial.get("balance_due_cents", balance_due)
+        fin_status = financial.get("financial_status", fin_status)
+        is_overdue = bool(financial.get("is_overdue", False))
     d = {"id": r["id"], "number": r["number"], "contact_id": r["contact_id"],
-         "sales_order_id": r["sales_order_id"] or "", "branch_id": r["branch_id"] or "",
+         "sales_order_id": r["sales_order_id"] or "",
+         "sales_dispatch_id": (r["sales_dispatch_id"] if "sales_dispatch_id" in keys else "") or "",
+         "branch_id": r["branch_id"] or "",
          "issue_date": r["issue_date"], "due_date": r["due_date"],
-         "status": r["status"], "currency": r["currency"],
+         "status": r["status"], "document_status": doc_status,
+         "fiscal_status": fiscal_status, "financial_status": fin_status,
+         "is_overdue": is_overdue,
+         "currency": r["currency"],
          "subtotal": r["subtotal_cents"], "subtotal_cents": r["subtotal_cents"],
          "discount_total": r["discount_total_cents"], "discount_total_cents": r["discount_total_cents"],
+         "global_discount_cents": int(r["global_discount_cents"] or 0) if "global_discount_cents" in keys else 0,
          "tax_total": r["tax_total_cents"], "tax_total_cents": r["tax_total_cents"],
          "grand_total": r["grand_total_cents"], "grand_total_cents": r["grand_total_cents"],
-         "paid_total": r["paid_total_cents"], "paid_total_cents": r["paid_total_cents"],
-         "credited_total": r["credited_total_cents"], "credited_total_cents": r["credited_total_cents"],
-         "balance_due": r["balance_due_cents"], "balance_due_cents": r["balance_due_cents"],
+         "paid_total": paid_total, "paid_total_cents": paid_total,
+         "credited_total": credited_total, "credited_total_cents": credited_total,
+         "balance_due": balance_due, "balance_due_cents": balance_due,
          "fiscal_document_type": r["fiscal_document_type"],
          "fiscal_document_number": r["fiscal_document_number"],
          "fiscal_sequence_id": r["fiscal_sequence_id"] or "",
+         "payment_terms": r["payment_terms"] if "payment_terms" in keys else "",
+         "commercial_reference": r["commercial_reference"] if "commercial_reference" in keys else "",
+         "template_key": (r["template_key"] if "template_key" in keys else "classic") or "classic",
          "customer_snapshot": _snap(r["customer_snapshot"]),
          "issuer_snapshot": _snap(r["issuer_snapshot"]),
          "notes": r["notes"], "created_by": r["created_by"],
          "created_at": r["created_at"], "updated_at": r["updated_at"],
          "issued_at": r["issued_at"], "void_reason": r["void_reason"],
-         "voided_by": r["voided_by"], "voided_at": r["voided_at"]}
-    for k in ("contact_name", "branch_name", "order_number"):
-        if k in set(r.keys()):
+         "voided_by": r["voided_by"], "voided_at": r["voided_at"],
+         "has_representation_snapshot": bool(
+             r["representation_snapshot"] if "representation_snapshot" in keys else "")}
+    for k in ("contact_name", "branch_name", "order_number", "dispatch_number"):
+        if k in keys:
             d[k] = r[k] or ""
     if lines is not None:
         d["lines"] = [_sales_public_line(x, "sales_invoice_lines") for x in lines]
@@ -3669,15 +3939,19 @@ def _sales_invoice_public(r, lines=None):
 
 def _sales_invoice_detail(conn, iid):
     row = conn.execute(
-        "SELECT i.*, c.name AS contact_name, b.name AS branch_name, o.number AS order_number "
-        "FROM sales_invoices i LEFT JOIN contacts c ON c.id=i.contact_id "
-        "LEFT JOIN branches b ON b.id=i.branch_id LEFT JOIN sales_orders o ON o.id=i.sales_order_id "
+        "SELECT i.*, c.name AS contact_name, b.name AS branch_name, o.number AS order_number, "
+        "d.number AS dispatch_number FROM sales_invoices i "
+        "LEFT JOIN contacts c ON c.id=i.contact_id "
+        "LEFT JOIN branches b ON b.id=i.branch_id "
+        "LEFT JOIN sales_orders o ON o.id=i.sales_order_id "
+        "LEFT JOIN sales_dispatches d ON d.id=i.sales_dispatch_id "
         "WHERE i.id=?", (iid,)).fetchone()
     if not row:
         return None
     lines = conn.execute("SELECT * FROM sales_invoice_lines WHERE invoice_id=? ORDER BY position, id",
                          (iid,)).fetchall()
-    d = _sales_invoice_public(row, lines)
+    fin = _sales_invoice_financial(conn, row)
+    d = _sales_invoice_public(row, lines, financial=fin)
     allocs = conn.execute(
         "SELECT a.*, p.number AS payment_number, p.payment_date FROM sales_payment_allocations a "
         "JOIN sales_payments p ON p.id=a.payment_id WHERE a.invoice_id=? ORDER BY a.rowid", (iid,)).fetchall()
@@ -3685,6 +3959,9 @@ def _sales_invoice_detail(conn, iid):
                          "payment_number": a["payment_number"], "amount": a["amount_cents"],
                          "amount_cents": a["amount_cents"], "created_at": a["created_at"],
                          "voided_at": a["voided_at"]} for a in allocs]
+    rep = _sales_invoice_representation(conn, iid)
+    if rep:
+        d["representation"] = rep
     return d
 
 
@@ -3699,6 +3976,7 @@ def _sales_credit_note_public(r, lines=None):
          "fiscal_document_type": r["fiscal_document_type"],
          "fiscal_document_number": r["fiscal_document_number"],
          "fiscal_sequence_id": r["fiscal_sequence_id"] or "",
+         "fiscal_status": (r["fiscal_status"] if "fiscal_status" in set(r.keys()) else "not_applicable"),
          "created_by": r["created_by"], "created_at": r["created_at"],
          "updated_at": r["updated_at"], "issued_at": r["issued_at"],
          "void_reason": r["void_reason"]}
@@ -3774,8 +4052,10 @@ def _sales_return_detail(conn, rid):
 
 
 def _sales_payment_public(r, allocations=None, ftx=None):
+    keys = set(r.keys())
     d = {"id": r["id"], "number": r["number"], "contact_id": r["contact_id"],
          "payment_date": r["payment_date"], "payment_method_id": r["payment_method_id"],
+         "account_id": (r["account_id"] if "account_id" in keys else "") or "",
          "currency": r["currency"], "amount": r["amount_cents"], "amount_cents": r["amount_cents"],
          "reference": r["reference"], "status": r["status"], "notes": r["notes"],
          "created_by": r["created_by"], "created_at": r["created_at"],
@@ -3783,16 +4063,23 @@ def _sales_payment_public(r, allocations=None, ftx=None):
          "posted_at": r["posted_at"], "voided_by": r["voided_by"],
          "voided_at": r["voided_at"], "void_reason": r["void_reason"],
          "financial_transaction_id": r["financial_transaction_id"] or ""}
-    for k in ("contact_name", "payment_method_name"):
-        if k in set(r.keys()):
+    for k in ("contact_name", "payment_method_name", "account_name"):
+        if k in keys:
             d[k] = r[k] or ""
+    allocated = None
+    if "allocated_cents" in keys:
+        allocated = int(r["allocated_cents"] or 0)
     if allocations is not None:
+        allocated = sum(int(a["amount_cents"] or 0) for a in allocations if not a["voided_at"])
         d["allocations"] = [{"id": a["id"], "payment_id": a["payment_id"],
                              "invoice_id": a["invoice_id"],
                              "invoice_number": a["invoice_number"] if "invoice_number" in set(a.keys()) else "",
                              "amount": a["amount_cents"], "amount_cents": a["amount_cents"],
                              "created_at": a["created_at"], "voided_at": a["voided_at"]}
                             for a in allocations]
+    if allocated is not None:
+        d["allocated_cents"] = allocated
+        d["unapplied_cents"] = max(0, int(r["amount_cents"] or 0) - allocated) if r["status"] == "posted" else 0
     if ftx is not None:
         d["financial_transaction"] = dict(ftx)
     return d
@@ -3800,9 +4087,10 @@ def _sales_payment_public(r, allocations=None, ftx=None):
 
 def _sales_payment_detail(conn, pid):
     row = conn.execute(
-        "SELECT p.*, c.name AS contact_name, pm.name AS payment_method_name FROM sales_payments p "
-        "LEFT JOIN contacts c ON c.id=p.contact_id LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id "
-        "WHERE p.id=?", (pid,)).fetchone()
+        "SELECT p.*, c.name AS contact_name, pm.name AS payment_method_name, fa.name AS account_name "
+        "FROM sales_payments p LEFT JOIN contacts c ON c.id=p.contact_id "
+        "LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id "
+        "LEFT JOIN finance_accounts fa ON fa.id=p.account_id WHERE p.id=?", (pid,)).fetchone()
     if not row:
         return None
     allocs = conn.execute(
@@ -3811,10 +4099,13 @@ def _sales_payment_detail(conn, pid):
         (pid,)).fetchall()
     ftx = None
     if row["financial_transaction_id"]:
-        fr = conn.execute("SELECT * FROM financial_transactions WHERE id=?",
+        fr = conn.execute("SELECT ft.*, fa.name AS account_name FROM financial_transactions ft "
+                          "LEFT JOIN finance_accounts fa ON fa.id=ft.account_id WHERE ft.id=?",
                           (row["financial_transaction_id"],)).fetchone()
         if fr:
             ftx = {"id": fr["id"], "source_type": fr["source_type"], "source_id": fr["source_id"],
+                   "account_id": fr["account_id"] or "",
+                   "account_name": fr["account_name"] or "",
                    "direction": fr["direction"], "amount": fr["amount_cents"],
                    "amount_cents": fr["amount_cents"], "currency": fr["currency"],
                    "payment_method_id": fr["payment_method_id"] or "",
@@ -3843,13 +4134,20 @@ def _sales_dispatch_public(r, lines=None):
         if k in set(r.keys()):
             d[k] = r[k] or ""
     if lines is not None:
-        d["lines"] = [{"id": x["id"], "dispatch_id": x["dispatch_id"],
-                       "sales_order_line_id": x["sales_order_line_id"],
-                       "product_id": x["product_id"], "variant_id": x["variant_id"],
-                       "quantity": x["quantity"], "movement_id": x["movement_id"] or "",
-                       "description_snapshot": x["description_snapshot"] if "description_snapshot" in set(x.keys()) else "",
-                       "sku_snapshot": x["sku_snapshot"] if "sku_snapshot" in set(x.keys()) else ""}
-                      for x in lines]
+        out_lines = []
+        for x in lines:
+            xk = set(x.keys())
+            item = {"id": x["id"], "dispatch_id": x["dispatch_id"],
+                    "sales_order_line_id": x["sales_order_line_id"],
+                    "product_id": x["product_id"], "variant_id": x["variant_id"],
+                    "quantity": x["quantity"],
+                    "invoiced_quantity": (x["invoiced_quantity"] if "invoiced_quantity" in xk else "0") or "0",
+                    "pending_invoice_quantity": (x["pending_invoice_quantity"] if "pending_invoice_quantity" in xk else ""),
+                    "movement_id": x["movement_id"] or "",
+                    "description_snapshot": x["description_snapshot"] if "description_snapshot" in xk else "",
+                    "sku_snapshot": x["sku_snapshot"] if "sku_snapshot" in xk else ""}
+            out_lines.append(item)
+        d["lines"] = out_lines
     return d
 
 
@@ -3862,10 +4160,22 @@ def _sales_dispatch_detail(conn, did):
     if not row:
         return None
     lines = conn.execute(
-        "SELECT dl.*, ol.description_snapshot, ol.sku_snapshot FROM sales_dispatch_lines dl "
-        "JOIN sales_order_lines ol ON ol.id=dl.sales_order_line_id WHERE dl.dispatch_id=? ORDER BY dl.rowid",
-        (did,)).fetchall()
-    return _sales_dispatch_public(row, lines)
+        "SELECT dl.*, ol.description_snapshot, ol.sku_snapshot, ol.quantity AS order_quantity, "
+        "ol.invoiced_quantity AS order_invoiced_quantity "
+        "FROM sales_dispatch_lines dl JOIN sales_order_lines ol ON ol.id=dl.sales_order_line_id "
+        "WHERE dl.dispatch_id=? ORDER BY dl.rowid", (did,)).fetchall()
+    out = []
+    for ln in lines:
+        d = dict(ln)
+        try:
+            disp_pending = _inv_dec(ln["quantity"]) - _inv_dec(ln["invoiced_quantity"] or "0")
+            order_pending = _inv_dec(ln["order_quantity"]) - _inv_dec(ln["order_invoiced_quantity"] or "0")
+            pend = min(disp_pending, order_pending)
+            d["pending_invoice_quantity"] = _inv_str(pend if pend > 0 else Decimal("0"))
+        except Exception:
+            d["pending_invoice_quantity"] = "0"
+        out.append(d)
+    return _sales_dispatch_public(row, out)
 
 
 def _sales_customer_snapshot(conn, contact_id):
@@ -3903,6 +4213,489 @@ def _sales_issuer_snapshot(conn):
                 "rnc": "", "regime": "", "taxpayer_type": "", "email": "",
                 "phone": "", "address": ""}
     return _json.dumps(snap, ensure_ascii=False, sort_keys=True)
+
+
+# ---------- separacion Ventas / Facturacion / Finanzas (core v11) ----------
+
+SALES_BILLING_TEMPLATES = ("classic", "modern", "minimal")
+SALES_FISCAL_STATUSES = ("not_applicable", "pending", "in_process", "accepted",
+                         "rejected", "attention", "cancelled")
+SALES_DOCUMENT_STATUSES = ("draft", "issued", "voided")
+SALES_FINANCIAL_STATUSES = ("not_applicable", "unpaid", "partially_paid", "paid",
+                            "overdue", "credit_balance", "voided")
+
+SALES_PERMISSION_CATALOG = [
+    ("sales.quotes.view", "Ver cotizaciones", "Ventas"),
+    ("sales.quotes.manage", "Crear y editar cotizaciones", "Ventas"),
+    ("sales.orders.view", "Ver pedidos", "Ventas"),
+    ("sales.orders.manage", "Crear y editar pedidos", "Ventas"),
+    ("sales.deliveries.manage", "Gestionar despachos", "Ventas"),
+    ("sales.returns.view", "Ver devoluciones comerciales", "Ventas"),
+    ("sales.returns.manage", "Gestionar devoluciones comerciales", "Ventas"),
+    ("sales.invoices.view", "Ver facturas", "Facturacion"),
+    ("sales.invoices.manage", "Crear y editar borradores de factura", "Facturacion"),
+    ("sales.invoices.issue", "Emitir facturas", "Facturacion"),
+    ("sales.invoices.discount.apply", "Aplicar descuentos de linea", "Facturacion"),
+    ("sales.invoices.discount.special", "Autorizar descuentos globales/especiales", "Facturacion"),
+    ("sales.invoices.download", "Descargar/imprimir documentos", "Facturacion"),
+    ("sales.invoices.void", "Anular facturas emitidas", "Facturacion"),
+    ("sales.invoices.fiscal_status", "Actualizar estado fiscal (integracion)", "Facturacion"),
+    ("sales.history.view", "Consultar historial comercial y financiero", "Transversal"),
+    ("sales.credit_notes.view", "Ver notas de credito", "Facturacion"),
+    ("sales.credit_notes.manage", "Crear y editar notas de credito", "Facturacion"),
+    ("sales.credit_notes.issue", "Emitir notas de credito", "Facturacion"),
+    ("sales.credit_notes.void", "Anular notas de credito", "Facturacion"),
+    ("sales.fiscal_documents.view", "Consultar documentos fiscales/secuencias", "Facturacion"),
+    ("sales.fiscal_sequences.manage", "Gestionar secuencias fiscales", "Facturacion"),
+    ("sales.billing_settings.manage", "Configurar plantilla y personalizacion de facturas", "Facturacion"),
+    ("sales.finance.view", "Ver Finanzas y cartera", "Finanzas"),
+    ("sales.payments.view", "Ver cobros, anticipos y movimientos", "Finanzas"),
+    ("sales.payments.manage", "Crear y editar cobros/anticipos en borrador", "Finanzas"),
+    ("sales.payments.post", "Contabilizar cobros y aplicar pagos", "Finanzas"),
+    ("sales.payments.void", "Reversar/anular cobros contabilizados", "Finanzas"),
+    ("sales.finance.accounts.manage", "Gestionar caja y bancos", "Finanzas"),
+    ("sales.permissions.manage", "Administrar permisos granulares de Ventas/Facturacion/Finanzas", "Transversal"),
+]
+SALES_PERMISSION_SET = {p[0] for p in SALES_PERMISSION_CATALOG}
+SALES_MEMBER_DEFAULT_PERMISSIONS = {
+    "sales.quotes.view", "sales.quotes.manage",
+    "sales.orders.view", "sales.orders.manage", "sales.deliveries.manage",
+    "sales.returns.view", "sales.returns.manage",
+    "sales.invoices.view", "sales.invoices.manage", "sales.invoices.issue",
+    "sales.invoices.discount.apply", "sales.invoices.download",
+    "sales.credit_notes.view", "sales.credit_notes.manage", "sales.credit_notes.issue",
+    "sales.fiscal_documents.view", "sales.history.view",
+    "sales.finance.view", "sales.payments.view", "sales.payments.manage",
+    "sales.payments.post",
+}
+
+
+def _sales_role_bypass(user):
+    return bool(user and (user.get("is_super") or user.get("role") == "admin"))
+
+
+def _sales_permissions_for(conn, user):
+    if _sales_role_bypass(user):
+        return set(SALES_PERMISSION_SET)
+    perms = set(SALES_MEMBER_DEFAULT_PERMISSIONS)
+    rows = conn.execute("SELECT permission, allowed FROM sales_permission_grants WHERE user_id=?",
+                        (user["id"],)).fetchall()
+    for r in rows:
+        if r["permission"] not in SALES_PERMISSION_SET:
+            continue
+        if r["allowed"]:
+            perms.add(r["permission"])
+        else:
+            perms.discard(r["permission"])
+    return perms
+
+
+def _sales_has_permission(conn, user, permission):
+    return permission in _sales_permissions_for(conn, user)
+
+
+def _sales_require_permission(conn, user, permission):
+    if not _sales_has_permission(conn, user, permission):
+        raise _SalesError(403, "sin permiso para esta operacion (%s)" % permission,
+                          "permission_denied", {"permission": permission})
+
+
+def _sales_permission_catalog_public():
+    return [{"permission": p, "label": label, "module": module}
+            for p, label, module in SALES_PERMISSION_CATALOG]
+
+
+def _sales_billing_settings(conn):
+    tpl = get_setting(conn, "billing_template", "classic")
+    if tpl not in SALES_BILLING_TEMPLATES:
+        tpl = "classic"
+    color = clean_str(get_setting(conn, "billing_color", "#0f766e"), 7)
+    if not re.match(r"^#[0-9a-fA-F]{6}$", color):
+        color = "#0f766e"
+    show_logo = str(get_setting(conn, "billing_show_logo", "1")).strip().lower() not in ("0", "false", "no", "off")
+    return {
+        "template": tpl,
+        "templates": list(SALES_BILLING_TEMPLATES),
+        "color": color,
+        "show_logo": show_logo,
+        "footer": clean_str(get_setting(conn, "billing_footer", ""), 500),
+        "contact": clean_str(get_setting(conn, "billing_contact", ""), 300),
+        "terms": clean_str(get_setting(conn, "billing_terms", "Pago segun condiciones acordadas."), 500),
+        "logo_data_url": Ctx().logo_dataurl(conn),
+        "issuer": _sales_parse_json_obj(_sales_issuer_snapshot(conn)),
+    }
+
+
+def _finance_account_or_error(conn, account_id, active_required=True):
+    row = conn.execute("SELECT * FROM finance_accounts WHERE id=?", (account_id,)).fetchone()
+    if not row:
+        raise _SalesError(404, "cuenta financiera no encontrada")
+    if active_required and not row["active"]:
+        raise _SalesError(400, "la cuenta financiera esta inactiva")
+    return row
+
+
+def _finance_default_account_id(conn, payment_method_id, requested=None):
+    if requested:
+        return _finance_account_or_error(conn, requested, active_required=True)["id"]
+    pm = conn.execute("SELECT code FROM payment_methods WHERE id=?", (payment_method_id,)).fetchone()
+    code = (pm["code"] if pm else "").upper()
+    wanted = "fa_cash" if code == "CASH" else "fa_bank"
+    row = conn.execute("SELECT id FROM finance_accounts WHERE id=? AND active=1", (wanted,)).fetchone()
+    if row:
+        return row["id"]
+    fallback = conn.execute("SELECT id FROM finance_accounts WHERE active=1 ORDER BY type DESC, id LIMIT 1").fetchone()
+    if not fallback:
+        raise _SalesError(409, "no hay cuentas financieras activas", "no_finance_account")
+    return fallback["id"]
+
+
+def _sales_invoice_paid_derived(conn, invoice_id):
+    return int(conn.execute(
+        "SELECT COALESCE(SUM(a.amount_cents),0) FROM sales_payment_allocations a "
+        "JOIN sales_payments p ON p.id=a.payment_id "
+        "WHERE a.invoice_id=? AND a.voided_at='' AND p.status='posted'",
+        (invoice_id,)).fetchone()[0] or 0)
+
+
+def _sales_invoice_financial_status(row, paid_total, today=None):
+    keys = set(row.keys())
+    doc = row["document_status"] if "document_status" in keys else (
+        "draft" if row["status"] == "draft" else ("voided" if row["status"] == "voided" else "issued"))
+    if doc == "draft":
+        return "not_applicable"
+    if doc == "voided":
+        return "voided"
+    today = today or _sales_today()
+    grand = int(row["grand_total_cents"] or 0)
+    credited = int(row["credited_total_cents"] or 0)
+    paid = int(paid_total or 0)
+    balance = grand - credited - paid
+    if balance < 0:
+        return "credit_balance"
+    if balance == 0:
+        return "paid"
+    due = row["due_date"] if "due_date" in keys else ""
+    if due and due < today:
+        return "overdue"
+    if paid > 0:
+        return "partially_paid"
+    return "unpaid"
+
+
+def _sales_invoice_financial(conn, row, paid_total=None):
+    if paid_total is None:
+        paid_total = _sales_invoice_paid_derived(conn, row["id"])
+    credited = int(row["credited_total_cents"] or 0)
+    grand = int(row["grand_total_cents"] or 0)
+    keys = set(row.keys())
+    doc = row["document_status"] if "document_status" in keys else (
+        "draft" if row["status"] == "draft" else ("voided" if row["status"] == "voided" else "issued"))
+    balance = 0 if doc == "voided" else grand - credited - paid_total
+    status = _sales_invoice_financial_status(row, paid_total)
+    return {
+        "paid_total_cents": paid_total,
+        "credited_total_cents": credited,
+        "balance_due_cents": balance,
+        "financial_status": status,
+        "is_overdue": status == "overdue",
+    }
+
+
+def _sales_parse_json_obj(raw):
+    import json as _json
+    try:
+        v = _json.loads(raw or "{}")
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+
+def _sales_invoice_unit(conn, variant_id):
+    if not variant_id:
+        return ""
+    row = conn.execute(
+        "SELECT u.code FROM product_variants v JOIN products p ON p.id=v.product_id "
+        "JOIN units_of_measure u ON u.id=p.unit_id WHERE v.id=?", (variant_id,)).fetchone()
+    return (row["code"] if row else "") or ""
+
+
+def _sales_build_invoice_representation(conn, row, lines, template=None, immutable=False):
+    settings = _sales_billing_settings(conn)
+    tpl = template if (template and template in SALES_BILLING_TEMPLATES and not immutable) else (
+        row["template_key"] if "template_key" in row.keys() and row["template_key"] in SALES_BILLING_TEMPLATES else settings["template"])
+    keys = set(row.keys())
+    customer = _sales_parse_json_obj(row["customer_snapshot"])
+    issuer = _sales_parse_json_obj(row["issuer_snapshot"])
+    if not issuer:
+        issuer = _sales_parse_json_obj(_sales_issuer_snapshot(conn))
+    if not customer:
+        try:
+            customer = _sales_parse_json_obj(_sales_customer_snapshot(conn, row["contact_id"]))
+        except Exception:
+            customer = {}
+    logo_url = settings["logo_data_url"] if settings["show_logo"] else ""
+    line_items = []
+    subtotal = 0
+    discount_total = 0
+    tax_total = 0
+    grand_total = 0
+    for ln in lines:
+        lk = set(ln.keys())
+        qty = ln["quantity"]
+        gross, disc, tax, total = _sales_calc_line(
+            _inv_dec(qty), int(ln["unit_price_cents"]), int(ln["discount_amount_cents"]),
+            _sales_tax_rate(ln["tax_rate"]))
+        subtotal += gross
+        discount_total += disc
+        tax_total += tax
+        grand_total += total
+        line_items.append({
+            "id": ln["id"],
+            "description": ln["description_snapshot"],
+            "sku": ln["sku_snapshot"] or "",
+            "quantity": qty,
+            "unit": _sales_invoice_unit(conn, ln["variant_id"]) if ("variant_id" in lk) else "",
+            "unit_price_cents": int(ln["unit_price_cents"]),
+            "discount_amount_cents": int(ln["discount_amount_cents"]),
+            "base_discount_amount_cents": int(ln["base_discount_amount_cents"]) if "base_discount_amount_cents" in lk else int(ln["discount_amount_cents"]),
+            "tax_rate": ln["tax_rate"],
+            "tax_amount_cents": tax,
+            "line_total_cents": total,
+        })
+    # totales canonicos: los guardados mandan en documentos emitidos
+    subtotal_out = int(row["subtotal_cents"] or subtotal) if immutable else int(row["subtotal_cents"] or subtotal)
+    discount_out = int(row["discount_total_cents"] or discount_total) if immutable else int(row["discount_total_cents"] or discount_total)
+    tax_out = int(row["tax_total_cents"] or tax_total) if immutable else int(row["tax_total_cents"] or tax_total)
+    grand_out = int(row["grand_total_cents"] or grand_total) if immutable else int(row["grand_total_cents"] or grand_total)
+    paid_total = _sales_invoice_paid_derived(conn, row["id"])
+    fin_status = _sales_invoice_financial_status(row, paid_total)
+    doc_status = row["document_status"] if "document_status" in keys else (
+        "draft" if row["status"] == "draft" else ("voided" if row["status"] == "voided" else "issued"))
+    fiscal_status = row["fiscal_status"] if "fiscal_status" in keys else "not_applicable"
+    now = _cat_now() if not immutable else (row["issued_at"] or _cat_now())
+    return {
+        "schema": "erp.invoice.representation.v1",
+        "generated_at": now,
+        "immutable": bool(immutable),
+        "document_status": doc_status,
+        "template": tpl,
+        "branding": {
+            "color": settings["color"],
+            "show_logo": settings["show_logo"],
+            "footer": settings["footer"],
+            "contact": settings["contact"],
+            "logo_data_url": logo_url,
+        },
+        "issuer": dict(issuer, logo_data_url=logo_url),
+        "customer": customer,
+        "invoice": {
+            "id": row["id"], "number": row["number"],
+            "issue_date": row["issue_date"], "due_date": row["due_date"] or "",
+            "currency": row["currency"],
+            "fiscal_document_type": row["fiscal_document_type"] or "",
+            "fiscal_document_number": row["fiscal_document_number"] or "",
+            "commercial_reference": row["commercial_reference"] if "commercial_reference" in keys else "",
+            "payment_terms": row["payment_terms"] if "payment_terms" in keys else "",
+            "notes": row["notes"] or "",
+            "sales_order_id": row["sales_order_id"] or "",
+            "sales_dispatch_id": row["sales_dispatch_id"] if "sales_dispatch_id" in keys else "",
+        },
+        "lines": line_items,
+        "totals": {
+            "subtotal_cents": subtotal_out,
+            "discount_total_cents": discount_out,
+            "global_discount_cents": int(row["global_discount_cents"] or 0) if "global_discount_cents" in keys else 0,
+            "taxable_base_cents": subtotal_out - discount_out,
+            "tax_total_cents": tax_out,
+            "grand_total_cents": grand_out,
+        },
+        "fiscal": {
+            "document_type": row["fiscal_document_type"] or "",
+            "document_number": row["fiscal_document_number"] or "",
+            "sequence_id": row["fiscal_sequence_id"] or "",
+            "status": fiscal_status,
+        },
+        "payment": {
+            "financial_status": fin_status,
+            "paid_total_cents": paid_total,
+            "credited_total_cents": int(row["credited_total_cents"] or 0),
+            "balance_due_cents": grand_out - int(row["credited_total_cents"] or 0) - paid_total,
+            "due_date": row["due_date"] or "",
+        },
+    }
+
+
+def _sales_invoice_representation(conn, invoice_id, template=None):
+    import json as _json
+    row = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (invoice_id,)).fetchone()
+    if not row:
+        return None
+    keys = set(row.keys())
+    doc = row["document_status"] if "document_status" in keys else (
+        "draft" if row["status"] == "draft" else ("voided" if row["status"] == "voided" else "issued"))
+    snap = row["representation_snapshot"] if "representation_snapshot" in keys else ""
+    if doc in ("issued", "voided") and snap:
+        try:
+            parsed = _json.loads(snap)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    lines = conn.execute("SELECT * FROM sales_invoice_lines WHERE invoice_id=? ORDER BY position, id",
+                         (invoice_id,)).fetchall()
+    return _sales_build_invoice_representation(conn, row, lines, template=template,
+                                               immutable=(doc != "draft"))
+
+
+def _sales_backfill_invoice_representations(conn):
+    import json as _json
+    rows = conn.execute(
+        "SELECT id FROM sales_invoices WHERE document_status<>'draft' AND COALESCE(representation_snapshot,'')=''"
+    ).fetchall()
+    for r in rows:
+        rep = _sales_invoice_representation(conn, r["id"])
+        if rep:
+            conn.execute("UPDATE sales_invoices SET representation_snapshot=?, template_key=? WHERE id=?",
+                         (_json.dumps(rep, ensure_ascii=False, sort_keys=True), rep.get("template", "classic"),
+                          r["id"]))
+
+
+def _sales_representation_pdf(rep):
+    """Genera un PDF simple pero valido desde la representacion canonica."""
+    def clean(v):
+        return str(v if v is not None else "").encode("latin-1", "replace").decode("latin-1")
+
+    def wrap(text, width=94):
+        text = clean(text).replace("\r", "").replace("\n", " ")
+        out, cur = [], ""
+        for word in text.split(" "):
+            if len(cur) + len(word) + (1 if cur else 0) <= width:
+                cur = (cur + " " + word).strip()
+            else:
+                if cur:
+                    out.append(cur)
+                cur = word
+        if cur:
+            out.append(cur)
+        return out or [""]
+
+    def money(cents):
+        return "RD$ %s" % ("{:,.2f}".format((int(cents or 0)) / 100.0))
+
+    rows = []
+    def add(text="", size=9, bold=False):
+        for ln in wrap(text, 96 if size <= 10 else 70):
+            rows.append((ln, size, bold))
+
+    issuer = rep.get("issuer", {}) or {}
+    customer = rep.get("customer", {}) or {}
+    inv = rep.get("invoice", {}) or {}
+    totals = rep.get("totals", {}) or {}
+    branding = rep.get("branding", {}) or {}
+    title = issuer.get("legal_name") or issuer.get("trade_name") or "Empresa"
+    add(title, 15, True)
+    sub = []
+    if issuer.get("trade_name") and issuer.get("trade_name") != title:
+        sub.append(issuer["trade_name"])
+    if issuer.get("rnc"):
+        sub.append("RNC: " + str(issuer["rnc"]))
+    if issuer.get("phone"):
+        sub.append("Tel: " + str(issuer["phone"]))
+    if issuer.get("email"):
+        sub.append(str(issuer["email"]))
+    if sub:
+        add(" | ".join(sub), 9)
+    add("")
+    add("FACTURA %s   Fecha: %s   Vence: %s" % (inv.get("number", ""), inv.get("issue_date", ""),
+                                                inv.get("due_date", "") or "-"), 11, True)
+    if inv.get("fiscal_document_number"):
+        add("Comprobante fiscal: %s (%s)" % (inv.get("fiscal_document_number"),
+                                             inv.get("fiscal_document_type", "")), 9)
+    if inv.get("commercial_reference"):
+        add("Referencia: " + str(inv.get("commercial_reference")), 9)
+    add("")
+    add("Cliente: %s" % (customer.get("name") or customer.get("legal_name") or "Consumidor final"), 10, True)
+    if customer.get("rnc_cedula") or customer.get("doc_number"):
+        add("RNC/Cedula: %s" % (customer.get("rnc_cedula") or customer.get("doc_number")), 9)
+    if customer.get("address"):
+        add("Direccion: " + str(customer.get("address")), 9)
+    add("")
+    add("%-46s %8s %12s %12s" % ("Descripcion", "Cant.", "Precio", "Importe"), 9, True)
+    add("-" * 86, 9)
+    for ln in rep.get("lines", []) or []:
+        desc = str(ln.get("description", ""))
+        if ln.get("sku"):
+            desc += " [" + str(ln.get("sku")) + "]"
+        qty = str(ln.get("quantity", ""))
+        add("%-46s %8s %12s %12s" % (desc[:46], qty[:8], money(ln.get("unit_price_cents")),
+                                     money(ln.get("line_total_cents"))), 9)
+    add("-" * 86, 9)
+    add("Subtotal: %s" % money(totals.get("subtotal_cents")), 10)
+    if totals.get("discount_total_cents"):
+        add("Descuentos: -%s" % money(totals.get("discount_total_cents")), 10)
+    add("Impuestos: %s" % money(totals.get("tax_total_cents")), 10)
+    add("TOTAL: %s" % money(totals.get("grand_total_cents")), 12, True)
+    add("")
+    if inv.get("notes"):
+        add("Notas: " + str(inv.get("notes")), 9)
+    if inv.get("payment_terms"):
+        add("Condiciones de pago: " + str(inv.get("payment_terms")), 9)
+    if branding.get("contact"):
+        add("Contacto: " + str(branding.get("contact")), 9)
+    if branding.get("footer"):
+        add(str(branding.get("footer")), 9)
+    if rep.get("document_status") == "draft":
+        add("BORRADOR - no constituye comprobante fiscal emitido", 9, True)
+
+    # end-of-line markers preserve spaces
+    def esc(text):
+        return clean(text).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    per_page = 52
+    pages = [rows[i:i + per_page] for i in range(0, max(1, len(rows)), per_page)] or [[]]
+    objs = {}
+    objs[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    kids = " ".join("%d 0 R" % (6 + 2 * i) for i in range(len(pages)))
+    objs[2] = ("<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, len(pages))).encode("latin-1")
+    objs[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    objs[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+    for i, page_rows in enumerate(pages):
+        content_id = 5 + 2 * i
+        page_id = 6 + 2 * i
+        stream = ["BT"]
+        y = 800
+        for text, size, bold in page_rows:
+            font = "F2" if bold else "F1"
+            stream.append("/%s %d Tf" % (font, size))
+            stream.append("1 0 0 1 40 %d Tm" % y)
+            stream.append("(%s) Tj" % esc(text))
+            y -= max(12, size + 4)
+        stream.append("ET")
+        raw = "\n".join(stream).encode("latin-1", "replace")
+        objs[content_id] = b"<< /Length %d >>\nstream\n" % len(raw) + raw + b"\nendstream"
+        objs[page_id] = (
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
+            "/Contents %d 0 R >>" % content_id).encode("latin-1")
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    max_id = max(objs.keys())
+    for obj_id in range(1, max_id + 1):
+        if obj_id not in objs:
+            objs[obj_id] = b"<< >>"
+        offsets[obj_id] = len(out)
+        out.extend(("%d 0 obj\n" % obj_id).encode("ascii"))
+        out.extend(objs[obj_id])
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(("xref\n0 %d\n" % (max_id + 1)).encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for obj_id in range(1, max_id + 1):
+        out.extend(("%010d 00000 n \n" % offsets[obj_id]).encode("ascii"))
+    out.extend(("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" %
+                (max_id + 1, xref_pos)).encode("ascii"))
+    return bytes(out)
 
 
 def _sales_allocate_fiscal_number(conn, document_type, sequence_id, issue_date):
@@ -4201,6 +4994,7 @@ def _sales_receive_return_tx(conn, user, return_id, data):
 
 
 def _sales_post_payment_tx(conn, user, payment_id, data):
+    _sales_require_permission(conn, user, "sales.payments.post")
     idem = clean_str(data.get("idempotency_key"), 80)
     row = conn.execute("SELECT * FROM sales_payments WHERE id=?", (payment_id,)).fetchone()
     if not row:
@@ -4255,11 +5049,13 @@ def _sales_post_payment_tx(conn, user, payment_id, data):
                               "allocation_exceeds_balance",
                               {"invoice_id": inv_id, "balance_due": balance})
     ts = _cat_now()
+    account_id = row["account_id"] if "account_id" in set(row.keys()) else None
     fid = _finance_create_transaction(
         conn, source_type="sales_payment", source_id=payment_id, direction="in",
         amount_cents=row["amount_cents"], currency=row["currency"],
         payment_method_id=row["payment_method_id"], contact_id=row["contact_id"],
-        transaction_date=row["payment_date"], reference=row["reference"], created_by=user["id"])
+        transaction_date=row["payment_date"], reference=row["reference"], created_by=user["id"],
+        account_id=account_id)
     for inv_id, amt in alloc_map.items():
         conn.execute(
             "INSERT INTO sales_payment_allocations (id,payment_id,invoice_id,amount_cents,created_at,"
@@ -4274,6 +5070,7 @@ def _sales_post_payment_tx(conn, user, payment_id, data):
 
 
 def _sales_issue_invoice_tx(conn, user, invoice_id, data):
+    _sales_require_permission(conn, user, "sales.invoices.issue")
     idem = clean_str(data.get("idempotency_key"), 80)
     row = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (invoice_id,)).fetchone()
     if not row:
@@ -4306,6 +5103,7 @@ def _sales_issue_invoice_tx(conn, user, invoice_id, data):
                                                    ln["discount_amount_cents"], rate)
         calc_lines.append((ln, qty, rate, tax, total))
     order_row = None
+    dispatch_row = None
     if row["sales_order_id"]:
         order_row = conn.execute("SELECT * FROM sales_orders WHERE id=?", (row["sales_order_id"],)).fetchone()
         if not order_row:
@@ -4326,6 +5124,27 @@ def _sales_issue_invoice_tx(conn, user, invoice_id, data):
                 raise _SalesError(409, "la cantidad facturada excede lo pendiente del pedido",
                                   "invoice_exceeds_order", {"order_line_id": olid,
                                                             "remaining": _inv_str(remaining)})
+    if row["sales_dispatch_id"]:
+        dispatch_row = conn.execute("SELECT * FROM sales_dispatches WHERE id=?",
+                                    (row["sales_dispatch_id"],)).fetchone()
+        if not dispatch_row:
+            raise _SalesError(404, "entrega de la factura no encontrada")
+        _sales_branch_or_error(conn, user, dispatch_row["branch_id"])
+        if order_row and dispatch_row["sales_order_id"] != order_row["id"]:
+            raise _SalesError(400, "la entrega no corresponde al pedido de la factura")
+        for ln, qty, _rate, _tax, _total in calc_lines:
+            dlid = ln["sales_dispatch_line_id"] if "sales_dispatch_line_id" in set(ln.keys()) else None
+            if not dlid:
+                raise _SalesError(400, "factura de entrega con linea sin sales_dispatch_line_id")
+            dl = conn.execute("SELECT * FROM sales_dispatch_lines WHERE id=? AND dispatch_id=?",
+                              (dlid, dispatch_row["id"])).fetchone()
+            if not dl:
+                raise _SalesError(404, "linea de entrega no encontrada")
+            remaining = _inv_dec(dl["quantity"]) - _inv_dec(dl["invoiced_quantity"] or "0")
+            if qty > remaining:
+                raise _SalesError(409, "la cantidad facturada excede lo pendiente de la entrega",
+                                  "invoice_exceeds_delivery",
+                                  {"dispatch_line_id": dlid, "remaining": _inv_str(remaining)})
     ftype = clean_str(data.get("fiscal_document_type", row["fiscal_document_type"]), 40)
     fseqid = clean_str(data.get("fiscal_sequence_id", row["fiscal_sequence_id"]), 64) or None
     if fseqid and not ftype:
@@ -4350,19 +5169,39 @@ def _sales_issue_invoice_tx(conn, user, invoice_id, data):
             _sales_add_qty(conn, "sales_order_lines", "invoiced_quantity",
                            ln["sales_order_line_id"], qty)
         _sales_recalculate_order_status(conn, order_row["id"], ts)
+    if dispatch_row:
+        for ln, qty, _rate, _tax, _total in calc_lines:
+            dlid = ln["sales_dispatch_line_id"]
+            dl = conn.execute("SELECT * FROM sales_dispatch_lines WHERE id=? AND dispatch_id=?",
+                              (dlid, dispatch_row["id"])).fetchone()
+            new_qty = _inv_dec(dl["invoiced_quantity"] or "0") + qty
+            conn.execute("UPDATE sales_dispatch_lines SET invoiced_quantity=? WHERE id=?",
+                         (_inv_str(new_qty), dlid))
+    fiscal_status = "pending" if (fnumber or ftype) else "not_applicable"
+    customer_snap = _sales_customer_snapshot(conn, row["contact_id"])
+    issuer_snap = _sales_issuer_snapshot(conn)
     conn.execute(
-        "UPDATE sales_invoices SET status='issued', issue_date=?, due_date=?, subtotal_cents=?, "
+        "UPDATE sales_invoices SET status='issued', document_status='issued', fiscal_status=?, "
+        "issue_date=?, due_date=?, subtotal_cents=?, "
         "discount_total_cents=?, tax_total_cents=?, grand_total_cents=?, paid_total_cents=0, "
         "credited_total_cents=0, balance_due_cents=?, fiscal_document_type=?, fiscal_document_number=?, "
         "fiscal_sequence_id=?, customer_snapshot=?, issuer_snapshot=?, issued_at=?, "
         "issue_idempotency_key=?, updated_at=? WHERE id=?",
-        (issue_date, due_date, subtotal, discount, tax_total, grand, grand, ftype, fnumber,
-         seq_id or None, _sales_customer_snapshot(conn, row["contact_id"]),
-         _sales_issuer_snapshot(conn), ts, idem, ts, invoice_id))
+        (fiscal_status, issue_date, due_date, subtotal, discount, tax_total, grand, grand, ftype, fnumber,
+         seq_id or None, customer_snap, issuer_snap, ts, idem, ts, invoice_id))
+    import json as _json
+    row2 = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (invoice_id,)).fetchone()
+    lines2 = conn.execute("SELECT * FROM sales_invoice_lines WHERE invoice_id=? ORDER BY position, id",
+                          (invoice_id,)).fetchall()
+    rep = _sales_build_invoice_representation(conn, row2, lines2, immutable=True)
+    conn.execute("UPDATE sales_invoices SET representation_snapshot=?, template_key=?, updated_at=? WHERE id=?",
+                 (_json.dumps(rep, ensure_ascii=False, sort_keys=True), rep.get("template", "classic"),
+                  ts, invoice_id))
     return invoice_id, False
 
 
 def _sales_issue_credit_note_tx(conn, user, cn_id, data):
+    _sales_require_permission(conn, user, "sales.credit_notes.issue")
     idem = clean_str(data.get("idempotency_key"), 80)
     row = conn.execute("SELECT * FROM sales_credit_notes WHERE id=?", (cn_id,)).fetchone()
     if not row:
@@ -4430,13 +5269,14 @@ def _sales_issue_credit_note_tx(conn, user, cn_id, data):
                      (tax, total, ln["id"]))
         _sales_add_qty(conn, "sales_invoice_lines", "credited_quantity", ln["invoice_line_id"], qty)
     _sales_apply_credit_delta(conn, inv["id"], grand, ts)
+    cn_fiscal_status = "pending" if (fnumber or ftype) else "not_applicable"
     conn.execute(
         "UPDATE sales_credit_notes SET status='issued', issue_date=?, subtotal_cents=?, "
         "discount_total_cents=?, tax_total_cents=?, grand_total_cents=?, fiscal_document_type=?, "
-        "fiscal_document_number=?, fiscal_sequence_id=?, issued_at=?, issue_idempotency_key=?, "
-        "updated_at=? WHERE id=?",
+        "fiscal_document_number=?, fiscal_sequence_id=?, fiscal_status=?, issued_at=?, "
+        "issue_idempotency_key=?, updated_at=? WHERE id=?",
         (issue_date, subtotal, discount, tax_total, grand, ftype, fnumber, seq_id or None,
-         ts, idem, ts, cn_id))
+         cn_fiscal_status, ts, idem, ts, cn_id))
     return cn_id, False
 
 
@@ -9645,7 +10485,90 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
             self.json({key: d}, status)
 
+        def route_permission(method, path):
+            """Permiso granular central por ruta (independiente del rol admin)."""
+            def seg(prefix):
+                return path == prefix or path.startswith(prefix + "/")
+            if path == "/api/sales/billing-settings":
+                return "sales.invoices.view" if method == "GET" else "sales.billing_settings.manage"
+            if seg("/api/sales/permissions"):
+                return "sales.permissions.manage"
+            if seg("/api/sales/fiscal-sequences"):
+                if method == "GET":
+                    return "sales.fiscal_documents.view"
+                return "sales.fiscal_sequences.manage"
+            if seg("/api/sales/quotes"):
+                if method == "GET":
+                    return "sales.quotes.view"
+                return "sales.quotes.manage"
+            if seg("/api/sales/orders"):
+                if method == "GET":
+                    return "sales.orders.view"
+                if path.endswith("/dispatch"):
+                    return "sales.deliveries.manage"
+                return "sales.orders.manage"
+            if seg("/api/sales/dispatches"):
+                return "sales.orders.view" if method == "GET" else "sales.deliveries.manage"
+            if seg("/api/sales/pending-billing"):
+                return "sales.invoices.view"
+            if path.startswith("/api/sales/customers/") and path.endswith("/history"):
+                return "sales.history.view"
+            if seg("/api/sales/invoices"):
+                if path.endswith("/issue"):
+                    return "sales.invoices.issue"
+                if path.endswith("/void"):
+                    return "sales.invoices.void"
+                if path.endswith("/representation"):
+                    return "sales.invoices.view"
+                if path.endswith("/pdf"):
+                    return "sales.invoices.download"
+                if path.endswith("/fiscal-status"):
+                    return "sales.invoices.fiscal_status"
+                if method == "GET":
+                    return "sales.invoices.view"
+                return "sales.invoices.manage"
+            if seg("/api/sales/credit-notes"):
+                if path.endswith("/issue"):
+                    return "sales.credit_notes.issue"
+                if path.endswith("/void"):
+                    return "sales.credit_notes.void"
+                if method == "GET":
+                    return "sales.credit_notes.view"
+                return "sales.credit_notes.manage"
+            if seg("/api/sales/returns"):
+                if method == "GET":
+                    return "sales.returns.view"
+                return "sales.returns.manage"
+            if seg("/api/sales/payments"):
+                if path.endswith("/post"):
+                    return "sales.payments.post"
+                if path.endswith("/void"):
+                    return "sales.payments.void"
+                if method == "GET":
+                    return "sales.payments.view"
+                return "sales.payments.manage"
+            if seg("/api/sales/payment-allocations"):
+                return "sales.payments.view" if method == "GET" else "sales.payments.post"
+            if seg("/api/sales/finance/accounts"):
+                return "sales.finance.view" if method == "GET" else "sales.finance.accounts.manage"
+            if path in ("/api/sales/finance/summary", "/api/sales/finance/receivables",
+                        "/api/sales/finance/payables", "/api/sales/balances"):
+                return "sales.finance.view"
+            if seg("/api/sales/finance/advances") or seg("/api/sales/finance/transactions") or seg("/api/sales/finance/reversals"):
+                return "sales.payments.view"
+            return None
+
         try:
+            _rp = route_permission(method, path)
+            if _rp:
+                _ru = self.require_auth()
+                if not _ru:
+                    return True
+                _rc = self.db()
+                try:
+                    _sales_require_permission(_rc, _ru, _rp)
+                finally:
+                    _rc.close()
             # ---------------- lookup de catalogo para lineas comerciales ----------------
             if path == "/api/sales/variants" and method == "GET":
                 user = self.require_auth()
@@ -9734,10 +10657,140 @@ class Handler(BaseHTTPRequestHandler):
                     conn.close()
                 return True
 
+            # ---------------- permisos granulares y configuracion de facturacion ----------------
+            if path == "/api/sales/me/permissions" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    perms = sorted(_sales_permissions_for(conn, user))
+                    can = {p[0]: (p[0] in perms) for p in SALES_PERMISSION_CATALOG}
+                    self.json({"permissions": perms, "can": can,
+                               "role": user.get("role") or "member",
+                               "is_admin": _sales_role_bypass(user),
+                               "catalog": _sales_permission_catalog_public()})
+                finally:
+                    conn.close()
+                return True
+
+            if path == "/api/sales/billing-settings":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    if method == "GET":
+                        self.json({"settings": _sales_billing_settings(conn),
+                                   "templates": list(SALES_BILLING_TEMPLATES)})
+                        return True
+                    if method in ("PATCH", "PUT"):
+                        _sales_require_permission(conn, user, "sales.billing_settings.manage")
+                        data = real_body()
+                        changes = {}
+                        if "template" in data:
+                            tpl = clean_str(data.get("template"), 20)
+                            if tpl not in SALES_BILLING_TEMPLATES:
+                                raise _SalesError(400, "template invalido")
+                            set_setting(conn, "billing_template", tpl)
+                            changes["template"] = tpl
+                        if "color" in data:
+                            color = clean_str(data.get("color"), 7)
+                            if not re.match(r"^#[0-9a-fA-F]{6}$", color):
+                                raise _SalesError(400, "color invalido (formato #RRGGBB)")
+                            set_setting(conn, "billing_color", color.lower())
+                            changes["color"] = color.lower()
+                        if "show_logo" in data:
+                            val = data.get("show_logo")
+                            flag = val if type(val) is bool else str(val).strip().lower() in ("1", "true", "yes", "on")
+                            set_setting(conn, "billing_show_logo", "1" if flag else "0")
+                            changes["show_logo"] = flag
+                        if "footer" in data:
+                            set_setting(conn, "billing_footer", clean_str(data.get("footer"), 500))
+                            changes["footer"] = clean_str(data.get("footer"), 500)
+                        if "contact" in data:
+                            set_setting(conn, "billing_contact", clean_str(data.get("contact"), 300))
+                            changes["contact"] = clean_str(data.get("contact"), 300)
+                        if "terms" in data:
+                            set_setting(conn, "billing_terms", clean_str(data.get("terms"), 500))
+                            changes["terms"] = clean_str(data.get("terms"), 500)
+                        conn.commit()
+                        self.audit("sales.billing_settings_update", "billing_settings", changes)
+                        self.json({"settings": _sales_billing_settings(conn)})
+                        return True
+                    return False
+                finally:
+                    conn.close()
+
+            if path == "/api/sales/permissions" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.permissions.manage")
+                    uid_f = qp("user_id")
+                    if uid_f:
+                        rows = conn.execute("SELECT * FROM sales_permission_grants WHERE user_id=? ORDER BY permission",
+                                            (uid_f,)).fetchall()
+                    else:
+                        rows = conn.execute("SELECT * FROM sales_permission_grants ORDER BY user_id, permission LIMIT 2000").fetchall()
+                    self.json({
+                        "catalog": _sales_permission_catalog_public(),
+                        "defaults": {"member": sorted(SALES_MEMBER_DEFAULT_PERMISSIONS),
+                                     "admin": sorted(SALES_PERMISSION_SET)},
+                        "overrides": [{"user_id": r["user_id"], "permission": r["permission"],
+                                       "allowed": bool(r["allowed"]), "updated_by": r["updated_by"],
+                                       "updated_at": r["updated_at"]} for r in rows]})
+                finally:
+                    conn.close()
+                return True
+
+            m_perm = re.match(r"^/api/sales/permissions/([A-Za-z0-9_]+)$", path)
+            if m_perm and method in ("PATCH", "PUT"):
+                target_uid = m_perm.group(1)
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = real_body()
+                raw = data.get("overrides", data)
+                if not isinstance(raw, dict):
+                    raise _SalesError(400, "overrides debe ser un objeto permiso->booleano")
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.permissions.manage")
+                    ts = _cat_now()
+                    applied = {}
+                    for perm, val in raw.items():
+                        if perm not in SALES_PERMISSION_SET:
+                            raise _SalesError(400, "permiso desconocido: %s" % perm)
+                        if val is None:
+                            conn.execute("DELETE FROM sales_permission_grants WHERE user_id=? AND permission=?",
+                                         (target_uid, perm))
+                            applied[perm] = None
+                        else:
+                            flag = 1 if (val is True or str(val).strip().lower() in ("1", "true", "yes", "on")) else 0
+                            conn.execute(
+                                "INSERT INTO sales_permission_grants (user_id,permission,allowed,updated_by,updated_at) "
+                                "VALUES (?,?,?,?,?) ON CONFLICT(user_id,permission) DO UPDATE SET "
+                                "allowed=excluded.allowed, updated_by=excluded.updated_by, updated_at=excluded.updated_at",
+                                (target_uid, perm, flag, user["id"], ts))
+                            applied[perm] = bool(flag)
+                    conn.commit()
+                    self.audit("sales.permissions_update", target_uid, {"overrides": applied})
+                    rows = conn.execute("SELECT * FROM sales_permission_grants WHERE user_id=? ORDER BY permission",
+                                        (target_uid,)).fetchall()
+                    self.json({"user_id": target_uid, "overrides": [
+                        {"permission": r["permission"], "allowed": bool(r["allowed"]),
+                         "updated_by": r["updated_by"], "updated_at": r["updated_at"]} for r in rows]})
+                    return True
+                finally:
+                    conn.close()
+
             # ---------------- secuencias fiscales (solo admin) ----------------
             if path == "/api/sales/fiscal-sequences":
                 if method == "GET":
-                    user = admin("sales:sequence_list")
+                    user = self.require_auth()
                     if not user:
                         return True
                     limit, offset = page_args()
@@ -9771,7 +10824,7 @@ class Handler(BaseHTTPRequestHandler):
                         conn.close()
                     return True
                 if method == "POST":
-                    user = admin("sales:sequence_create")
+                    user = self.require_auth()
                     if not user:
                         return True
                     data = real_body()
@@ -9820,7 +10873,7 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 sid = m.group(1)
                 if method == "GET":
-                    user = admin("sales:sequence_get")
+                    user = self.require_auth()
                     if not user:
                         return True
                     conn = self.db()
@@ -9834,7 +10887,7 @@ class Handler(BaseHTTPRequestHandler):
                         conn.close()
                     return True
                 if method == "PATCH":
-                    user = admin("sales:sequence_update")
+                    user = self.require_auth()
                     if not user:
                         return True
                     data = real_body()
@@ -9867,7 +10920,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json({"sequence": res})
                     return True
                 if method == "DELETE":
-                    user = admin("sales:sequence_delete")
+                    user = self.require_auth()
                     if not user:
                         return True
                     def op(conn):
@@ -10517,6 +11570,158 @@ class Handler(BaseHTTPRequestHandler):
                 detail_response("dispatch", _sales_dispatch_detail, did, 200 if replay else 201)
                 return True
 
+            # ---------------- facturacion pendiente (pedidos y entregas) ----------------
+            if path == "/api/sales/pending-billing" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                limit, offset = page_args()
+                src_f = qp("source").lower()
+                if src_f and src_f not in ("order", "delivery", "order", "dispatch"):
+                    raise _SalesError(400, "source invalido")
+                if src_f == "dispatch":
+                    src_f = "delivery"
+                contact_f = qp("contact_id")
+                term = qp("q").lower()
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.invoices.view")
+                    allowed = _sales_branch_ids(conn, user)
+                    if not allowed:
+                        self.json({"items": [], "pagination": {"total": 0, "limit": limit,
+                                                               "offset": offset, "has_more": False}})
+                        return True
+                    marks = ",".join("?" * len(allowed))
+                    items = []
+                    if src_f in ("", "order"):
+                        o_where = ["o.branch_id IN (%s)" % marks, "o.status NOT IN ('draft','cancelled')"]
+                        o_params = list(allowed)
+                        if contact_f:
+                            o_where.append("o.contact_id=?")
+                            o_params.append(contact_f)
+                        if term:
+                            like = "%" + term + "%"
+                            o_where.append("(o.number LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE)")
+                            o_params.extend([like, like])
+                        orders = conn.execute(
+                            "SELECT o.*, c.name AS contact_name FROM sales_orders o "
+                            "LEFT JOIN contacts c ON c.id=o.contact_id WHERE " + " AND ".join(o_where) +
+                            " ORDER BY o.issue_date DESC, o.created_at DESC, o.rowid DESC LIMIT 500",
+                            o_params).fetchall()
+                        for o in orders:
+                            olines = conn.execute(
+                                "SELECT * FROM sales_order_lines WHERE order_id=? ORDER BY position, id",
+                                (o["id"],)).fetchall()
+                            out_lines = []
+                            est_sub = est_tax = est_total = 0
+                            for ol in olines:
+                                total_qty = _inv_dec(ol["quantity"])
+                                rem = total_qty - _inv_dec(ol["invoiced_quantity"])
+                                if rem <= 0:
+                                    continue
+                                rate = _sales_tax_rate(ol["tax_rate"])
+                                disc = ol["discount_amount_cents"] if rem == total_qty else _sales_round_cents(
+                                    Decimal(ol["discount_amount_cents"]) * rem / total_qty)
+                                gross, disc, tax, total_line = _sales_calc_line(rem, ol["unit_price_cents"], disc, rate)
+                                out_lines.append({
+                                    "order_line_id": ol["id"], "product_id": ol["product_id"],
+                                    "variant_id": ol["variant_id"],
+                                    "description_snapshot": ol["description_snapshot"],
+                                    "sku_snapshot": ol["sku_snapshot"] or "",
+                                    "quantity_pending": _inv_str(rem),
+                                    "unit_price_cents": ol["unit_price_cents"],
+                                    "discount_amount_cents": disc,
+                                    "tax_rate": ol["tax_rate"],
+                                    "tax_amount_cents": tax,
+                                    "line_total_cents": total_line})
+                                est_sub += gross
+                                est_tax += tax
+                                est_total += total_line
+                            if out_lines:
+                                items.append({
+                                    "source_type": "order", "source_id": o["id"], "number": o["number"],
+                                    "order_number": o["number"], "order_id": o["id"],
+                                    "contact_id": o["contact_id"], "contact_name": o["contact_name"] or "",
+                                    "date": o["issue_date"], "branch_id": o["branch_id"],
+                                    "status": o["status"], "currency": o["currency"],
+                                    "notes": o["notes"] or "", "lines": out_lines,
+                                    "estimated_subtotal_cents": est_sub,
+                                    "estimated_tax_cents": est_tax,
+                                    "estimated_total_cents": est_total})
+                    if src_f in ("", "delivery"):
+                        d_where = ["d.branch_id IN (%s)" % marks]
+                        d_params = list(allowed)
+                        if contact_f:
+                            d_where.append("o.contact_id=?")
+                            d_params.append(contact_f)
+                        if term:
+                            like = "%" + term + "%"
+                            d_where.append("(d.number LIKE ? COLLATE NOCASE OR o.number LIKE ? COLLATE NOCASE "
+                                           "OR c.name LIKE ? COLLATE NOCASE)")
+                            d_params.extend([like, like, like])
+                        dispatches = conn.execute(
+                            "SELECT d.*, o.number AS order_number, o.contact_id, o.currency, "
+                            "o.status AS order_status, c.name AS contact_name "
+                            "FROM sales_dispatches d JOIN sales_orders o ON o.id=d.sales_order_id "
+                            "LEFT JOIN contacts c ON c.id=o.contact_id WHERE " + " AND ".join(d_where) +
+                            " ORDER BY d.dispatch_date DESC, d.created_at DESC, d.rowid DESC LIMIT 500",
+                            d_params).fetchall()
+                        for d in dispatches:
+                            dl_rows = conn.execute(
+                                "SELECT dl.*, ol.quantity AS ol_qty, ol.invoiced_quantity AS ol_inv, "
+                                "ol.description_snapshot, ol.sku_snapshot, ol.unit_price_cents, "
+                                "ol.discount_amount_cents, ol.tax_rate, ol.product_id, ol.variant_id "
+                                "FROM sales_dispatch_lines dl JOIN sales_order_lines ol ON ol.id=dl.sales_order_line_id "
+                                "WHERE dl.dispatch_id=? ORDER BY dl.rowid", (d["id"],)).fetchall()
+                            out_lines = []
+                            est_sub = est_tax = est_total = 0
+                            for dl in dl_rows:
+                                rem_dl = _inv_dec(dl["quantity"]) - _inv_dec(dl["invoiced_quantity"] or "0")
+                                rem_ol = _inv_dec(dl["ol_qty"]) - _inv_dec(dl["ol_inv"])
+                                rem = min(rem_dl, rem_ol)
+                                if rem <= 0:
+                                    continue
+                                total_qty = _inv_dec(dl["ol_qty"])
+                                rate = _sales_tax_rate(dl["tax_rate"])
+                                disc = dl["discount_amount_cents"] if rem == total_qty else _sales_round_cents(
+                                    Decimal(dl["discount_amount_cents"]) * rem / total_qty)
+                                gross, disc, tax, total_line = _sales_calc_line(rem, dl["unit_price_cents"], disc, rate)
+                                out_lines.append({
+                                    "dispatch_line_id": dl["id"],
+                                    "order_line_id": dl["sales_order_line_id"],
+                                    "product_id": dl["product_id"], "variant_id": dl["variant_id"],
+                                    "description_snapshot": dl["description_snapshot"],
+                                    "sku_snapshot": dl["sku_snapshot"] or "",
+                                    "quantity_pending": _inv_str(rem),
+                                    "unit_price_cents": dl["unit_price_cents"],
+                                    "discount_amount_cents": disc,
+                                    "tax_rate": dl["tax_rate"],
+                                    "tax_amount_cents": tax,
+                                    "line_total_cents": total_line})
+                                est_sub += gross
+                                est_tax += tax
+                                est_total += total_line
+                            if out_lines:
+                                items.append({
+                                    "source_type": "delivery", "source_id": d["id"], "number": d["number"],
+                                    "order_number": d["order_number"], "order_id": d["sales_order_id"],
+                                    "dispatch_id": d["id"],
+                                    "contact_id": d["contact_id"], "contact_name": d["contact_name"] or "",
+                                    "date": d["dispatch_date"], "branch_id": d["branch_id"],
+                                    "status": "posted", "currency": d["currency"],
+                                    "notes": d["notes"] or "", "lines": out_lines,
+                                    "estimated_subtotal_cents": est_sub,
+                                    "estimated_tax_cents": est_tax,
+                                    "estimated_total_cents": est_total})
+                    items.sort(key=lambda x: (x["date"], x["number"]), reverse=True)
+                    total = len(items)
+                    page_items = items[offset:offset + limit]
+                    self.json({"items": page_items, "pagination": {"total": total, "limit": limit,
+                                                                   "offset": offset, "has_more": offset + len(page_items) < total}})
+                finally:
+                    conn.close()
+                return True
+
             # ---------------- facturas ----------------
             if path == "/api/sales/invoices":
                 if method == "GET":
@@ -10528,8 +11733,18 @@ class Handler(BaseHTTPRequestHandler):
                     st_f = qp("status").lower()
                     if st_f and st_f not in ("draft", "issued", "partially_paid", "paid", "voided"):
                         raise _SalesError(400, "status invalido")
+                    doc_f = qp("document_status").lower()
+                    if doc_f and doc_f not in SALES_DOCUMENT_STATUSES:
+                        raise _SalesError(400, "document_status invalido")
+                    fiscal_f = qp("fiscal_status").lower()
+                    if fiscal_f and fiscal_f not in SALES_FISCAL_STATUSES:
+                        raise _SalesError(400, "fiscal_status invalido")
+                    fin_f = qp("financial_status").lower()
+                    if fin_f and fin_f not in SALES_FINANCIAL_STATUSES:
+                        raise _SalesError(400, "financial_status invalido")
                     contact_f = qp("contact_id")
                     order_f = qp("sales_order_id")
+                    dispatch_f = qp("sales_dispatch_id")
                     term = qp("q")
                     outstanding = qp("outstanding").lower() in ("1", "true", "yes")
                     dfrom = _sales_date(qp("from"), field="from") if qp("from") else ""
@@ -10555,19 +11770,27 @@ class Handler(BaseHTTPRequestHandler):
                         if st_f:
                             where.append("i.status=?")
                             params.append(st_f)
+                        if doc_f:
+                            where.append("i.document_status=?")
+                            params.append(doc_f)
+                        if fiscal_f:
+                            where.append("i.fiscal_status=?")
+                            params.append(fiscal_f)
                         if contact_f:
                             where.append("i.contact_id=?")
                             params.append(contact_f)
                         if order_f:
                             where.append("i.sales_order_id=?")
                             params.append(order_f)
-                        if outstanding:
-                            where.append("i.balance_due_cents>0 AND i.status IN ('issued','partially_paid')")
+                        if dispatch_f:
+                            where.append("i.sales_dispatch_id=?")
+                            params.append(dispatch_f)
                         if term:
                             like = "%" + term + "%"
                             where.append("(i.number LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE "
-                                         "OR i.fiscal_document_number LIKE ? COLLATE NOCASE)")
-                            params.extend([like, like, like])
+                                         "OR i.fiscal_document_number LIKE ? COLLATE NOCASE "
+                                         "OR i.commercial_reference LIKE ? COLLATE NOCASE)")
+                            params.extend([like, like, like, like])
                         if dfrom:
                             where.append("i.issue_date>=?")
                             params.append(dfrom)
@@ -10577,14 +11800,31 @@ class Handler(BaseHTTPRequestHandler):
                         wsql = (" WHERE " + " AND ".join(where)) if where else ""
                         base_from = (" FROM sales_invoices i LEFT JOIN contacts c ON c.id=i.contact_id "
                                      "LEFT JOIN sales_orders o ON o.id=i.sales_order_id "
+                                     "LEFT JOIN sales_dispatches d ON d.id=i.sales_dispatch_id "
                                      "LEFT JOIN branches b ON b.id=i.branch_id ")
-                        total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
-                        rows = conn.execute(
-                            "SELECT i.*, c.name AS contact_name, o.number AS order_number, b.name AS branch_name" +
-                            base_from + wsql +
-                            " ORDER BY i.issue_date DESC, i.created_at DESC, i.rowid DESC LIMIT ? OFFSET ?",
-                            params + [limit, offset]).fetchall()
-                        out = [_sales_invoice_public(r) for r in rows]
+                        select_cols = ("SELECT i.*, c.name AS contact_name, o.number AS order_number, "
+                                       "d.number AS dispatch_number, b.name AS branch_name")
+                        order_sql = " ORDER BY i.issue_date DESC, i.created_at DESC, i.rowid DESC"
+                        post_filter = bool(outstanding or fin_f)
+                        if post_filter:
+                            rows_all = conn.execute(select_cols + base_from + wsql + order_sql, params).fetchall()
+                            filtered = []
+                            for r in rows_all:
+                                fin = _sales_invoice_financial(conn, r)
+                                if outstanding and not (fin["balance_due_cents"] > 0
+                                                        and fin["financial_status"] in ("unpaid", "partially_paid", "overdue")):
+                                    continue
+                                if fin_f and fin["financial_status"] != fin_f:
+                                    continue
+                                filtered.append((r, fin))
+                            total = len(filtered)
+                            page_items = filtered[offset:offset + limit]
+                        else:
+                            total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
+                            rows = conn.execute(select_cols + base_from + wsql + order_sql + " LIMIT ? OFFSET ?",
+                                                params + [limit, offset]).fetchall()
+                            page_items = [(r, _sales_invoice_financial(conn, r)) for r in rows]
+                        out = [_sales_invoice_public(r, financial=fin) for r, fin in page_items]
                         self.json({"invoices": out, "pagination": {"total": total, "limit": limit,
                                                                    "offset": offset, "has_more": offset + len(out) < total}})
                     finally:
@@ -10596,20 +11836,107 @@ class Handler(BaseHTTPRequestHandler):
                         return True
                     data = real_body()
                     def op(conn):
+                        _sales_require_permission(conn, user, "sales.invoices.manage")
                         ts = _cat_now()
                         order_id = clean_str(data.get("sales_order_id"), 64)
-                        if order_id:
+                        dispatch_id = clean_str(data.get("sales_dispatch_id"), 64)
+                        issue_date = _sales_date(data.get("issue_date") or _sales_today(), required=True,
+                                                 field="issue_date")
+                        due_date = _sales_date(data.get("due_date"), field="due_date")
+                        if due_date and due_date < issue_date:
+                            raise _SalesError(400, "due_date no puede ser anterior a issue_date")
+                        if dispatch_id:
+                            dispatch = conn.execute("SELECT * FROM sales_dispatches WHERE id=?", (dispatch_id,)).fetchone()
+                            if not dispatch:
+                                raise _SalesError(404, "entrega no encontrada")
+                            _sales_branch_or_error(conn, user, dispatch["branch_id"])
+                            if order_id and dispatch["sales_order_id"] != order_id:
+                                raise _SalesError(400, "la entrega no corresponde al pedido indicado")
+                            order_id = dispatch["sales_order_id"]
+                            order = conn.execute("SELECT * FROM sales_orders WHERE id=?", (order_id,)).fetchone()
+                            if not order:
+                                raise _SalesError(404, "pedido de la entrega no encontrado")
+                            _sales_branch_or_error(conn, user, order["branch_id"])
+                            if order["status"] in ("draft", "cancelled"):
+                                raise _SalesError(409, "no se factura un pedido borrador o cancelado", "order_not_invoiceable")
+                            currency = _sales_currency(conn, order["currency"])
+                            raw_lines = data.get("lines")
+                            req = []
+                            if raw_lines is None:
+                                dl_rows = conn.execute(
+                                    "SELECT dl.*, ol.quantity AS ol_qty, ol.invoiced_quantity AS ol_inv "
+                                    "FROM sales_dispatch_lines dl JOIN sales_order_lines ol ON ol.id=dl.sales_order_line_id "
+                                    "WHERE dl.dispatch_id=? ORDER BY dl.rowid", (dispatch_id,)).fetchall()
+                                for dl in dl_rows:
+                                    rem_dl = _inv_dec(dl["quantity"]) - _inv_dec(dl["invoiced_quantity"] or "0")
+                                    rem_ol = _inv_dec(dl["ol_qty"]) - _inv_dec(dl["ol_inv"])
+                                    pend = min(rem_dl, rem_ol)
+                                    if pend > 0:
+                                        req.append((dl, pend))
+                                if not req:
+                                    raise _SalesError(409, "la entrega no tiene cantidades pendientes por facturar",
+                                                      "nothing_to_invoice")
+                            else:
+                                if not isinstance(raw_lines, list) or not raw_lines or len(raw_lines) > 500:
+                                    raise _SalesError(400, "lines debe ser una lista no vacia")
+                                seen = set()
+                                for item in raw_lines:
+                                    if not isinstance(item, dict):
+                                        raise _SalesError(400, "cada linea debe ser un objeto")
+                                    dlid = clean_str(item.get("dispatch_line_id", item.get("sales_dispatch_line_id")), 64)
+                                    if dlid:
+                                        dl = conn.execute(
+                                            "SELECT dl.*, ol.quantity AS ol_qty, ol.invoiced_quantity AS ol_inv "
+                                            "FROM sales_dispatch_lines dl JOIN sales_order_lines ol ON ol.id=dl.sales_order_line_id "
+                                            "WHERE dl.id=? AND dl.dispatch_id=?", (dlid, dispatch_id)).fetchone()
+                                    else:
+                                        olid = clean_str(item.get("order_line_id", item.get("sales_order_line_id")), 64)
+                                        dl = conn.execute(
+                                            "SELECT dl.*, ol.quantity AS ol_qty, ol.invoiced_quantity AS ol_inv "
+                                            "FROM sales_dispatch_lines dl JOIN sales_order_lines ol ON ol.id=dl.sales_order_line_id "
+                                            "WHERE dl.sales_order_line_id=? AND dl.dispatch_id=? "
+                                            "ORDER BY dl.rowid LIMIT 1", (olid, dispatch_id)).fetchone() if olid else None
+                                    if not dl:
+                                        raise _SalesError(404, "linea de entrega no encontrada")
+                                    if dl["id"] in seen:
+                                        raise _SalesError(400, "linea de entrega duplicada")
+                                    seen.add(dl["id"])
+                                    qty = _sales_qty(item.get("quantity"))
+                                    rem_dl = _inv_dec(dl["quantity"]) - _inv_dec(dl["invoiced_quantity"] or "0")
+                                    rem_ol = _inv_dec(dl["ol_qty"]) - _inv_dec(dl["ol_inv"])
+                                    if qty > rem_dl or qty > rem_ol:
+                                        raise _SalesError(409, "la cantidad a facturar excede lo pendiente de la entrega/pedido",
+                                                          "invoice_exceeds_delivery")
+                                    req.append((dl, qty))
+                            lines = []
+                            for dl, qty in req:
+                                ol = conn.execute("SELECT * FROM sales_order_lines WHERE id=?",
+                                                  (dl["sales_order_line_id"],)).fetchone()
+                                inv_qty = _inv_dec(ol["quantity"])
+                                rate = _sales_tax_rate(ol["tax_rate"])
+                                disc = ol["discount_amount_cents"] if qty == inv_qty else _sales_round_cents(
+                                    Decimal(ol["discount_amount_cents"]) * qty / inv_qty)
+                                gross, disc, tax, total_line = _sales_calc_line(qty, ol["unit_price_cents"], disc, rate)
+                                lines.append({"sales_order_line_id": ol["id"],
+                                              "sales_dispatch_line_id": dl["id"],
+                                              "product_id": ol["product_id"], "variant_id": ol["variant_id"],
+                                              "description_snapshot": ol["description_snapshot"],
+                                              "sku_snapshot": ol["sku_snapshot"], "quantity": _inv_str(qty),
+                                              "quantity_dec": qty, "unit_price_cents": ol["unit_price_cents"],
+                                              "discount_amount_cents": disc, "base_discount_amount_cents": disc,
+                                              "tax_rate": _sales_tax_rate_str(rate),
+                                              "tax_amount_cents": tax, "line_total_cents": total_line,
+                                              "gross_cents": gross})
+                            contact_id = order["contact_id"]
+                            branch_id = dispatch["branch_id"]
+                            notes = clean_str(data.get("notes", order["notes"]), 1000)
+                        elif order_id:
                             order = conn.execute("SELECT * FROM sales_orders WHERE id=?", (order_id,)).fetchone()
                             if not order:
                                 raise _SalesError(404, "pedido no encontrado")
                             _sales_branch_or_error(conn, user, order["branch_id"])
                             if order["status"] in ("draft", "cancelled"):
                                 raise _SalesError(409, "no se factura un pedido borrador o cancelado", "order_not_invoiceable")
-                            issue_date = _sales_date(data.get("issue_date") or _sales_today(), required=True,
-                                                     field="issue_date")
-                            due_date = _sales_date(data.get("due_date"), field="due_date")
-                            if due_date and due_date < issue_date:
-                                raise _SalesError(400, "due_date no puede ser anterior a issue_date")
                             currency = _sales_currency(conn, order["currency"])
                             raw_lines = data.get("lines")
                             requests = []
@@ -10658,7 +11985,7 @@ class Handler(BaseHTTPRequestHandler):
                                               "description_snapshot": ol["description_snapshot"],
                                               "sku_snapshot": ol["sku_snapshot"], "quantity": _inv_str(qty),
                                               "quantity_dec": qty, "unit_price_cents": ol["unit_price_cents"],
-                                              "discount_amount_cents": disc,
+                                              "discount_amount_cents": disc, "base_discount_amount_cents": disc,
                                               "tax_rate": _sales_tax_rate_str(rate),
                                               "tax_amount_cents": tax, "line_total_cents": total_line,
                                               "gross_cents": gross})
@@ -10671,35 +11998,52 @@ class Handler(BaseHTTPRequestHandler):
                             branch_id = clean_str(data.get("branch_id"), 64) or None
                             if branch_id:
                                 _sales_branch_or_error(conn, user, branch_id)
-                            issue_date = _sales_date(data.get("issue_date") or _sales_today(), required=True,
-                                                     field="issue_date")
-                            due_date = _sales_date(data.get("due_date"), field="due_date")
-                            if due_date and due_date < issue_date:
-                                raise _SalesError(400, "due_date no puede ser anterior a issue_date")
                             currency = _sales_currency(conn, data.get("currency"))
                             notes = clean_str(data.get("notes"), 1000)
                             lines = _sales_parse_lines(conn, data.get("lines"), allow_manual=True)
+                        global_cents = _sales_cents_from(data, "global_discount", "global_discount_cents",
+                                                         default=0, label="global_discount")
+                        if any(int(ln.get("base_discount_amount_cents", ln.get("discount_amount_cents", 0)) or 0) > 0
+                               for ln in lines):
+                            _sales_require_permission(conn, user, "sales.invoices.discount.apply")
+                        if global_cents > 0:
+                            _sales_require_permission(conn, user, "sales.invoices.discount.special")
+                        _sales_apply_global_discount(lines, global_cents)
                         subtotal, discount, tax, grand = _sales_calc_totals(lines)
+                        payment_terms = clean_str(data.get("payment_terms"), 300)
+                        commercial_reference = clean_str(data.get("commercial_reference"), 80)
+                        template_key = clean_str(data.get("template_key"), 20)
+                        if template_key not in SALES_BILLING_TEMPLATES:
+                            template_key = _sales_billing_settings(conn)["template"]
                         iid = new_id("sinv_")
                         number = _sales_next_number(conn, "sales_invoices", "FAC-")
                         try:
                             conn.execute(
-                                "INSERT INTO sales_invoices (id,number,contact_id,sales_order_id,branch_id,"
-                                "issue_date,due_date,status,currency,subtotal_cents,discount_total_cents,"
-                                "tax_total_cents,grand_total_cents,paid_total_cents,credited_total_cents,"
-                                "balance_due_cents,fiscal_document_type,fiscal_sequence_id,notes,created_by,"
-                                "created_at,updated_at) VALUES (?,?,?,?,?,?,?,'draft',?,?,?,?,?,0,0,?,?,?,?,?,?,?)",
-                                (iid, number, contact_id, order_id or None, branch_id, issue_date, due_date,
-                                 currency, subtotal, discount, tax, grand, grand,
+                                "INSERT INTO sales_invoices (id,number,contact_id,sales_order_id,sales_dispatch_id,"
+                                "branch_id,issue_date,due_date,status,document_status,fiscal_status,currency,"
+                                "subtotal_cents,discount_total_cents,global_discount_cents,tax_total_cents,"
+                                "grand_total_cents,paid_total_cents,credited_total_cents,balance_due_cents,"
+                                "fiscal_document_type,fiscal_sequence_id,payment_terms,commercial_reference,"
+                                "template_key,customer_snapshot,issuer_snapshot,notes,created_by,created_at,updated_at) "
+                                "VALUES (?,?,?,?,?,?,?,?,'draft','draft','not_applicable',?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (iid, number, contact_id, order_id or None, dispatch_id or None,
+                                 branch_id, issue_date, due_date,
+                                 currency, subtotal, discount, global_cents, tax, grand, grand,
                                  clean_str(data.get("fiscal_document_type"), 40),
                                  clean_str(data.get("fiscal_sequence_id"), 64) or None,
+                                 payment_terms, commercial_reference, template_key,
+                                 _sales_customer_snapshot(conn, contact_id),
+                                 _sales_issuer_snapshot(conn),
                                  notes, user["id"], ts, ts))
                         except sqlite3.IntegrityError:
                             raise _SalesError(409, "conflicto generando numero de factura", "number_conflict")
                         _sales_insert_lines(conn, "sales_invoice_lines", "invoice_id", iid, lines, ts)
                         return iid
                     iid = tx(op)
-                    self.audit("sales.invoice_create", iid, {"order_id": data.get("sales_order_id") or ""})
+                    self.audit("sales.invoice_create", iid, {"order_id": data.get("sales_order_id") or "",
+                                                             "dispatch_id": data.get("sales_dispatch_id") or "",
+                                                             "global_discount": data.get("global_discount",
+                                                                                         data.get("global_discount_cents", 0))})
                     detail_response("invoice", _sales_invoice_detail, iid, 201)
                     return True
                 return False
@@ -10728,6 +12072,7 @@ class Handler(BaseHTTPRequestHandler):
                         return True
                     data = real_body()
                     def op(conn):
+                        _sales_require_permission(conn, user, "sales.invoices.manage")
                         row = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (iid,)).fetchone()
                         if not row:
                             raise _SalesError(404, "factura no encontrada")
@@ -10757,19 +12102,52 @@ class Handler(BaseHTTPRequestHandler):
                         notes = clean_str(data.get("notes", row["notes"]), 1000)
                         ftype = clean_str(data.get("fiscal_document_type", row["fiscal_document_type"]), 40)
                         fseqid = clean_str(data.get("fiscal_sequence_id", row["fiscal_sequence_id"]), 64) or None
+                        payment_terms = clean_str(data.get("payment_terms", row["payment_terms"]), 300)
+                        commercial_reference = clean_str(data.get("commercial_reference", row["commercial_reference"]), 80)
+                        template_key = clean_str(data.get("template_key", row["template_key"]), 20)
+                        if template_key not in SALES_BILLING_TEMPLATES:
+                            raise _SalesError(400, "template_key invalido")
                         ts = _cat_now()
+                        global_cents = int(row["global_discount_cents"] or 0)
+                        if "global_discount" in data or "global_discount_cents" in data:
+                            global_cents = _sales_cents_from(data, "global_discount", "global_discount_cents",
+                                                             default=0, label="global_discount")
+                            if global_cents > 0:
+                                _sales_require_permission(conn, user, "sales.invoices.discount.special")
                         conn.execute(
                             "UPDATE sales_invoices SET contact_id=?, branch_id=?, issue_date=?, due_date=?, "
-                            "currency=?, notes=?, fiscal_document_type=?, fiscal_sequence_id=?, updated_at=? "
-                            "WHERE id=?",
-                            (contact_id, branch_id, issue_date, due_date, currency, notes, ftype, fseqid, ts, iid))
+                            "currency=?, notes=?, fiscal_document_type=?, fiscal_sequence_id=?, "
+                            "payment_terms=?, commercial_reference=?, template_key=?, global_discount_cents=?, "
+                            "customer_snapshot=?, updated_at=? WHERE id=?",
+                            (contact_id, branch_id, issue_date, due_date, currency, notes, ftype, fseqid,
+                             payment_terms, commercial_reference, template_key, global_cents,
+                             _sales_customer_snapshot(conn, contact_id), ts, iid))
                         if "lines" in data:
                             if row["sales_order_id"]:
                                 raise _SalesError(400, "las lineas de una factura de pedido no se reemplazan; edita cantidades con nueva factura")
                             lines = _sales_parse_lines(conn, data.get("lines"), allow_manual=True)
+                            if any(int(ln.get("base_discount_amount_cents", ln.get("discount_amount_cents", 0)) or 0) > 0
+                                   for ln in lines):
+                                _sales_require_permission(conn, user, "sales.invoices.discount.apply")
+                            lines = _sales_apply_global_discount(lines, global_cents)
                             conn.execute("DELETE FROM sales_invoice_lines WHERE invoice_id=?", (iid,))
                             _sales_insert_lines(conn, "sales_invoice_lines", "invoice_id", iid, lines, ts)
                             _sales_update_totals(conn, "sales_invoices", iid, lines, ts)
+                            conn.execute("UPDATE sales_invoices SET global_discount_cents=? WHERE id=?",
+                                         (global_cents, iid))
+                        elif "global_discount" in data or "global_discount_cents" in data:
+                            lines = _sales_apply_global_discount(_sales_reconstruct_invoice_lines(conn, iid),
+                                                                 global_cents)
+                            for ln in lines:
+                                conn.execute(
+                                    "UPDATE sales_invoice_lines SET discount_amount_cents=?, "
+                                    "base_discount_amount_cents=?, tax_amount_cents=?, line_total_cents=?, "
+                                    "updated_at=? WHERE id=?",
+                                    (ln["discount_amount_cents"], ln["base_discount_amount_cents"],
+                                     ln["tax_amount_cents"], ln["line_total_cents"], ts, ln["id"]))
+                            _sales_update_totals(conn, "sales_invoices", iid, lines, ts)
+                            conn.execute("UPDATE sales_invoices SET global_discount_cents=? WHERE id=?",
+                                         (global_cents, iid))
                         return iid
                     tx(op)
                     self.audit("sales.invoice_update", iid, {})
@@ -10809,7 +12187,7 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/sales/invoices/([A-Za-z0-9_]+)/void$", path)
             if m and method == "POST":
                 iid = m.group(1)
-                user = admin("sales:invoice_void")
+                user = self.require_auth()
                 if not user:
                     return True
                 data = real_body(required=False)
@@ -10833,12 +12211,112 @@ class Handler(BaseHTTPRequestHandler):
                                 _sales_add_qty(conn, "sales_order_lines", "invoiced_quantity",
                                                ln["sales_order_line_id"], -_inv_dec(ln["quantity"]))
                         _sales_recalculate_order_status(conn, row["sales_order_id"], ts)
-                    conn.execute("UPDATE sales_invoices SET status='voided', balance_due_cents=0, void_reason=?, "
+                    for ln in lines:
+                        dlid = ln["sales_dispatch_line_id"] if "sales_dispatch_line_id" in set(ln.keys()) else None
+                        if dlid:
+                            dl = conn.execute("SELECT * FROM sales_dispatch_lines WHERE id=?", (dlid,)).fetchone()
+                            if dl:
+                                new_qty = _inv_dec(dl["invoiced_quantity"] or "0") - _inv_dec(ln["quantity"])
+                                if new_qty < 0:
+                                    new_qty = Decimal("0")
+                                conn.execute("UPDATE sales_dispatch_lines SET invoiced_quantity=? WHERE id=?",
+                                             (_inv_str(new_qty), dlid))
+                    fiscal_status = "cancelled" if row["fiscal_document_number"] else "not_applicable"
+                    conn.execute("UPDATE sales_invoices SET status='voided', document_status='voided', "
+                                 "fiscal_status=?, balance_due_cents=0, void_reason=?, "
                                  "voided_by=?, voided_at=?, updated_at=? WHERE id=?",
-                                 (reason, user["id"], ts, ts, iid))
+                                 (fiscal_status, reason, user["id"], ts, ts, iid))
                     return iid
                 tx(op)
                 self.audit("sales.invoice_void", iid, {"reason": clean_str(data.get("reason"), 300)})
+                detail_response("invoice", _sales_invoice_detail, iid)
+                return True
+
+            # ---------------- representacion canonica, PDF y estado fiscal ----------------
+            m = re.match(r"^/api/sales/invoices/([A-Za-z0-9_]+)/representation$", path)
+            if m and method == "GET":
+                iid = m.group(1)
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.invoices.view")
+                    row = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (iid,)).fetchone()
+                    if not row:
+                        self.json({"error": "factura no encontrada"}, 404)
+                        return True
+                    if row["branch_id"]:
+                        _sales_branch_or_error(conn, user, row["branch_id"])
+                    tpl = qp("template")
+                    if tpl and tpl not in SALES_BILLING_TEMPLATES:
+                        raise _SalesError(400, "template invalido")
+                    rep = _sales_invoice_representation(conn, iid, template=(tpl or None))
+                    self.json({"representation": rep})
+                finally:
+                    conn.close()
+                return True
+
+            m = re.match(r"^/api/sales/invoices/([A-Za-z0-9_]+)/pdf$", path)
+            if m and method == "GET":
+                iid = m.group(1)
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.invoices.download")
+                    row = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (iid,)).fetchone()
+                    if not row:
+                        self.json({"error": "factura no encontrada"}, 404)
+                        return True
+                    if row["branch_id"]:
+                        _sales_branch_or_error(conn, user, row["branch_id"])
+                    rep = _sales_invoice_representation(conn, iid, template=(qp("template") or None))
+                    if not rep:
+                        self.json({"error": "representacion no disponible"}, 404)
+                        return True
+                    pdf = _sales_representation_pdf(rep)
+                    fname = (row["number"] or "factura").replace('"', "") + ".pdf"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/pdf")
+                    self.send_header("Content-Length", str(len(pdf)))
+                    self.send_header("Content-Disposition", 'attachment; filename="%s"' % fname)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(pdf)
+                    if row["document_status"] != "draft":
+                        self.audit("sales.invoice_download", iid, {"format": "pdf"})
+                finally:
+                    conn.close()
+                return True
+
+            m = re.match(r"^/api/sales/invoices/([A-Za-z0-9_]+)/fiscal-status$", path)
+            if m and method == "POST":
+                iid = m.group(1)
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = real_body()
+                def op(conn):
+                    _sales_require_permission(conn, user, "sales.invoices.fiscal_status")
+                    row = conn.execute("SELECT * FROM sales_invoices WHERE id=?", (iid,)).fetchone()
+                    if not row:
+                        raise _SalesError(404, "factura no encontrada")
+                    if row["branch_id"]:
+                        _sales_branch_or_error(conn, user, row["branch_id"])
+                    if row["document_status"] == "draft":
+                        raise _SalesError(409, "un borrador no tiene estado fiscal", "not_issued")
+                    status = clean_str(data.get("status"), 30).lower()
+                    if status not in SALES_FISCAL_STATUSES:
+                        raise _SalesError(400, "estado fiscal invalido")
+                    conn.execute("UPDATE sales_invoices SET fiscal_status=?, updated_at=? WHERE id=?",
+                                 (status, _cat_now(), iid))
+                    return iid
+                tx(op)
+                self.audit("sales.invoice_fiscal_status", iid, {"status": clean_str(data.get("status"), 30),
+                                                                "reason": clean_str(data.get("reason"), 300)})
                 detail_response("invoice", _sales_invoice_detail, iid)
                 return True
 
@@ -11473,10 +12951,14 @@ class Handler(BaseHTTPRequestHandler):
                             params.append(dto)
                         wsql = (" WHERE " + " AND ".join(where)) if where else ""
                         base_from = (" FROM sales_payments p LEFT JOIN contacts c ON c.id=p.contact_id "
-                                     "LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id ")
+                                     "LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id "
+                                     "LEFT JOIN finance_accounts fa ON fa.id=p.account_id ")
                         total = conn.execute("SELECT COUNT(*)" + base_from + wsql, params).fetchone()[0]
                         rows = conn.execute(
-                            "SELECT p.*, c.name AS contact_name, pm.name AS payment_method_name" +
+                            "SELECT p.*, c.name AS contact_name, pm.name AS payment_method_name, "
+                            "fa.name AS account_name, "
+                            "(SELECT COALESCE(SUM(a.amount_cents),0) FROM sales_payment_allocations a "
+                            " WHERE a.payment_id=p.id AND a.voided_at='') AS allocated_cents" +
                             base_from + wsql +
                             " ORDER BY p.payment_date DESC, p.created_at DESC, p.rowid DESC LIMIT ? OFFSET ?",
                             params + [limit, offset]).fetchall()
@@ -11492,10 +12974,13 @@ class Handler(BaseHTTPRequestHandler):
                         return True
                     data = real_body()
                     def op(conn):
+                        _sales_require_permission(conn, user, "sales.payments.manage")
                         contact_id = clean_str(data.get("contact_id"), 64)
                         _contacts_service_client(conn, contact_id, require_client=True, require_active=True)
                         pm_id = clean_str(data.get("payment_method_id"), 64)
                         _finance_payment_method_or_error(conn, pm_id)
+                        account_id = _finance_default_account_id(
+                            conn, pm_id, clean_str(data.get("account_id"), 64) or None)
                         payment_date = _sales_date(data.get("payment_date") or _sales_today(), required=True,
                                                    field="payment_date")
                         currency = _sales_currency(conn, data.get("currency"))
@@ -11522,10 +13007,10 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             conn.execute(
                                 "INSERT INTO sales_payments (id,number,contact_id,payment_date,payment_method_id,"
-                                "currency,amount_cents,reference,status,notes,created_by,created_at,updated_at,"
-                                "create_idempotency_key) VALUES (?,?,?,?,?,?,?,?,'draft',?,?,?,?,?)",
-                                (pid, number, contact_id, payment_date, pm_id, currency, amount, reference,
-                                 notes, user["id"], ts, ts, create_key))
+                                "account_id,currency,amount_cents,reference,status,notes,created_by,created_at,"
+                                "updated_at,create_idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?)",
+                                (pid, number, contact_id, payment_date, pm_id, account_id, currency, amount,
+                                 reference, notes, user["id"], ts, ts, create_key))
                         except sqlite3.IntegrityError:
                             raise _SalesError(409, "conflicto generando numero de pago", "number_conflict")
                         posted = False
@@ -11577,6 +13062,10 @@ class Handler(BaseHTTPRequestHandler):
                         pm_id = clean_str(data.get("payment_method_id", row["payment_method_id"]), 64)
                         if pm_id != row["payment_method_id"]:
                             _finance_payment_method_or_error(conn, pm_id)
+                        account_id = row["account_id"] if "account_id" in set(row.keys()) else None
+                        if "account_id" in data or pm_id != row["payment_method_id"]:
+                            account_id = _finance_default_account_id(
+                                conn, pm_id, clean_str(data.get("account_id"), 64) or account_id)
                         payment_date = _sales_date(data.get("payment_date", row["payment_date"]), required=True,
                                                    field="payment_date")
                         currency = _sales_currency(conn, data.get("currency", row["currency"]))
@@ -11588,8 +13077,9 @@ class Handler(BaseHTTPRequestHandler):
                         notes = clean_str(data.get("notes", row["notes"]), 500)
                         conn.execute(
                             "UPDATE sales_payments SET contact_id=?, payment_date=?, payment_method_id=?, "
-                            "currency=?, amount_cents=?, reference=?, notes=?, updated_at=? WHERE id=?",
-                            (contact_id, payment_date, pm_id, currency, amount, reference, notes, _cat_now(), pid))
+                            "account_id=?, currency=?, amount_cents=?, reference=?, notes=?, updated_at=? WHERE id=?",
+                            (contact_id, payment_date, pm_id, account_id, currency, amount, reference, notes,
+                             _cat_now(), pid))
                         return pid
                     tx(op)
                     self.audit("sales.payment_update", pid, {})
@@ -11628,7 +13118,7 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/sales/payments/([A-Za-z0-9_]+)/void$", path)
             if m and method == "POST":
                 pid = m.group(1)
-                user = admin("sales:payment_void")
+                user = self.require_auth()
                 if not user:
                     return True
                 data = real_body(required=False)
@@ -11701,6 +13191,7 @@ class Handler(BaseHTTPRequestHandler):
                         return True
                     data = real_body()
                     def op(conn):
+                        _sales_require_permission(conn, user, "sales.payments.post")
                         pid = clean_str(data.get("payment_id"), 64)
                         iid = clean_str(data.get("invoice_id"), 64)
                         amount = _sales_cents_from(data, "amount", "amount_cents", required=True,
@@ -11743,6 +13234,358 @@ class Handler(BaseHTTPRequestHandler):
                     return True
                 return False
 
+            # ---------------- Finanzas: cartera, anticipos, caja/bancos, movimientos y reversiones ----------------
+            if path == "/api/sales/finance/summary" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.finance.view")
+                    allowed = _sales_branch_ids(conn, user)
+                    cur = _sales_currency(conn)
+                    inv_rows = conn.execute(
+                        "SELECT i.*, c.name AS contact_name FROM sales_invoices i "
+                        "LEFT JOIN contacts c ON c.id=i.contact_id "
+                        "WHERE i.document_status='issued' ORDER BY i.due_date, i.rowid").fetchall()
+                    rec_total = overdue_total = 0
+                    open_count = overdue_count = 0
+                    fiscal_pending_count = 0
+                    for r in inv_rows:
+                        if not _org_is_bypass(user) and r["branch_id"] and r["branch_id"] not in allowed:
+                            continue
+                        fin = _sales_invoice_financial(conn, r)
+                        if fin["balance_due_cents"] > 0 and fin["financial_status"] in ("unpaid", "partially_paid", "overdue"):
+                            open_count += 1
+                            rec_total += fin["balance_due_cents"]
+                            if fin["financial_status"] == "overdue":
+                                overdue_count += 1
+                                overdue_total += fin["balance_due_cents"]
+                        if (r["fiscal_status"] or "") in ("pending", "in_process", "attention"):
+                            fiscal_pending_count += 1
+                    pay_rows = conn.execute(
+                        "SELECT p.*, (SELECT COALESCE(SUM(a.amount_cents),0) FROM sales_payment_allocations a "
+                        " WHERE a.payment_id=p.id AND a.voided_at='') AS allocated_cents "
+                        "FROM sales_payments p WHERE p.status='posted'").fetchall()
+                    advances_total = sum(max(0, int(p["amount_cents"] or 0) - int(p["allocated_cents"] or 0))
+                                         for p in pay_rows)
+                    month_start = _sales_today()[:8] + "01"
+                    posted_total = sum(int(p["amount_cents"] or 0) for p in pay_rows)
+                    posted_month = sum(int(p["amount_cents"] or 0) for p in pay_rows
+                                       if (p["payment_date"] or "") >= month_start)
+                    acct_rows = conn.execute("SELECT * FROM finance_accounts ORDER BY type DESC, name COLLATE NOCASE").fetchall()
+                    accounts = []
+                    for a in acct_rows:
+                        tx_row = conn.execute(
+                            "SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount_cents ELSE 0 END),0) AS inn, "
+                            "COALESCE(SUM(CASE WHEN direction='out' THEN amount_cents ELSE 0 END),0) AS outt "
+                            "FROM financial_transactions WHERE status='posted' AND account_id=?", (a["id"],)).fetchone()
+                        accounts.append({"id": a["id"], "name": a["name"], "type": a["type"],
+                                         "currency": a["currency"], "active": bool(a["active"]),
+                                         "balance_in_cents": int(tx_row["inn"] or 0),
+                                         "balance_out_cents": int(tx_row["outt"] or 0),
+                                         "balance_cents": int(tx_row["inn"] or 0) - int(tx_row["outt"] or 0)})
+                    self.json({
+                        "currency": cur,
+                        "receivables_total_cents": rec_total,
+                        "overdue_total_cents": overdue_total,
+                        "open_invoices": open_count,
+                        "overdue_invoices": overdue_count,
+                        "fiscal_pending_count": fiscal_pending_count,
+                        "posted_payments_total_cents": posted_total,
+                        "posted_payments_month_cents": posted_month,
+                        "advances_available_total_cents": advances_total,
+                        "accounts": accounts,
+                        "payables_total_cents": 0,
+                        "payables_integration": "purchases_pending",
+                    })
+                finally:
+                    conn.close()
+                return True
+
+            if path == "/api/sales/finance/receivables" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                limit, offset = page_args()
+                status_f = qp("status").lower()
+                if status_f and status_f not in SALES_FINANCIAL_STATUSES and status_f != "open":
+                    raise _SalesError(400, "status invalido")
+                contact_f = qp("contact_id")
+                branch_f = qp("branch_id")
+                term = qp("q").lower()
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.finance.view")
+                    allowed = _sales_branch_ids(conn, user)
+                    if branch_f:
+                        _sales_branch_or_error(conn, user, branch_f)
+                        allowed = [branch_f] if branch_f in allowed else []
+                    where = ["i.document_status='issued'"]
+                    params = []
+                    if contact_f:
+                        where.append("i.contact_id=?")
+                        params.append(contact_f)
+                    if term:
+                        like = "%" + term + "%"
+                        where.append("(i.number LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE "
+                                     "OR i.fiscal_document_number LIKE ? COLLATE NOCASE)")
+                        params.extend([like, like, like])
+                    rows = conn.execute(
+                        "SELECT i.*, c.name AS contact_name, b.name AS branch_name, o.number AS order_number "
+                        "FROM sales_invoices i LEFT JOIN contacts c ON c.id=i.contact_id "
+                        "LEFT JOIN branches b ON b.id=i.branch_id LEFT JOIN sales_orders o ON o.id=i.sales_order_id "
+                        "WHERE " + " AND ".join(where) + " ORDER BY i.due_date, i.issue_date, i.rowid",
+                        params).fetchall()
+                    out = []
+                    for r in rows:
+                        if not _org_is_bypass(user) and r["branch_id"] and r["branch_id"] not in allowed:
+                            continue
+                        fin = _sales_invoice_financial(conn, r)
+                        if status_f:
+                            if status_f == "open":
+                                if not (fin["balance_due_cents"] > 0 and fin["financial_status"] in ("unpaid", "partially_paid", "overdue")):
+                                    continue
+                            elif fin["financial_status"] != status_f:
+                                continue
+                        item = _sales_invoice_public(r, financial=fin)
+                        item["amount_due_cents"] = fin["balance_due_cents"]
+                        out.append(item)
+                    total = len(out)
+                    page_items = out[offset:offset + limit]
+                    self.json({"receivables": page_items,
+                               "total_balance_cents": sum(max(0, x["balance_due_cents"]) for x in out),
+                               "currency": _sales_currency(conn),
+                               "pagination": {"total": total, "limit": limit, "offset": offset,
+                                              "has_more": offset + len(page_items) < total}})
+                finally:
+                    conn.close()
+                return True
+
+            if path == "/api/sales/finance/advances" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                limit, offset = page_args()
+                contact_f = qp("contact_id")
+                term = qp("q")
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.payments.view")
+                    where = ["p.status='posted'"]
+                    params = []
+                    if contact_f:
+                        where.append("p.contact_id=?")
+                        params.append(contact_f)
+                    if term:
+                        like = "%" + term + "%"
+                        where.append("(p.number LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE "
+                                     "OR p.reference LIKE ? COLLATE NOCASE)")
+                        params.extend([like, like, like])
+                    rows = conn.execute(
+                        "SELECT p.*, c.name AS contact_name, pm.name AS payment_method_name, "
+                        "fa.name AS account_name, "
+                        "(SELECT COALESCE(SUM(a.amount_cents),0) FROM sales_payment_allocations a "
+                        " WHERE a.payment_id=p.id AND a.voided_at='') AS allocated_cents "
+                        "FROM sales_payments p LEFT JOIN contacts c ON c.id=p.contact_id "
+                        "LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id "
+                        "LEFT JOIN finance_accounts fa ON fa.id=p.account_id WHERE " + " AND ".join(where) +
+                        " ORDER BY p.payment_date DESC, p.created_at DESC, p.rowid DESC", params).fetchall()
+                    advances = []
+                    for r in rows:
+                        item = _sales_payment_public(r)
+                        if item.get("unapplied_cents", 0) > 0:
+                            advances.append(item)
+                    total = len(advances)
+                    page_items = advances[offset:offset + limit]
+                    self.json({"advances": page_items,
+                               "total_available_cents": sum(x["unapplied_cents"] for x in advances),
+                               "currency": _sales_currency(conn),
+                               "pagination": {"total": total, "limit": limit, "offset": offset,
+                                              "has_more": offset + len(page_items) < total}})
+                finally:
+                    conn.close()
+                return True
+
+            if path == "/api/sales/finance/accounts":
+                user = self.require_auth()
+                if not user:
+                    return True
+                data = real_body(required=False) if method in ("POST", "PATCH") else {}
+                conn = self.db()
+                try:
+                    if method == "GET":
+                        _sales_require_permission(conn, user, "sales.finance.view")
+                        rows = conn.execute("SELECT * FROM finance_accounts ORDER BY type DESC, name COLLATE NOCASE").fetchall()
+                        out = []
+                        for a in rows:
+                            tx_row = conn.execute(
+                                "SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount_cents ELSE 0 END),0) AS inn, "
+                                "COALESCE(SUM(CASE WHEN direction='out' THEN amount_cents ELSE 0 END),0) AS outt "
+                                "FROM financial_transactions WHERE status='posted' AND account_id=?", (a["id"],)).fetchone()
+                            out.append({"id": a["id"], "name": a["name"], "type": a["type"],
+                                        "currency": a["currency"], "active": bool(a["active"]),
+                                        "balance_in_cents": int(tx_row["inn"] or 0),
+                                        "balance_out_cents": int(tx_row["outt"] or 0),
+                                        "balance_cents": int(tx_row["inn"] or 0) - int(tx_row["outt"] or 0),
+                                        "created_at": a["created_at"], "updated_at": a["updated_at"]})
+                        self.json({"accounts": out, "currency": _sales_currency(conn)})
+                        return True
+                    if method == "POST":
+                        _sales_require_permission(conn, user, "sales.finance.accounts.manage")
+                        name = clean_str(data.get("name"), 120)
+                        if not name:
+                            raise _SalesError(400, "name requerido")
+                        typ = clean_str(data.get("type"), 20).lower()
+                        if typ not in ("cash", "bank"):
+                            raise _SalesError(400, "type debe ser cash o bank")
+                        cur = _sales_currency(conn, data.get("currency"))
+                        aid = new_id("facc_")
+                        ts = _cat_now()
+                        conn.execute(
+                            "INSERT INTO finance_accounts (id,name,type,currency,active,created_by,created_at,updated_at) "
+                            "VALUES (?,?,?,?,1,?,?,?)", (aid, name, typ, cur, user["id"], ts, ts))
+                        conn.commit()
+                        self.audit("sales.finance_account_create", aid, {"name": name, "type": typ})
+                        row = conn.execute("SELECT * FROM finance_accounts WHERE id=?", (aid,)).fetchone()
+                        self.json({"account": {"id": row["id"], "name": row["name"], "type": row["type"],
+                                               "currency": row["currency"], "active": bool(row["active"]),
+                                               "balance_in_cents": 0, "balance_out_cents": 0,
+                                               "balance_cents": 0}}, 201)
+                        return True
+                    return False
+                finally:
+                    conn.close()
+
+            if path == "/api/sales/finance/transactions" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                limit, offset = page_args()
+                st_f = qp("status").lower()
+                if st_f and st_f not in ("posted", "voided"):
+                    raise _SalesError(400, "status invalido")
+                account_f = qp("account_id")
+                method_f = qp("payment_method_id")
+                term = qp("q")
+                dfrom = _sales_date(qp("from"), field="from") if qp("from") else ""
+                dto = _sales_date(qp("to"), field="to") if qp("to") else ""
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.payments.view")
+                    where, params = [], []
+                    if st_f:
+                        where.append("ft.status=?")
+                        params.append(st_f)
+                    if account_f:
+                        where.append("ft.account_id=?")
+                        params.append(account_f)
+                    if method_f:
+                        where.append("ft.payment_method_id=?")
+                        params.append(method_f)
+                    if dfrom:
+                        where.append("ft.transaction_date>=?")
+                        params.append(dfrom)
+                    if dto:
+                        where.append("ft.transaction_date<=?")
+                        params.append(dto)
+                    if term:
+                        like = "%" + term + "%"
+                        where.append("(ft.reference LIKE ? COLLATE NOCASE OR ft.source_id LIKE ? COLLATE NOCASE "
+                                     "OR c.name LIKE ? COLLATE NOCASE)")
+                        params.extend([like, like, like])
+                    wsql = (" WHERE " + " AND ".join(where)) if where else ""
+                    base = (" FROM financial_transactions ft LEFT JOIN payment_methods pm ON pm.id=ft.payment_method_id "
+                            "LEFT JOIN contacts c ON c.id=ft.contact_id LEFT JOIN finance_accounts fa ON fa.id=ft.account_id ")
+                    total = conn.execute("SELECT COUNT(*)" + base + wsql, params).fetchone()[0]
+                    rows = conn.execute(
+                        "SELECT ft.*, pm.name AS payment_method_name, c.name AS contact_name, fa.name AS account_name" +
+                        base + wsql + " ORDER BY ft.transaction_date DESC, ft.created_at DESC, ft.rowid DESC LIMIT ? OFFSET ?",
+                        params + [limit, offset]).fetchall()
+                    out = []
+                    for r in rows:
+                        out.append({
+                            "id": r["id"], "source_type": r["source_type"], "source_id": r["source_id"],
+                            "direction": r["direction"], "amount": r["amount_cents"],
+                            "amount_cents": r["amount_cents"], "currency": r["currency"],
+                            "payment_method_id": r["payment_method_id"] or "",
+                            "payment_method_name": r["payment_method_name"] or "",
+                            "account_id": r["account_id"] or "", "account_name": r["account_name"] or "",
+                            "contact_id": r["contact_id"] or "", "contact_name": r["contact_name"] or "",
+                            "transaction_date": r["transaction_date"], "reference": r["reference"],
+                            "status": r["status"], "created_at": r["created_at"],
+                            "created_by": r["created_by"], "voided_at": r["voided_at"],
+                            "voided_by": r["voided_by"]})
+                    self.json({"transactions": out,
+                               "pagination": {"total": total, "limit": limit, "offset": offset,
+                                              "has_more": offset + len(out) < total}})
+                finally:
+                    conn.close()
+                return True
+
+            if path == "/api/sales/finance/reversals" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.payments.view")
+                    rows = conn.execute(
+                        "SELECT ft.*, pm.name AS payment_method_name, c.name AS contact_name, "
+                        "fa.name AS account_name, p.number AS payment_number, p.void_reason AS payment_void_reason, "
+                        "p.voided_by AS payment_voided_by, p.voided_at AS payment_voided_at "
+                        "FROM financial_transactions ft LEFT JOIN payment_methods pm ON pm.id=ft.payment_method_id "
+                        "LEFT JOIN contacts c ON c.id=ft.contact_id "
+                        "LEFT JOIN finance_accounts fa ON fa.id=ft.account_id "
+                        "LEFT JOIN sales_payments p ON p.id=ft.source_id AND ft.source_type='sales_payment' "
+                        "WHERE ft.status='voided' ORDER BY ft.voided_at DESC, ft.rowid DESC LIMIT 500").fetchall()
+                    reversals = []
+                    for r in rows:
+                        reversals.append({
+                            "id": r["id"], "source_type": r["source_type"], "source_id": r["source_id"],
+                            "payment_id": r["source_id"] if r["source_type"] == "sales_payment" else "",
+                            "payment_number": r["payment_number"] or "",
+                            "amount_cents": r["amount_cents"], "currency": r["currency"],
+                            "contact_name": r["contact_name"] or "",
+                            "payment_method_name": r["payment_method_name"] or "",
+                            "account_name": r["account_name"] or "",
+                            "transaction_date": r["transaction_date"], "reference": r["reference"],
+                            "voided_by": r["voided_by"] or r["payment_voided_by"] or "",
+                            "voided_at": r["voided_at"] or r["payment_voided_at"] or "",
+                            "void_reason": r["payment_void_reason"] or ""})
+                    posted = conn.execute(
+                        "SELECT p.*, c.name AS contact_name, pm.name AS payment_method_name, fa.name AS account_name "
+                        "FROM sales_payments p LEFT JOIN contacts c ON c.id=p.contact_id "
+                        "LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id "
+                        "LEFT JOIN finance_accounts fa ON fa.id=p.account_id "
+                        "WHERE p.status='posted' ORDER BY p.posted_at DESC, p.rowid DESC LIMIT 200").fetchall()
+                    reversible = []
+                    for p in posted:
+                        alloc = conn.execute("SELECT COALESCE(SUM(amount_cents),0) FROM sales_payment_allocations "
+                                             "WHERE payment_id=? AND voided_at=''", (p["id"],)).fetchone()[0]
+                        d = _sales_payment_public(p, allocations=[])
+                        d["allocated_cents"] = int(alloc or 0)
+                        d["unapplied_cents"] = max(0, int(p["amount_cents"] or 0) - int(alloc or 0))
+                        reversible.append(d)
+                    self.json({"reversals": reversals, "reversible_payments": reversible})
+                finally:
+                    conn.close()
+                return True
+
+            if path == "/api/sales/finance/payables" and method == "GET":
+                user = self.require_auth()
+                if not user:
+                    return True
+                conn = self.db()
+                try:
+                    _sales_require_permission(conn, user, "sales.finance.view")
+                    self.json({"payables": [], "total_balance_cents": 0, "currency": _sales_currency(conn),
+                               "message": "Cuentas por pagar: punto de integracion preparado; el modulo de Compras aun no existe en esta base.",
+                               "integration": {"source": "purchases", "status": "pending"}})
+                finally:
+                    conn.close()
+                return True
+
             # ---------------- saldos pendientes e historial por cliente ----------------
             if path == "/api/sales/balances" and method == "GET":
                 user = self.require_auth()
@@ -11751,7 +13594,7 @@ class Handler(BaseHTTPRequestHandler):
                 contact_f = qp("contact_id")
                 conn = self.db()
                 try:
-                    where = ["i.status IN ('issued','partially_paid')", "i.balance_due_cents>0"]
+                    where = ["i.document_status='issued'"]
                     params = []
                     if contact_f:
                         where.append("i.contact_id=?")
@@ -11768,13 +13611,21 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT i.*, c.name AS contact_name FROM sales_invoices i "
                         "LEFT JOIN contacts c ON c.id=i.contact_id" + wsql +
                         " ORDER BY i.due_date, i.issue_date, i.rowid LIMIT 500", params).fetchall()
-                    out = [{"id": r["id"], "number": r["number"], "contact_id": r["contact_id"],
-                            "contact_name": r["contact_name"] or "", "issue_date": r["issue_date"],
-                            "due_date": r["due_date"], "status": r["status"], "currency": r["currency"],
-                            "grand_total": r["grand_total_cents"],
-                            "paid_total": r["paid_total_cents"],
-                            "credited_total": r["credited_total_cents"],
-                            "balance_due": r["balance_due_cents"]} for r in rows]
+                    out = []
+                    for r in rows:
+                        fin = _sales_invoice_financial(conn, r)
+                        if fin["balance_due_cents"] <= 0:
+                            continue
+                        out.append({"id": r["id"], "number": r["number"], "contact_id": r["contact_id"],
+                                    "contact_name": r["contact_name"] or "", "issue_date": r["issue_date"],
+                                    "due_date": r["due_date"], "status": r["status"],
+                                    "document_status": r["document_status"],
+                                    "financial_status": fin["financial_status"],
+                                    "currency": r["currency"],
+                                    "grand_total": r["grand_total_cents"],
+                                    "paid_total": fin["paid_total_cents"],
+                                    "credited_total": fin["credited_total_cents"],
+                                    "balance_due": fin["balance_due_cents"]})
                     total = sum(x["balance_due"] for x in out)
                     self.json({"invoices": out, "total_balance": total, "currency": _sales_currency(conn)})
                 finally:
@@ -11819,12 +13670,17 @@ class Handler(BaseHTTPRequestHandler):
                         "WHERE r.contact_id=? ORDER BY r.return_date DESC, r.rowid DESC LIMIT 100", (cid,)).fetchall()
                     if not _org_is_bypass(user):
                         ret_rows = [r for r in ret_rows if r["branch_id"] in allowed]
-                    balance_total = sum((r["balance_due_cents"] or 0) for r in inv_rows
-                                        if r["status"] in ("issued", "partially_paid"))
+                    inv_out = []
+                    balance_total = 0
+                    for r in inv_rows:
+                        fin = _sales_invoice_financial(conn, r)
+                        inv_out.append(_sales_invoice_public(r, financial=fin))
+                        if r["document_status"] == "issued" and fin["balance_due_cents"] > 0:
+                            balance_total += fin["balance_due_cents"]
                     self.json({"contact": _contact_public(c),
                                "quotes": [_sales_quote_public(r) for r in quotes],
                                "orders": [_sales_order_public(r) for r in orders_rows],
-                               "invoices": [_sales_invoice_public(r) for r in inv_rows],
+                               "invoices": inv_out,
                                "returns": [_sales_return_public(r) for r in ret_rows],
                                "payments": [_sales_payment_public(r) for r in pay_rows],
                                "total_balance": balance_total})
@@ -11833,6 +13689,12 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             return False
         except (_SalesError, _InvError) as e:
+            if getattr(e, "code", "") == "permission_denied":
+                try:
+                    self.audit("sales.permission_denied", path,
+                               {"error": e.message, "permission": (getattr(e, "details", None) or {}).get("permission", "")})
+                except Exception:
+                    pass
             fail(e)
             return True
 
@@ -12142,12 +14004,64 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PUT(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        if self._prefs_route("PUT", path):
+            return
         if self._contacts_route("PUT", path, q):
             return
         self.json({"error": "no encontrado"}, 404)
 
     def do_DELETE(self):
         self._guarded(self._do_DELETE, mutating=True)
+
+    def _prefs_route(self, method, path):
+        if path != "/api/prefs":
+            return False
+        user = self.require_auth()
+        if not user:
+            return True
+        conn = get_db()
+        try:
+            if method in ("PATCH", "POST", "PUT"):
+                data = self.body()
+                if data is None:
+                    self.json({"error": "datos invalidos"}, 400)
+                    return True
+                src = data.get("prefs", data)
+                if not isinstance(src, dict):
+                    self.json({"error": "prefs debe ser un objeto"}, 400)
+                    return True
+                changed = []
+                for k, v in src.items():
+                    k = clean_str(k, 80)
+                    if not re.match(r"^[A-Za-z0-9_.:-]{1,80}$", k):
+                        continue
+                    raw = json.dumps(v, ensure_ascii=False)
+                    if len(raw) > 4000:
+                        self.json({"error": "preferencia demasiado grande"}, 400)
+                        return True
+                    conn.execute(
+                        "INSERT INTO user_prefs (user_id,company_id,key,value,updated_at) VALUES (?,?,?,?,?) "
+                        "ON CONFLICT(user_id,company_id,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                        (user["id"], user.get("company_id") or "", k, raw, now_iso()))
+                    changed.append(k)
+                conn.commit()
+                self.json({"ok": True, "changed": changed})
+                return True
+            rows = conn.execute(
+                "SELECT key, value FROM user_prefs WHERE user_id=? AND company_id=?",
+                (user["id"], user.get("company_id") or "")).fetchall()
+            out = {}
+            for r in rows:
+                if not (r["key"] or "").startswith("ui."):
+                    continue
+                try:
+                    out[r["key"]] = json.loads(r["value"])
+                except Exception:
+                    out[r["key"]] = r["value"]
+            self.json({"prefs": out})
+        finally:
+            conn.close()
+        return True
 
     # ---------- GET ----------
     def _do_GET(self):
@@ -12175,6 +14089,8 @@ class Handler(BaseHTTPRequestHandler):
             if _fname and os.path.splitext(_fname)[1] in STATIC_EXTS:
                 return self._serve_static_file(os.path.join(LANDING_DIR, _fname))
         path, q = _strip_prefix(raw_path), parse_qs(parsed.query)
+        if self._prefs_route("GET", path):
+            return
         if (self._org_route("GET", path, q) or self._contacts_route("GET", path, q)
                 or self._products_route("GET", path, q)
                 or self._inventory_route("GET", path, q)
@@ -12814,6 +14730,8 @@ class Handler(BaseHTTPRequestHandler):
                 _cdb.close()
             self.json({"ok": True, "order": _order})
             return
+        if self._prefs_route("POST", path):
+            return
         if path == "/api/companies":
             if not self.require_super():
                 return
@@ -13139,6 +15057,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_PATCH(self):
         parsed = urlparse(self.path)
         path, q = _strip_prefix(parsed.path), parse_qs(parsed.query)
+        if self._prefs_route("PATCH", path):
+            return
         if (self._org_route("PATCH", path, q) or self._contacts_route("PATCH", path, q)
                 or self._products_route("PATCH", path, q)
                 or self._inventory_route("PATCH", path, q)

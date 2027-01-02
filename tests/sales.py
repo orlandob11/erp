@@ -223,7 +223,7 @@ def main():
 
         # ---------- secuencias fiscales (admin) ----------
         s, j = req(member, "GET", "/api/sales/fiscal-sequences")
-        check("secuencia: member no lista (403)", s == 403, (s, j))
+        check("secuencia: member con permiso de consulta lista vacio (200)", s == 200 and j.get("sequences") == [], (s, j))
         s, j = req(member, "POST", "/api/sales/fiscal-sequences", {"document_type": "B01", "prefix": "B01",
                                                                    "range_start": 1, "range_end": 10})
         check("secuencia: member no crea (403)", s == 403, (s, j))
@@ -927,7 +927,7 @@ def main():
                   "sales.credit_note_create", "sales.credit_note_issue", "sales.return_create",
                   "sales.return_approve", "sales.return_receive", "sales.payment_create",
                   "sales.payment_post", "sales.payment_void", "sales.payment_allocation_create",
-                  "sales.sequence_create", "sales.admin_denied"):
+                  "sales.sequence_create", "sales.permission_denied"):
             check("audit sales: " + a, a in acts, sorted(x for x in acts if "sales" in x)[:20])
 
         # ---------- migracion core v10 (runner real) ----------
@@ -954,8 +954,9 @@ def main():
                 "sales_payments", "sales_payment_allocations", "sales_order_reservations",
                 "sales_dispatches", "sales_dispatch_lines", "fiscal_document_sequences",
                 "payment_methods", "financial_transactions"}
-        check("migracion fresco: core 10 + tablas de ventas/finanzas integradas",
-              tversions(conn).get("core") == 10 and _req <= _tabs
+        _req11 = {"finance_accounts", "sales_permission_grants"}
+        check("migracion fresco: core 11 + tablas de ventas/finanzas integradas",
+              tversions(conn).get("core") == 11 and (_req | _req11) <= _tabs
               and conn.execute("SELECT COUNT(*) FROM payment_methods").fetchone()[0] == 4
               and "journal_entries" not in _tabs and "sales_customers" not in _tabs
               and "sales_products" not in _tabs, (dict(tversions(conn)), sorted(_tabs)))
@@ -965,9 +966,10 @@ def main():
         # reejecucion idempotente
         conn = sqlite3.connect(srv.tenant_path("co_fresh")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_fresh")
-        check("migracion doble: core 10 estable y pagos semilla sin duplicar",
-              tversions(conn).get("core") == 10
-              and conn.execute("SELECT COUNT(*) FROM payment_methods").fetchone()[0] == 4, dict(tversions(conn)))
+        check("migracion doble: core 11 estable y pagos semilla sin duplicar",
+              tversions(conn).get("core") == 11
+              and conn.execute("SELECT COUNT(*) FROM payment_methods").fetchone()[0] == 4
+              and conn.execute("SELECT COUNT(*) FROM finance_accounts").fetchone()[0] == 2, dict(tversions(conn)))
         conn.close()
 
         # upgrade v9->v10 conservando datos de dominios previos
@@ -993,7 +995,7 @@ def main():
         srv._init_tenant(c, "co_up")
         _tabs_up = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         check("migracion v9->v10: crea ventas conservando contactos/productos/inventario",
-              tversions(c).get("core") == 10 and _req <= _tabs_up
+              tversions(c).get("core") == 11 and _req <= _tabs_up
               and c.execute("SELECT COUNT(*) FROM contacts WHERE id='ct_v9'").fetchone()[0] == 1
               and c.execute("SELECT COUNT(*) FROM products WHERE id='prd_v9'").fetchone()[0] == 1
               and "stock_balances" in _tabs_up, dict(tversions(c)))
@@ -1008,8 +1010,9 @@ def main():
         c.commit()
         srv._init_tenant(c, "co_idem")
         check("migracion v10 reejecutada: idempotente sin duplicar metodos de pago",
-              tversions(c).get("core") == 10
-              and c.execute("SELECT COUNT(*) FROM payment_methods").fetchone()[0] == 4)
+              tversions(c).get("core") == 11
+              and c.execute("SELECT COUNT(*) FROM payment_methods").fetchone()[0] == 4
+              and c.execute("SELECT COUNT(*) FROM finance_accounts").fetchone()[0] == 2)
         c.close()
 
         # rollback ante fallo en v10
@@ -1042,7 +1045,7 @@ def main():
         c = sqlite3.connect(srv.tenant_path("co_bad")); c.row_factory = sqlite3.Row
         srv._init_tenant(c, "co_bad")
         check("migracion v10 tras retirar obstaculo: completa",
-              tversions(c).get("core") == 10
+              tversions(c).get("core") == 11
               and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sales_quotes'").fetchone()[0] == 1)
         c.close()
         check("migracion v10 rollback: foreign_key_check limpio al final", fk_ok(srv.tenant_path("co_bad")))

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Finanzas — ERP</title>
+<link rel="icon" href="/erp/modules/finanzas/icon-512.png" type="image/png">
+<link rel="stylesheet" href="/erp/app/design-tokens.css?v=2">
+<link rel="stylesheet" href="/erp/app/topbar.css?v=3">
+<link rel="stylesheet" href="/erp/app/tabbar.css?v=9">
+<link rel="stylesheet" href="/erp/app/kit.css?v=16">
+<link rel="stylesheet" href="/erp/modules/finanzas/style.css?v=2">
+</head>
+<body>
+<div id="mainView">
+  <header class="topbar" data-erp-topbar data-title="Finanzas"></header>
+  <main class="wrap">
+    <section id="view-finanzas" aria-label="Finanzas">
+      <div class="seg fin-seg" role="tablist" aria-label="Secciones principales de Finanzas">
+        <button type="button" role="tab" data-tab-seg="resumen" class="active" aria-selected="true">Resumen</button>
+        <button type="button" role="tab" data-tab-seg="cobros" aria-selected="false">Cobros</button>
+        <button type="button" role="tab" data-tab-seg="cartera" aria-selected="false">Cartera</button>
+        <button type="button" role="tab" data-tab-seg="anticipos" aria-selected="false">Anticipos</button>
+        <button type="button" role="tab" data-tab-seg="caja-bancos" aria-selected="false">Caja y bancos</button>
+        <button type="button" id="btnMoreSections" class="fin-more-tab" data-more-toggle="1" aria-haspopup="dialog" aria-expanded="false">Más</button>
+      </div>
+
+      <div data-tab-panel="resumen" id="finPanelResumen" role="tabpanel" aria-label="Resumen financiero">
+        <div id="finSummary" class="fin-summary" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div class="fin-quick" aria-label="Acciones rápidas">
+          <button type="button" id="btnQuickPayment" class="btn-primary btn-sm">＋ Nuevo cobro</button>
+          <button type="button" id="btnQuickReceivables" class="btn-ghost btn-sm">Cuentas por cobrar</button>
+          <button type="button" id="btnQuickMovements" class="btn-ghost btn-sm">Movimientos</button>
+        </div>
+        <div id="finOverviewBanner" class="banner error hidden" role="alert"></div>
+        <h4 class="fin-section-title">Cobros recientes</h4>
+        <div id="finRecentList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+      </div>
+
+      <div data-tab-panel="cobros" class="hidden" id="finPanelCobros" role="tabpanel" aria-label="Cobros">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="paymentsSearch" type="search" placeholder="Buscar número, cliente o referencia…" autocomplete="off" aria-label="Buscar cobros">
+          </div>
+          <button type="button" id="btnNewPayment" class="btn-primary btn-sm">＋ Nuevo cobro</button>
+        </div>
+        <div class="fin-filters">
+          <select id="paymentsStatusFilter" aria-label="Filtrar cobros por estado">
+            <option value="">Todos los estados</option>
+            <option value="draft">Borrador</option>
+            <option value="posted">Contabilizado</option>
+            <option value="voided">Anulado</option>
+          </select>
+        </div>
+        <div id="paymentsBanner" class="banner error hidden" role="alert"></div>
+        <div id="paymentsList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="paymentsPager"></div>
+      </div>
+
+      <div data-tab-panel="cartera" class="hidden" id="finPanelCartera" role="tabpanel" aria-label="Cuentas por cobrar">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="receivablesSearch" type="search" placeholder="Buscar factura, cliente o comprobante…" autocomplete="off" aria-label="Buscar cuentas por cobrar">
+          </div>
+        </div>
+        <div class="fin-filters">
+          <select id="receivablesStatusFilter" aria-label="Filtrar cartera por estado financiero">
+            <option value="open">Solo saldos pendientes</option>
+            <option value="">Todos los estados</option>
+            <option value="unpaid">Por cobrar</option>
+            <option value="partially_paid">Parcialmente cobrada</option>
+            <option value="overdue">Vencida</option>
+            <option value="paid">Cobrada</option>
+            <option value="credit_balance">Saldo a favor</option>
+          </select>
+        </div>
+        <div id="receivablesTotal" class="fin-total-bar" aria-live="polite"></div>
+        <div id="receivablesBanner" class="banner error hidden" role="alert"></div>
+        <div id="receivablesList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="receivablesPager"></div>
+      </div>
+
+      <div data-tab-panel="anticipos" class="hidden" id="finPanelAnticipos" role="tabpanel" aria-label="Anticipos">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="advancesSearch" type="search" placeholder="Buscar anticipo, cliente o referencia…" autocomplete="off" aria-label="Buscar anticipos">
+          </div>
+        </div>
+        <div id="advancesTotal" class="fin-total-bar" aria-live="polite"></div>
+        <div id="advancesBanner" class="banner error hidden" role="alert"></div>
+        <div id="advancesList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="advancesPager"></div>
+      </div>
+
+      <div data-tab-panel="caja-bancos" class="hidden" id="finPanelCajaBancos" role="tabpanel" aria-label="Caja y bancos">
+        <div class="fin-panel-head">
+          <h4 class="fin-section-title">Cuentas financieras</h4>
+          <button type="button" id="btnNewAccount" class="btn-primary btn-sm">＋ Nueva cuenta</button>
+        </div>
+        <div id="accountsBanner" class="banner error hidden" role="alert"></div>
+        <div id="accountsList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+      </div>
+
+      <div data-tab-panel="movimientos" class="hidden" id="finPanelMovimientos" role="tabpanel" aria-label="Movimientos financieros">
+        <div class="search-row">
+          <div class="search-box"><span aria-hidden="true">⌕</span>
+            <input id="movementsSearch" type="search" placeholder="Buscar referencia, cliente o cuenta…" autocomplete="off" aria-label="Buscar movimientos">
+          </div>
+        </div>
+        <div class="fin-filters">
+          <select id="movementsStatusFilter" aria-label="Filtrar movimientos por estado">
+            <option value="">Todos los estados</option>
+            <option value="posted">Contabilizado</option>
+            <option value="voided">Anulado / reversado</option>
+          </select>
+        </div>
+        <div id="movementsBanner" class="banner error hidden" role="alert"></div>
+        <div id="movementsList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <div id="movementsPager"></div>
+      </div>
+
+      <div data-tab-panel="reversiones" class="hidden" id="finPanelReversiones" role="tabpanel" aria-label="Reversiones auditadas">
+        <div class="fin-note">Reversiones auditadas: anular un cobro contabilizado revierte su aplicación sobre facturas y su movimiento de caja/banco, conservando motivo, usuario y fecha.</div>
+        <div id="reversalsBanner" class="banner error hidden" role="alert"></div>
+        <h4 class="fin-section-title">Cobros anulables</h4>
+        <div id="reversibleList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+        <h4 class="fin-section-title">Historial de reversiones</h4>
+        <div id="reversalsList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+      </div>
+
+      <div data-tab-panel="aplicaciones" class="hidden" id="finPanelAplicaciones" role="tabpanel" aria-label="Aplicaciones de cobros">
+        <div class="fin-panel-head">
+          <h4 class="fin-section-title">Aplicaciones registradas</h4>
+          <button type="button" id="btnNewAllocation" class="btn-primary btn-sm">＋ Aplicar cobro</button>
+        </div>
+        <div class="fin-note">Las aplicaciones vinculan un cobro contabilizado con facturas emitidas del mismo cliente. No se permite exceder el saldo pendiente ni el importe disponible del cobro.</div>
+        <div id="allocationsBanner" class="banner error hidden" role="alert"></div>
+        <div id="allocationsList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+      </div>
+
+      <div data-tab-panel="cuentas-por-pagar" class="hidden" id="finPanelCuentasPorPagar" role="tabpanel" aria-label="Cuentas por pagar">
+        <div id="payablesBanner" class="banner error hidden" role="alert"></div>
+        <div id="payablesSummary" class="fin-total-bar" aria-live="polite"></div>
+        <div id="payablesList" class="fin-list" aria-live="polite"><p class="hint">Cargando…</p></div>
+      </div>
+
+      <p class="form-err hidden" id="finErr" role="alert"></p>
+    </section>
+  </main>
+  <button type="button" id="fab" class="fab hidden" aria-label="Nuevo cobro" title="Nuevo cobro">＋</button>
+  <nav class="module-tabbar fin-tabbar hidden" id="moduleTabbar" aria-label="Secciones de Finanzas"></nav>
+</div>
+
+<script src="/erp/app/topbar.js?v=3"></script>
+<script src="/erp/app/tabbar.js?v=9"></script>
+<script src="/erp/app/kit.js?v=20"></script>
+<script src="/erp/app/kit-ds.js?v=3"></script>
+<script src="/erp/app/spa.js?v=16"></script>
+<script src="/erp/app/sales-shared.js?v=2"></script>
+<script src="/erp/modules/finanzas/script.js?v=2"></script>
+</body>
+</html>

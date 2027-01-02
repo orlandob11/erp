@@ -2,7 +2,7 @@
   "id": "ventas",
   "name": "Ventas",
   "version": "1.0.0",
-  "description": "Ventas y facturación: cotizaciones, pedidos, despachos, facturas, notas de crédito, devoluciones, cobros, aplicaciones y secuencias fiscales, integrados con Contactos, Productos, Inventario y la capa financiera.",
+  "description": "Ventas comerciales: cotizaciones, pedidos, seguimiento, conversión, cantidades pendientes, despachos y devoluciones comerciales, integrados con Contactos, Productos e Inventario.",
   "entry": "module.py",
   "app_dir": "app",
   "icon": "icon-512.png",
@@ -10,7 +10,6 @@
   "shortcuts": [
     {"id": "cotizacion", "label": "Nueva cotización", "icon": "file", "url": "/erp/modules/ventas/?accion=cotizacion"},
     {"id": "pedido", "label": "Nuevo pedido", "icon": "list", "url": "/erp/modules/ventas/?accion=pedido"},
-    {"id": "factura", "label": "Nueva factura", "icon": "receipt", "url": "/erp/modules/ventas/?vista=facturas&accion=factura"},
-    {"id": "cobro", "label": "Nuevo cobro", "icon": "banknote", "url": "/erp/modules/ventas/?vista=cobros&accion=cobro"}
+    {"id": "seguimiento", "label": "Seguimiento", "icon": "list", "url": "/erp/modules/ventas/?vista=seguimiento"}
   ]
 }

@@ -172,8 +172,10 @@ def main():
     conn = open_db(srv, "co_fresh")
     srv._init_tenant(conn, "co_fresh")
     vs = versions(conn)
-    check("fresco: versiones registradas", vs.get("core") == 10 and vs.get("gastos") == 4
-          and vs.get("nomina") == 2 and vs.get("impuestos") == 3, vs)
+    check("fresco: versiones registradas", vs.get("core") == 11 and vs.get("gastos") == 4
+          and vs.get("nomina") == 2 and vs.get("impuestos") == 3
+          and vs.get("ventas") == 1 and vs.get("facturacion") == 1
+          and vs.get("finanzas") == 1 and vs.get("contabilidad") == 1, vs)
     check("fresco: pay_periods con tipo/titulo/fecha",
           {"tipo", "titulo", "fecha"} <= cols(conn, "pay_periods"), cols(conn, "pay_periods"))
     check("fresco: pay_special_payments con period_id", "period_id" in cols(conn, "pay_special_payments"))
@@ -198,6 +200,17 @@ def main():
           has_table(conn, "sales_quotes") and has_table(conn, "sales_payment_allocations")
           and has_table(conn, "fiscal_document_sequences") and has_table(conn, "financial_transactions")
           and conn.execute("SELECT COUNT(*) FROM payment_methods").fetchone()[0] == 4)
+    check("fresco: ventas/facturacion/finanzas core v11 presentes",
+          {"document_status", "fiscal_status", "template_key",
+           "representation_snapshot", "issuer_snapshot", "customer_snapshot",
+           "global_discount_cents", "sales_dispatch_id"} <= cols(conn, "sales_invoices")
+          and has_table(conn, "finance_accounts") and has_table(conn, "sales_permission_grants")
+          and "invoiced_quantity" in cols(conn, "sales_order_lines")
+          and "invoiced_quantity" in cols(conn, "sales_dispatch_lines")
+          and "base_discount_amount_cents" in cols(conn, "sales_invoice_lines")
+          and "account_id" in cols(conn, "sales_payments")
+          and "account_id" in cols(conn, "financial_transactions")
+          and conn.execute("SELECT COUNT(*) FROM finance_accounts").fetchone()[0] >= 2)
     conn.close()
 
     # ---------- 2. re-arranque idempotente ----------

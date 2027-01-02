@@ -383,8 +383,8 @@ def main():
                 c.close()
 
         conn = fresh_tenant("co_fresh")
-        check("migracion fresco: core 10 (v3 org + v4 contactos + v5 cierre + v6 productos + v7 imagenes) con defaults unicos",
-              tversions(conn).get("core") == 10
+        check("migracion fresco: core 11 (v3 org + v4 contactos + v5 cierre + v6 productos + v7 imagenes) con defaults unicos",
+              tversions(conn).get("core") == 11
               and conn.execute("SELECT COUNT(*) FROM branches WHERE is_default=1").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM warehouses").fetchone()[0] == 1)
         conn.close()
@@ -410,8 +410,8 @@ def main():
         conn.commit(); conn.close()
         conn = sqlite3.connect(srv.tenant_path("co_up")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_up")
-        check("migracion existente: core 10 + datos de modulos intactos",
-              tversions(conn).get("core") == 10
+        check("migracion existente: core 11 + datos de modulos intactos",
+              tversions(conn).get("core") == 11
               and conn.execute("SELECT COUNT(*) FROM pay_employees WHERE id='emp_v2'").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM exp_expenses WHERE id='exp_v2'").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM f606_reports WHERE id='r_v2'").fetchone()[0] == 1
@@ -431,7 +431,7 @@ def main():
         conn = sqlite3.connect(srv.tenant_path("co_mid")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_mid")
         check("migracion interrumpida: se completa sin duplicar defaults",
-              tversions(conn).get("core") == 10
+              tversions(conn).get("core") == 11
               and conn.execute("SELECT COUNT(*) FROM branches").fetchone()[0] == 1
               and conn.execute("SELECT COUNT(*) FROM warehouses WHERE id='wh_default'").fetchone()[0] == 1)
         conn.close()
@@ -460,7 +460,7 @@ def main():
         conn = sqlite3.connect(srv.tenant_path("co_bad")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_bad")
         check("migracion tras retirar el obstaculo: completa a v5",
-              tversions(conn).get("core") == 10
+              tversions(conn).get("core") == 11
               and conn.execute("SELECT COUNT(*) FROM branches WHERE code='CM'").fetchone()[0] == 1)
         conn.close()
 

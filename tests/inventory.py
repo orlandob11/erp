@@ -1516,8 +1516,8 @@ def main():
         _rcols = cols(conn, "stock_reservations")
         _ccols = cols(conn, "stock_count_lines")
         _tcols = cols(conn, "stock_transfers")
-        check("migracion fresco: core 10 + inventario por ubicacion + transferencias con lineas",
-              tversions(conn).get("core") == 10
+        check("migracion fresco: core 11 + inventario por ubicacion + transferencias con lineas",
+              tversions(conn).get("core") == 11
               and {"stock_movements", "stock_balances", "stock_reservations", "stock_transfers",
                    "stock_transfer_lines", "stock_counts", "stock_count_lines"} <= _tabs
               and {"lot_code", "serial_code"} <= _mcols
@@ -1563,8 +1563,8 @@ def main():
         # reejecucion idempotente
         conn = sqlite3.connect(srv.tenant_path("co_fresh")); conn.row_factory = sqlite3.Row
         srv._init_tenant(conn, "co_fresh")
-        check("migracion doble: core 10 estable sin duplicar",
-              tversions(conn).get("core") == 10
+        check("migracion doble: core 11 estable sin duplicar",
+              tversions(conn).get("core") == 11
               and conn.execute("SELECT COUNT(*) FROM warehouses").fetchone()[0] == 1, dict(tversions(conn)))
         conn.close()
 
@@ -1710,7 +1710,7 @@ def main():
         _cl_v9 = c.execute("SELECT * FROM stock_count_lines WHERE id='scln_v8'").fetchone()
         _res_v9 = c.execute("SELECT * FROM stock_reservations WHERE id='sres_v8'").fetchone()
         check("migracion v8->v9: conserva movimientos historicos sin alterarlos",
-              tversions(c).get("core") == 10 and len(_mov_v9) == 4
+              tversions(c).get("core") == 11 and len(_mov_v9) == 4
               and _mov_v9["stmov_v8a"] == ("10", "loc_v81")
               and _mov_v9["stmov_v8b"] == ("5", None)
               and _mov_v9["stmov_v8c"] == ("-2", "loc_v81")
@@ -1740,7 +1740,7 @@ def main():
         c.commit()
         srv._init_tenant(c, "co_v8")
         check("migracion v9 reejecutada: idempotente sin duplicar saldos/lineas",
-              tversions(c).get("core") == 10
+              tversions(c).get("core") == 11
               and c.execute("SELECT COUNT(*) FROM stock_balances").fetchone()[0] == before_bals
               and c.execute("SELECT COUNT(*) FROM stock_transfer_lines").fetchone()[0] == before_lines,
               (before_bals, before_lines))
@@ -1771,7 +1771,7 @@ def main():
         _bal_bad = {(r["variant_id"], r["warehouse_id"], r["location_id"]): r["quantity"]
                     for r in c.execute("SELECT * FROM stock_balances").fetchall()}
         check("migracion v9 tras retirar obstaculo: completa y reconstruye por ubicacion",
-              tversions(c).get("core") == 10
+              tversions(c).get("core") == 11
               and _bal_bad.get(("pvr_v8", "wh_default", "loc_v81")) == "8"
               and _bal_bad.get(("pvr_v8", "wh_default", "")) == "5"
               and c.execute("SELECT COUNT(*) FROM stock_transfer_lines WHERE transfer_id='strf_v8trf'").fetchone()[0] == 1)

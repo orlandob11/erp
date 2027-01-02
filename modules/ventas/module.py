@@ -33,8 +33,7 @@ def search(ctx, conn, user, q):
     items = []
     try:
         for table, vista, label in (("sales_quotes", "cotizaciones", "Cotización"),
-                                    ("sales_orders", "pedidos", "Pedido"),
-                                    ("sales_invoices", "facturas", "Factura")):
+                                    ("sales_orders", "pedidos", "Pedido")):
             rows = conn.execute(
                 "SELECT d.id, d.number, c.name AS contact_name FROM " + table + " d "
                 "LEFT JOIN contacts c ON c.id=d.contact_id "
