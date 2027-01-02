@@ -740,6 +740,197 @@ def main():
                   and any("/modules/finanzas/" in (con_links.nth(i).get_attribute("href") or "") for i in range(con_links.count())),
                   con_links.count())
 
+            # ================= Tarjetas de Facturas responsive (320..1280) =================
+            long_client_name = "Corporación Importadora y Distribuidora de Servicios Industriales del Caribe SRL"
+            _st, _lc = req(d["admin"], "POST", "/erp/api/contacts", {
+                "name": long_client_name, "type": "company", "roles": ["cliente"],
+                "email": "corporacion.caribe@ven.test", "phone": "809-555-7777"})
+            long_cli = _id(_lc, "contact")
+            _st, _li = req(d["admin"], "POST", "/erp/api/sales/invoices", {
+                "contact_id": long_cli, "branch_id": "br_default",
+                "issue_date": "2026-12-01", "due_date": "2026-12-15",
+                "lines": [{"product_id": d["prod"], "variant_id": d["var"], "quantity": "3",
+                           "unit_price": 123456789, "tax_rate": "0.18"}]})
+            long_inv_id = _id(_li, "invoice")
+            _st, _iss_long = req(d["admin"], "POST", "/erp/api/sales/invoices/%s/issue" % long_inv_id, {
+                "issue_date": "2026-12-01", "due_date": "2026-12-15",
+                "fiscal_sequence_id": d["seq_b01"], "idempotency_key": "browser-card-long"})
+            _st, _fs_long = req(d["admin"], "POST", "/erp/api/sales/invoices/%s/fiscal-status" % long_inv_id,
+                                {"status": "attention", "reason": "Caso de prueba de tarjetas"})
+            _st, _long_detail = req(d["admin"], "GET", "/erp/api/sales/invoices/" + long_inv_id)
+            long_inv = _long_detail.get("invoice") or {}
+            check("datos de prueba de tarjetas: cliente largo, importe alto y tres estados",
+                  long_inv_id and long_cli and long_inv.get("number")
+                  and long_inv.get("contact_name") == long_client_name
+                  and long_inv.get("grand_total_cents") == 437037033
+                  and long_inv.get("document_status") == "issued"
+                  and long_inv.get("fiscal_status") == "attention"
+                  and long_inv.get("financial_status") == "overdue",
+                  (long_inv.get("number"), long_inv.get("contact_name"), long_inv.get("grand_total_cents"),
+                   long_inv.get("document_status"), long_inv.get("fiscal_status"), long_inv.get("financial_status")))
+            expected_badges = ["Emitida", "Fiscal: Requiere atención", "Vencida"]
+            measurements = []
+            for w in (320, 360, 390, 430, 768, 1280):
+                page.set_viewport_size({"width": w, "height": 900 if w > 430 else 844})
+                goto("/modules/facturacion/?vista=facturas&q=" + urllib.parse.quote(long_inv["number"]), 650)
+                if page.locator("#viewCardsBtn").get_attribute("aria-pressed") != "true":
+                    page.locator("#viewCardsBtn").click()
+                    page.wait_for_timeout(350)
+                card_sel = '#invoicesList .fac-item[data-fac-id="%s"]' % long_inv_id
+                page.locator(card_sel).wait_for(state="visible", timeout=6000)
+                page.wait_for_timeout(180)
+                geo = page.evaluate("""(args) => {
+                  const [id, clientName, word, expected] = args;
+                  const card = document.querySelector('#invoicesList .fac-item[data-fac-id="' + id + '"]');
+                  if (!card) return {ok:false, reason:'sin tarjeta'};
+                  const q = (sel) => card.querySelector(sel);
+                  const main = q('.fac-item-main'), body = q('.fac-item-body'), title = q('.fac-item-title');
+                  const avatar = q('.fac-avatar'), side = q('.fac-item-side'), amount = q('.fac-amount');
+                  const badges = q('.fac-badges'), menu = q('.fac-menu-btn');
+                  const badgeEls = Array.from(badges.querySelectorAll('.badge'));
+                  const R = (el) => { const b = el.getBoundingClientRect(); return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height}; };
+                  const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
+                    && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+                  const c = R(card), m = R(main), bd = R(body), t = R(title), av = R(avatar);
+                  const sd = R(side), am = R(amount), bg = R(badges), mn = R(menu);
+                  const csCard = getComputedStyle(card), csTitle = getComputedStyle(title);
+                  const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+                  const cardOverflow = card.scrollWidth > card.clientWidth + 1;
+                  const bodyOverflow = body.scrollWidth > body.clientWidth + 1;
+                  const titleOverflow = title.scrollWidth > title.clientWidth + 1;
+                  const inside = [main, side, menu, body, title, amount, badges].every((el) => {
+                    const r = R(el); return r.width > 0 && r.height > 0 && r.left >= c.left - 1 && r.right <= c.right + 1;
+                  });
+                  const titleText = title.textContent || '';
+                  const tn = title.firstChild;
+                  let wordRects = [];
+                  if (tn && tn.nodeType === 3) {
+                    const pos = titleText.indexOf(word);
+                    if (pos >= 0) {
+                      const range = document.createRange();
+                      range.setStart(tn, pos); range.setEnd(tn, pos + word.length);
+                      wordRects = Array.from(range.getClientRects()).filter((r) => r.width > 0)
+                        .map((r) => ({left:r.left, right:r.right, top:r.top, bottom:r.bottom, width:r.width, height:r.height}));
+                    }
+                  }
+                  const badgeInfo = badgeEls.map((el) => {
+                    const r = R(el), cs = getComputedStyle(el);
+                    return {text:(el.textContent || '').trim(), ...r,
+                      scrollW:el.scrollWidth, clientW:el.clientWidth, scrollH:el.scrollHeight, clientH:el.clientHeight,
+                      overflow:cs.overflow, textOverflow:cs.textOverflow, whiteSpace:cs.whiteSpace,
+                      fontSize:parseFloat(cs.fontSize), lineHeight:cs.lineHeight};
+                  });
+                  const badgeOverlaps = [];
+                  for (let i = 0; i < badgeInfo.length; i++) for (let j = i + 1; j < badgeInfo.length; j++) {
+                    if (overlap(badgeInfo[i], badgeInfo[j])) badgeOverlaps.push([i, j]);
+                  }
+                  const csBadges = getComputedStyle(badges);
+                  const csAmount = getComputedStyle(amount);
+                  return {
+                    ok:true, vw:window.innerWidth, display:csCard.display,
+                    card:c, main:m, body:bd, title:t, avatar:av, side:sd, amount:am, badges:bg, menu:mn,
+                    bodyWidth:bd.width, titleWidth:t.width, titleOverflow,
+                    wordRects:wordRects.length, wordRectsData:wordRects, wordOk:wordRects.length === 1,
+                    docOverflow, cardOverflow, bodyOverflow, inside,
+                    mainSideOverlap:overlap(m, sd), mainMenuOverlap:overlap(m, mn), sideMenuOverlap:overlap(sd, mn),
+                    amountBadgesOverlap:overlap(am, bg),
+                    badgeOverlaps, flexWrap:csBadges.flexWrap, badgeTexts:badgeInfo.map((x) => x.text),
+                    badgeRows:new Set(badgeInfo.map((x) => Math.round(x.top))).size, badgeInfo,
+                    expectedBadges:expected,
+                    amountText:(amount.textContent || '').trim(), amountFont:parseFloat(csAmount.fontSize),
+                    amountOverflow:amount.scrollWidth > amount.clientWidth + 1,
+                    amountWhiteSpace:csAmount.whiteSpace,
+                    titleWordBreak:csTitle.wordBreak, titleOverflowWrap:csTitle.overflowWrap,
+                    sideBelowMain:sd.top >= m.bottom - 1,
+                    badgesBelowAmount:bg.top >= am.bottom - 1,
+                    sideFullWidth:sd.left <= c.left + 1 && sd.right >= c.right - 1,
+                    desktopRow:sd.left >= m.right - 1 && mn.left >= sd.right - 1 && Math.abs(sd.top - m.top) <= 2,
+                    menuTag:menu.tagName, menuAria:menu.getAttribute('aria-label') || '',
+                    menuVisible:mn.width > 0 && mn.height > 0 && mn.right <= c.right + 1,
+                    targetNumber:card.innerText
+                  };
+                }""", [long_inv_id, long_client_name, "Corporación", expected_badges])
+                check("tarjetas factura %d px: tarjeta localizada y sin solapamientos ni desbordamiento horizontal" % w,
+                      geo.get("ok") and geo.get("inside")
+                      and not geo.get("docOverflow") and not geo.get("cardOverflow")
+                      and not geo.get("bodyOverflow") and not geo.get("titleOverflow")
+                      and not geo.get("mainSideOverlap") and not geo.get("mainMenuOverlap")
+                      and not geo.get("sideMenuOverlap") and not geo.get("amountBadgesOverlap"),
+                      geo)
+                check("tarjetas factura %d px: area principal amplia y nombre largo sin fragmentacion letra a letra" % w,
+                      geo.get("bodyWidth", 0) >= 130
+                      and geo.get("wordOk") and geo.get("wordRects") == 1
+                      and geo.get("titleWordBreak") != "break-all"
+                      and geo.get("titleOverflowWrap") != "anywhere"
+                      and len(geo.get("wordRectsData") or []) == 1
+                      and (geo.get("wordRectsData") or [{}])[0].get("width", 0) > 30,
+                      {k: geo.get(k) for k in ("bodyWidth", "titleWidth", "wordRects", "wordRectsData",
+                                               "titleWordBreak", "titleOverflowWrap", "main", "side", "card")})
+                badge_ok = (geo.get("badgeTexts") == expected_badges and len(geo.get("badgeInfo") or []) == 3
+                            and geo.get("flexWrap") == "wrap" and not geo.get("badgeOverlaps"))
+                for bi in geo.get("badgeInfo") or []:
+                    badge_ok = badge_ok and bi.get("width", 0) > 0 and bi.get("height", 0) > 0
+                    badge_ok = badge_ok and bi.get("scrollW", 0) <= bi.get("clientW", 0) + 1
+                    badge_ok = badge_ok and bi.get("scrollH", 0) <= bi.get("clientH", 0) + 1
+                    badge_ok = badge_ok and bi.get("overflow") != "hidden" and bi.get("textOverflow") != "ellipsis"
+                    badge_ok = badge_ok and bi.get("fontSize", 0) >= 10.5
+                    badge_ok = badge_ok and bi.get("left", 0) >= geo.get("card", {}).get("left", 0) - 1
+                    badge_ok = badge_ok and bi.get("right", 0) <= geo.get("card", {}).get("right", 0) + 1
+                check("tarjetas factura %d px: importe legible y tres estados completos que pueden envolver" % w,
+                      geo.get("amountText") == "RD$ 4,370,370.33"
+                      and geo.get("amountFont", 0) >= 14 and not geo.get("amountOverflow")
+                      and geo.get("amount", {}).get("width", 0) > 0
+                      and geo.get("amount", {}).get("left", 0) >= geo.get("card", {}).get("left", 0) - 1
+                      and geo.get("amount", {}).get("right", 0) <= geo.get("card", {}).get("right", 0) + 1
+                      and badge_ok,
+                      {"amountText": geo.get("amountText"), "amountFont": geo.get("amountFont"),
+                       "amount": geo.get("amount"), "badgeTexts": geo.get("badgeTexts"),
+                       "badgeOverlaps": geo.get("badgeOverlaps"), "badges": geo.get("badges"),
+                       "badgeInfo": geo.get("badgeInfo"), "flexWrap": geo.get("flexWrap")})
+                menu_min_w = 44 if w <= 720 else 38
+                check("tarjetas factura %d px: menu de acciones visible, accesible y con area tactil" % w,
+                      geo.get("menuTag") == "BUTTON"
+                      and long_inv["number"] in (geo.get("menuAria") or "")
+                      and geo.get("menuVisible") and geo.get("menu", {}).get("width", 0) >= menu_min_w - 0.5
+                      and geo.get("menu", {}).get("height", 0) >= 44,
+                      {k: geo.get(k) for k in ("menuTag", "menuAria", "menuVisible", "menu")})
+                if w <= 720:
+                    check("tarjetas factura %d px: distribucion movil con estados en fila inferior independiente" % w,
+                          geo.get("display") == "grid" and geo.get("sideBelowMain")
+                          and geo.get("badgesBelowAmount") and geo.get("sideFullWidth")
+                          and (w != 320 or geo.get("badgeRows", 0) >= 2),
+                          {k: geo.get(k) for k in ("display", "sideBelowMain", "badgesBelowAmount",
+                                                   "sideFullWidth", "badgeRows", "main", "side", "badges", "amount")})
+                else:
+                    check("tarjetas factura %d px: escritorio conserva distribucion en columnas" % w,
+                          geo.get("display") == "flex" and geo.get("desktopRow"),
+                          {k: geo.get(k) for k in ("display", "desktopRow", "main", "side", "menu")})
+                measurements.append({
+                    "width": w, "body": round(geo.get("bodyWidth", 0), 1),
+                    "title": round(geo.get("titleWidth", 0), 1),
+                    "card": round(geo.get("card", {}).get("width", 0), 1),
+                    "amount": geo.get("amountText"), "amountFont": geo.get("amountFont"),
+                    "badges": geo.get("badgeTexts"), "badgeWrap": geo.get("flexWrap"),
+                    "badgeRows": geo.get("badgeRows"),
+                    "menu": [round(geo.get("menu", {}).get("width", 0), 1), round(geo.get("menu", {}).get("height", 0), 1)],
+                    "overflow": [geo.get("docOverflow"), geo.get("cardOverflow"), geo.get("bodyOverflow")],
+                    "overlaps": [geo.get("mainSideOverlap"), geo.get("mainMenuOverlap"),
+                                 geo.get("sideMenuOverlap"), geo.get("amountBadgesOverlap"), geo.get("badgeOverlaps")],
+                    "sideBelowMain": geo.get("sideBelowMain"), "badgesBelowAmount": geo.get("badgesBelowAmount"),
+                    "desktopRow": geo.get("desktopRow")})
+            print("MEDIDAS tarjetas factura:", json.dumps(measurements, ensure_ascii=False))
+            # El menu de acciones sigue siendo accesible en movil tras la nueva distribucion
+            page.set_viewport_size({"width": 390, "height": 844})
+            goto("/modules/facturacion/?vista=facturas&q=" + urllib.parse.quote(long_inv["number"]), 650)
+            page.locator('#invoicesList .fac-item[data-fac-id="%s"] .fac-menu-btn' % long_inv_id).click()
+            page.locator(".popover .menu-item", has_text="Ver detalle").first.wait_for(state="visible", timeout=4000)
+            check("tarjetas factura 390 px: menu de acciones abre el menu contextual",
+                  "Ver detalle" in page.locator(".popover").inner_text())
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.wait_for_timeout(200)
+
             # ================= Responsive / movil =================
             page.set_viewport_size({"width": 390, "height": 844})
             goto("/modules/ventas/", 700)

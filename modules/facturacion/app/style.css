@@ -21,12 +21,13 @@
 .fac-item-main:hover{background:var(--surface-soft, rgba(0,0,0,.025))}
 .fac-avatar{flex:0 0 auto;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft,#e6f4f1);color:var(--accent);font-weight:800;font-size:.82rem}
 .fac-item-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.fac-item-title{font-weight:750;overflow-wrap:anywhere}
+.fac-item-title{font-weight:750;overflow-wrap:break-word;word-break:normal;hyphens:none}
 .fac-item-meta{color:var(--ink-soft);font-size:.8rem;display:flex;flex-wrap:wrap;gap:5px;align-items:center;overflow-wrap:anywhere}
 .fac-item-sub{color:var(--ink-soft);font-size:.76rem;overflow-wrap:anywhere}
 .fac-item-side{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:4px;padding:11px 8px 11px 0;min-width:0}
 .fac-amount{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
-.fac-badges{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.fac-badges{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end;min-width:0}
+.fac-badges .badge{white-space:normal;overflow:visible;text-overflow:clip;max-width:100%;line-height:1.25;padding:3px 8px;text-align:left;overflow-wrap:break-word}
 .fac-menu-btn{flex:0 0 auto;border:0;background:transparent;color:var(--ink-soft);cursor:pointer;width:38px;display:grid;place-items:center;font-size:1.15rem;border-left:1px solid var(--line)}
 .fac-menu-btn:hover{background:var(--surface-soft, rgba(0,0,0,.03))}
 .fac-view-table{align-items:stretch}
@@ -145,9 +146,35 @@
   .fac-line .fac-line-product{grid-column:1/-1}
   .fac-line-total{text-align:left}
 }
+@media (max-width:720px){
+  /* Tarjetas de facturas en movil: contenido principal amplio, importe legible
+     y los tres estados en una fila inferior independiente que puede envolver. */
+  .fac-item{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 44px;
+    grid-template-areas:"main menu" "side side";
+    align-items:stretch;
+  }
+  .fac-item-main{grid-area:main;align-items:flex-start;gap:8px;padding:11px 9px 10px 12px}
+  .fac-avatar{width:36px;height:36px;font-size:.78rem}
+  .fac-item-body{gap:4px}
+  .fac-item-title{line-height:1.25}
+  .fac-item-meta{line-height:1.35;gap:3px 5px}
+  .fac-item-side{
+    grid-area:side;
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    gap:6px;
+    padding:8px 12px 10px;
+    border-top:1px solid var(--line);
+    min-width:0;
+  }
+  .fac-amount{font-size:.95rem;line-height:1.3;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .fac-badges{justify-content:flex-start;align-items:flex-start;width:100%;gap:5px}
+  .fac-menu-btn{grid-area:menu;width:44px;min-width:44px;min-height:44px;padding:0}
+}
 @media (max-width:560px){
-  .fac-item-side{padding-right:4px}
-  .fac-amount{font-size:.86rem}
   .fac-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media print{
